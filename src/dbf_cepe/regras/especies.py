@@ -124,6 +124,9 @@ class Especie:
     titulo_do_cabecalho: Callable[[re.Match[str]], str | None] | None = None
     # A base da DBF guarda os atos desta espécie (a portaria não tem arquivo na base).
     arquivada_na_base: bool = True
+    # Layout do PDF normalizado (etapa 4): "decreto" (o dos decretos-modelo da base) ou "edital"
+    # (o texto do PDF do SDOE, sem a moldura). Ver pipeline/normalizador.py.
+    layout: str = "decreto"
     # Depois do cargo de quem assina vêm outras assinaturas (no decreto, as dos secretários).
     # False: o cargo encerra o ato (no edital, o que vem depois é o título da seção seguinte).
     assinaturas_depois_do_cargo: bool = True
@@ -316,6 +319,7 @@ EDITAL = Especie(
     fecho=FECHO_EDITAL,
     cargo_assinante=CARGO_ASSINANTE_EDITAL,
     assinaturas_depois_do_cargo=False,
+    layout="edital",
 )
 
 # ----------------------------------------------------------------------------

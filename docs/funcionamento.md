@@ -488,9 +488,21 @@ etapas não precisam ser reescritas.
   - comparação com a base sem a moldura (`comparacao.sem_moldura_da_base`): o PDF do SDOE (editais de 2025 em diante)
     traz o cabeçalho do Diário e a página `PROTOCOLO DE ASSINATURAS`; o Word de 2010 abre com `SECRETARIA DA FAZENDA`.
     Com os exemplos da base, os editais 035/2026 (SDOE), 001/2010 (Word) e 080/2019 (imagem, pelo OCR) dão idênticos.
-- Ainda falta para ativar o edital: o layout do PDF normalizado (o normalizador é o do decreto: título, ementa,
-  corpo, fecho) e as tabelas do edital de 2025 em diante (a lista de contribuintes vira uma célula por linha no
-  texto do caderno).
+- **Layout do edital normalizado (30/11/2026: manter o formato da base).** A base guarda, desde 2025, o PDF que o
+  SDOE emite para o ato. O normalizador reproduz só a parte textual dele (`Especie.layout = "edital"`, medido no
+  Edital 035/2026): Carta, Liberation Sans 9,5 com 11,8 pt entre linhas, margens laterais de 20 pt, sem linha em
+  branco entre parágrafos; título em negrito e centralizado, linha a linha; corpo justificado, sem recuo; data, nome
+  (em negrito) e cargo centralizados. **Não** reproduz o brasão, o cabeçalho da edição, o selo "CERTIFICADO
+  DIGITALMENTE" nem a página de protocolo com o código de verificação: o PDF gerado não é o do SDOE e não pode
+  parecer certificado.
+  - Parágrafo: a linha continua o parágrafo quando a anterior está cheia (80% da maior linha do ato). Para isso,
+    no edital, o PDF intermediário de `pendentes` mantém cada linha do Diário numa linha só (a fonte encolhe se não
+    couber). No decreto o intermediário não muda: manter as linhas mudaria o PDF normalizado de 16 dos 60 decretos
+    da DBF medidos.
+  - Tabela (decisão de 30/11/2026): fica como vem do Diário, uma célula por linha.
+  - Medido nos 47 editais da DBF/DBM no escopo dos cadernos de 2010, 2019, 2020, 2025 e 2026: todos exportados,
+    identificados e normalizados; os de 2026 e de 2010 dão idênticos ao arquivo da base.
+- Falta para ativar o edital: só incluí-lo em `ESPECIES_ATIVAS`.
 - `tests/test_especie_generica.py` usa espécies fictícias (uma delas com ano no nome e escopo por órgão) para garantir
   que nenhuma etapa dependa de regra de decreto.
 
