@@ -247,13 +247,32 @@ def _ler_manifesto(caminho: Path) -> dict[str, dict[str, Any]]:
         return {}
 
 
+# No Windows, o antivírus, o indexador ou a sincronização (OneDrive) abrem o manifesto logo
+# depois de gravado e o seguram por instantes; a troca atômica dá "Acesso negado" (WinError 5)
+# ou "em uso" (WinError 32) nesse intervalo. Esperas em segundos antes de cada nova tentativa.
+ESPERAS_AO_TROCAR_MANIFESTO = (0.1, 0.25, 0.5, 1.0, 2.0, 4.0)
+
+
+def _trocar(temporario: Path, caminho: Path) -> None:
+    """`os.replace` que tolera o arquivo de destino preso por instantes por outro programa."""
+    for espera in ESPERAS_AO_TROCAR_MANIFESTO:
+        try:
+            os.replace(temporario, caminho)
+            return
+        except PermissionError as erro:
+            log.debug("%s preso por outro programa (%s); nova tentativa em %.2fs", caminho.name, erro, espera)
+            time.sleep(espera)
+    log.warning("%s continua preso por outro programa (antivírus, OneDrive, editor aberto?)", caminho.name)
+    os.replace(temporario, caminho)  # última tentativa: se falhar, o erro sobe
+
+
 def _gravar_manifesto(caminho: Path, arquivos: dict[str, dict[str, Any]]) -> None:
     temporario = caminho.with_name(caminho.name + ".tmp")
     temporario.write_text(
         json.dumps({"versao": 1, "arquivos": arquivos}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    os.replace(temporario, caminho)
+    _trocar(temporario, caminho)
 
 
 def ler_manifesto(pasta_cadernos: Path) -> dict[str, dict[str, Any]]:
