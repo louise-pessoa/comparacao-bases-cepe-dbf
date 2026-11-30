@@ -39,6 +39,7 @@ import shutil
 from pathlib import Path
 
 from dbf_cepe import saida
+from dbf_cepe.arquivos import trocar
 from dbf_cepe.pipeline.duplicidade import chave_nome
 from dbf_cepe.leitura.identificador import StatusIdentificacao, identificar
 from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
@@ -357,7 +358,7 @@ def substituir_na_base(
     trocado = False
     try:
         _copiar_conferindo(pdf_novo, parcial)
-        os.replace(parcial, destino)
+        trocar(parcial, destino)
         trocado = True
         _conferir_se_identifica_como(destino, esperado_no_texto, f"{nome} na base")
         if _sha256(destino) != _sha256(pdf_novo):
@@ -377,7 +378,7 @@ def _devolver(copia: Path, destino: Path) -> None:
     parcial = destino.with_name(destino.name + ".part")
     try:
         _copiar_conferindo(copia, parcial)
-        os.replace(parcial, destino)
+        trocar(parcial, destino)
     except (ErroArmazenamento, OSError) as erro:
         descartar_se_existir(parcial)
         raise ErroArmazenamento(
