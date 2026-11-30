@@ -19,6 +19,11 @@ aprova (na tabela, "nenhum"; o da DBF vai para revisão manual), com os motivos 
 
 O ano é o do nome do caderno (AAAAMMDD_...); caderno sem data no nome conta como
 "sem data".
+
+Mede uma espécie por vez (`--especie`, padrão Decreto, a régua da cascata): com o edital ativo
+(30/11/2026), os editais de outros órgãos reprovam por "sem fecho" (o "Recife, <data>." é o fecho
+da DBF), e misturá-los mudaria a régua dos decretos.
+    python -m ferramentas.medir_criterio dados/cadernos --especie Edital
 """
 
 from __future__ import annotations
@@ -65,8 +70,10 @@ def ano_do_caderno(caminho: Path) -> str:
     return str(data.year) if data else "sem data"
 
 
-def medir(pastas: list[Path], limite_exemplos: int = 20) -> tuple[dict[str, Ano], list[str]]:
-    """Aplica o critério a todos os decretos dos PDFs das pastas (e subpastas)."""
+def medir(
+    pastas: list[Path], limite_exemplos: int = 20, especie: str = "Decreto"
+) -> tuple[dict[str, Ano], list[str]]:
+    """Aplica o critério a todos os atos da `especie` nos PDFs das pastas (e subpastas)."""
     anos: dict[str, Ano] = {}
     falhas: list[str] = []
     cadernos = sorted({p for pasta in pastas for p in ([pasta] if pasta.is_file() else pasta.rglob("*.pdf"))})
@@ -78,6 +85,8 @@ def medir(pastas: list[Path], limite_exemplos: int = 20) -> tuple[dict[str, Ano]
             continue
         ano = anos.setdefault(ano_do_caderno(caderno), Ano())
         for ato in atos:
+            if ato.especie.nome.casefold() != especie.casefold():
+                continue
             da_dbf = criterio.da_dbf(ato)
             achados = criterio.motivos_de_reprovacao(ato, da_dbf)  # motivos no nível 1
             ano.decretos += 1
@@ -133,12 +142,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=Path, metavar="ARQUIVO", help="grava o resultado completo em JSON")
     parser.add_argument("--exemplos", type=int, default=5, metavar="N",
                         help="quantos decretos reprovados mostrar por ano (padrão: 5)")
+    parser.add_argument("--especie", default="Decreto", help="espécie medida (padrão: Decreto; ou Edital)")
     args = parser.parse_args(argv)
     faltando = [p for p in args.pastas if not p.exists()]
     if faltando:
         imprimir_erro(f"Não encontrado: {', '.join(map(str, faltando))}")
         return 2
-    anos, falhas = medir(args.pastas, max(args.exemplos, 0))
+    anos, falhas = medir(args.pastas, max(args.exemplos, 0), args.especie)
     if not anos and not falhas:
         imprimir_erro("Nenhum PDF encontrado.")
         return 2

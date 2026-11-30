@@ -3,9 +3,9 @@
 Sincroniza a base local de atos dos programas de estímulos fiscais da Diretoria de Benefícios Fiscais (DBF) com os atos
 publicados pela CEPE no Diário Oficial de Pernambuco:
 
-- baixa os cadernos do Diário e separa os decretos;
+- baixa os cadernos do Diário e separa os decretos e os editais;
 - descarta o que a DBF já tem e reconhece republicações (o mesmo número publicado de novo, em outra data);
-- recria cada decreto inédito em um PDF limpo e linear, mais fácil de ler por IA ("Normalização na Fonte");
+- recria cada decreto e edital inédito em um PDF limpo e linear, mais fácil de ler por IA ("Normalização na Fonte");
 - cataloga, só para leitura, decretos, editais, portarias, erratas e republicações.
 
 Análise semântica dos atos **não** faz parte do projeto.
@@ -15,12 +15,12 @@ Análise semântica dos atos **não** faz parte do projeto.
 | # | Etapa | Situação |
 |---|-------|----------|
 | 1 | Captura dos cadernos da CEPE | implementada |
-| 1b | Separação dos decretos do caderno e gravação dos inéditos em `dados/pendentes` | implementada |
+| 1b | Separação dos decretos e editais do caderno e gravação dos inéditos em `dados/pendentes` | implementada |
 | 2 | Identificação (PyMuPDF + RegEx) | implementada |
 | 3 | Validação de duplicidade e republicação contra a base da DBF | implementada |
-| 4 | Normalização: PDF limpo com o layout da DBF (fpdf2) | implementada |
+| 4 | Normalização: PDF limpo com o layout da base (decreto: o da DBF; edital: o texto do SDOE) (fpdf2) | implementada |
 | 5 | Gravação na pasta da DBF | implementada |
-| – | Catálogo dos atos (CSV, só leitura) | implementada; edital e portaria só reconhecidos, fora do pipeline |
+| – | Catálogo dos atos (CSV, só leitura) | implementada; portaria e errata só reconhecidas, fora do pipeline |
 
 O original só é descartado depois de o resultado ser gravado e conferido na base.
 
@@ -52,7 +52,7 @@ Opcional: `pip install -e .` (sempre em modo editável, na pasta do repositório
 
 ```bash
 python main.py --baixar --de 2026-10-01 --ate 2026-10-20   # etapa 1: baixa os cadernos para dados/cadernos
-python main.py --separar dados/cadernos                     # etapa 1b: lista os decretos e se a DBF já os tem (só lê)
+python main.py --separar dados/cadernos                     # etapa 1b: lista os decretos e editais e se a DBF já os tem (só lê)
 python main.py --separar dados/cadernos --comparar          # compara o texto com o PDF da base (só lê)
 python main.py --separar dados/cadernos --gravar            # grava os inéditos e as republicações em dados/pendentes
 python main.py --simular                                     # lote (etapas 2 a 5): mostra o que faria

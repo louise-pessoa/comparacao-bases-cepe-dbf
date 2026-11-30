@@ -16,6 +16,12 @@ arquivo fica para trás. Nunca sobrescreve um arquivo existente.
 
 A fonte é a Liberation Sans (licença SIL OFL 1.1), versionada em `fontes/`
 junto com o texto da licença.
+
+No edital, cada linha do Diário é UMA linha do PDF (30/11/2026): a linha que não cabe na largura
+sai com a fonte menor, em vez de quebrar em duas. Assim o tamanho das linhas que a etapa 4 lê é o
+do Diário, e o layout do edital remonta os parágrafos pela largura (`normalizador`). No decreto a
+linha longa continua quebrando: o layout dele separa parágrafos pela pontuação, e manter as
+linhas mudaria o PDF normalizado de 16 dos 60 decretos da DBF medidos (os do pontilhado).
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ _TAMANHO_TITULO = 12
 _TAMANHO_TEXTO = 10
 _ALTURA_LINHA = 5
 _ESPACO_LINHA_VAZIA = 3
+_MENOR_FONTE = 4  # abaixo disto, a linha quebra (nunca visto: as linhas do Diário cabem com 7 a 8)
 
 
 class ErroExportacao(Exception):
@@ -82,12 +89,21 @@ def _montar_pdf(ato: AtoSeparado, pasta_fontes: Path) -> FPDF:
         if not linha.strip():
             pdf.ln(_ESPACO_LINHA_VAZIA)
             continue
-        if posicao == 0:
-            pdf.set_font("Liberation", "B", _TAMANHO_TITULO)
-        else:
-            pdf.set_font("Liberation", "", _TAMANHO_TEXTO)
+        estilo, tamanho = ("B", _TAMANHO_TITULO) if posicao == 0 else ("", _TAMANHO_TEXTO)
+        pdf.set_font("Liberation", estilo, tamanho)
+        if ato.especie.layout == "edital":
+            pdf.set_font_size(_corpo_que_cabe(pdf, linha, tamanho))
         pdf.multi_cell(0, _ALTURA_LINHA, linha, new_x="LMARGIN", new_y="NEXT")
     return pdf
+
+
+def _corpo_que_cabe(pdf: FPDF, linha: str, tamanho: float) -> float:
+    """Corpo da fonte para a linha caber numa linha só do PDF (a do Diário)."""
+    largura = pdf.w - pdf.l_margin - pdf.r_margin - 2 * pdf.c_margin
+    necessaria = pdf.get_string_width(linha)
+    if necessaria <= largura * 0.98:
+        return tamanho
+    return max(_MENOR_FONTE, int(tamanho * largura * 0.97 / necessaria * 10) / 10)
 
 
 def _conferir(parcial: Path, ato: AtoSeparado) -> None:
