@@ -460,7 +460,9 @@ O OCR roda só na máquina: nenhum texto vai para serviço externo, e não há r
 python -m ferramentas.localizar_exemplos            # acha erratas, republicações e formatos de edital/portaria
 python -m ferramentas.regressao_separador main      # a separação dos decretos mudou em relação ao commit main?
 python -m ferramentas.regressao_separador main --detalhes  # e o que mudou, decreto a decreto
+python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para os editais
 python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano, reprovam no critério da cascata
+python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR

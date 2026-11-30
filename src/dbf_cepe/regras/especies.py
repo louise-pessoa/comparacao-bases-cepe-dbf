@@ -346,10 +346,10 @@ PORTARIA = Especie(
 # Registro
 # ----------------------------------------------------------------------------
 
-# Espécies tratadas nesta fase. O pipeline lê esta tupla na hora de cada chamada (separador,
-# identificador, cascata), não no import. EDITAL e PORTARIA já estão definidos acima, mas
-# só entram aqui por decisão da DBF (ver as pendências em cada um).
-ESPECIES_ATIVAS: tuple[Especie, ...] = (DECRETO,)
+# Espécies tratadas pelo pipeline. O pipeline lê esta tupla na hora de cada chamada (separador,
+# identificador, cascata), não no import. Decisões da DBF: o edital entra (30/11/2026); a
+# portaria não entra (27/11/2026), só é reconhecida pelo catálogo.
+ESPECIES_ATIVAS: tuple[Especie, ...] = (DECRETO, EDITAL)
 
 # Espécies que, quando o documento COMEÇA por elas, são reconhecidas como
 # "outra espécie" e descartadas (a lista mora em regras_atos.py, importada acima).

@@ -117,13 +117,20 @@ def test_tipo_desconhecido_ainda_identifica_o_numero():
         "LEI Nº 11.675, DE 11 DE OUTUBRO DE 1999.\nDispõe sobre o PRODEPE.",
         "LEI COMPLEMENTAR Nº 105, DE 10 DE JANEIRO DE 2001.",
         "PORTARIA SF Nº 030, DE 4 DE MARÇO DE 2010.",
-        "EDITAL Nº 12/2026\nConvoca as empresas.",
         "ERRATA\nNo Decreto nº 60.929, de 25 de junho de 2026, onde se lê...",
         "Errata ao Decreto nº 60.929, de 25 de junho de 2026.",
     ],
 )
 def test_outras_especies_sao_reconhecidas(texto):
     assert identificar(texto).status is StatusIdentificacao.OUTRA_ESPECIE
+
+
+def test_edital_e_especie_ativa_e_e_identificado():
+    # Desde 30/11/2026 o edital é ativo: não é mais "outra espécie" (a portaria continua sendo).
+    ident = identificar("EDITAL DBF Nº 012/2026\nCREDENCIAMENTO\nConvoca as empresas.")
+    assert (ident.status, ident.especie.nome, ident.nome_padrao) == (
+        StatusIdentificacao.IDENTIFICADO, "Edital", "Edital 012-2026.pdf",
+    )
 
 
 @pytest.mark.parametrize(

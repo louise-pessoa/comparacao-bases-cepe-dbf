@@ -35,16 +35,18 @@ python -c "from dbf_cepe.regras.especies import ESPECIES_ATIVAS; print([e.nome f
 ```
 
 - [ ] A primeira linha não mostra nada (nenhum `.env`, `dados/`, checklist, `.zip` ou `.venv` versionado).
-- [ ] As espécies ativas são só `['Decreto']`, a menos que a mudança seja justamente ativar outra.
+- [ ] As espécies ativas são `['Decreto', 'Edital']`, a menos que a mudança seja justamente ativar ou desativar uma.
 
 ## 3. Regressão do separador (o texto que vai para a comparação com a base)
 
 ```powershell
 python -m ferramentas.regressao_separador main
+python -m ferramentas.regressao_separador main --especie Edital
 ```
 
-- [ ] Todas as linhas dizem `IDÊNTICO` e o final é `tudo idêntico ao commit main: True`. Troque `main`
-      pelo commit de antes da mudança, se estiver comparando com outro ponto.
+- [ ] Todas as linhas dizem `IDÊNTICO` e o final é `tudo idêntico ao commit main: sim` (nos decretos e, com
+      `--especie Edital`, nos editais). Troque `main` pelo commit de antes da mudança, se estiver comparando com outro
+      ponto.
 - [ ] Se a mudança devia alterar algum decreto, rode de novo com `--detalhes` e confira, decreto a decreto, as linhas
       que saíram e entraram e os avisos que mudaram. O resumo final (`Mudanças: ...`) tem de bater com o esperado.
 
@@ -89,10 +91,13 @@ python -m ferramentas.localizar_exemplos
 
 ```powershell
 python -m ferramentas.medir_criterio dados\cadernos
+python -m ferramentas.medir_criterio dados\cadernos --especie Edital
 ```
 
 - [ ] Nos 5 cadernos de referência, a linha `2026` mostra total `73`, `73` no nível 1, `0` nos níveis 2 e 3, `0` em
   "nenhum" e, na parte da DBF, total `30` e `0` em "nenhum".
+- [ ] Com `--especie Edital`: total `30`, `15` no nível 1 e `15` em "nenhum" (todos de outros órgãos, sem o fecho
+  "Recife, <data>."); na parte da DBF, total `14` e `0` em "nenhum".
 
 ## 8. Republicação, em pastas de teste (nunca no G:)
 

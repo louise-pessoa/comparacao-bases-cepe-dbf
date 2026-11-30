@@ -1,5 +1,6 @@
-"""EDITAL e PORTARIA: definidos em especies.py, mas NÃO ativos; e a sincronia entre
-especies.py / separador.py e regras_atos.py (fonte única das regras)."""
+"""EDITAL (ativo desde 30/11/2026) e PORTARIA (definida, mas NÃO ativa: decisão da DBF de
+27/11/2026); e a sincronia entre especies.py / separador.py e regras_atos.py (fonte única das
+regras)."""
 
 from __future__ import annotations
 
@@ -14,9 +15,9 @@ from dbf_cepe.leitura.identificador import StatusIdentificacao, identificar
 from dbf_cepe.leitura.separador import separar_texto
 
 
-def test_edital_e_portaria_nao_estao_ativos():
-    assert ESPECIES_ATIVAS == (DECRETO,)
-    assert EDITAL not in ESPECIES_ATIVAS and PORTARIA not in ESPECIES_ATIVAS
+def test_edital_ativo_e_portaria_nao():
+    assert ESPECIES_ATIVAS == (DECRETO, EDITAL)
+    assert PORTARIA not in ESPECIES_ATIVAS
 
 
 @pytest.mark.parametrize("especie", [EDITAL, PORTARIA])
@@ -73,8 +74,8 @@ def test_separador_aceita_edital_e_portaria_sem_ativar_nada():
     atos, avisos = separar_texto(texto, especies=(DECRETO, EDITAL, PORTARIA))
     assert [(a.especie.nome, a.numero) for a in atos] == [("Edital", "063"), ("Portaria", "76")]
     assert not avisos
-    # com a configuração atual (só decreto) nada disso é separado
-    assert separar_texto(texto)[0] == []
+    # com a configuração atual (decreto e edital), a portaria não é separada
+    assert [(a.especie.nome, a.numero) for a in separar_texto(texto)[0]] == [("Edital", "063")]
 
 
 # ---------------------------------------------------------------------------
@@ -165,8 +166,9 @@ def test_separador_acha_o_edital_com_o_cabecalho_em_duas_linhas():
     assert (ato.numero, ato.ano, ato.orgao, ato.nome_padrao) == ("054", "2010", "DBM", "Edital 054-2010.pdf")
     assert not avisos
     assert criterio.da_dbf(ato)  # DBM e PEAP: no escopo, como no catálogo
-    # Com só o decreto ativo, nada disso é separado.
-    assert separar_texto(DBM_2010)[0] == []
+    # Com as espécies ativas (decreto e edital), o edital é separado; com só o decreto, não.
+    assert [a.numero for a in separar_texto(DBM_2010)[0]] == ["054"]
+    assert separar_texto(DBM_2010, especies=(DECRETO,))[0] == []
 
 
 def test_identificador_le_o_edital_com_o_cabecalho_em_duas_linhas():

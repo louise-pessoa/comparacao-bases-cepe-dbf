@@ -5,8 +5,10 @@ pelo projeto aparecem com a data.
 
 ## Escopo
 
-- O **pipeline** (etapas 1b a 5) trata só **decretos**. Editais, portarias e erratas são reconhecidos pelo catálogo, mas
-  só entram no pipeline em fase futura, se forem dos programas de estímulos da DBF.
+- O **pipeline** (etapas 1b a 5) trata **decretos** e **editais** (o edital entrou em 30/11/2026; ver "Nova espécie").
+  Portarias e erratas são só reconhecidas pelo catálogo: a portaria não entra (decisão da DBF de 27/11/2026); a errata
+  entra numa fase futura.
+- Edital: só os da DBF/DBM que citam programa (o mesmo escopo do catálogo), gravados como `Edital 035-2026.pdf`.
 - Dentro dos decretos, só interessam os de **programas de benefício fiscal da DBF** (`regras/programas.py`). Crédito
   suplementar, utilidade pública e outros assuntos são ignorados.
 - Cada decreto que a DBF não tem ganha o próprio PDF; os decretos não são agrupados como no Diário.
@@ -92,7 +94,7 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 |---|---|
 | Não abre, vazio, sem páginas ou com senha | `dados/erros` |
 | Digitalizado (total ou parcialmente) | `dados/leitura tesseract`, com o nome original |
-| Começa por Lei, Portaria, Edital, Errata... | descartado |
+| Começa por Lei, Portaria, Errata... | descartado |
 | Sem cabeçalho reconhecível, ou com cabeçalhos de mais de um ato | `dados/erros` (revisão manual) |
 | Decreto | segue para a etapa 3 |
 
@@ -472,9 +474,8 @@ etapas não precisam ser reescritas.
   procura o original na base.
 - `ESPECIES_ATIVAS` é lida na hora de cada chamada (separador, identificador, cascata), não no import: ativar uma
   espécie é mudar só essa tupla.
-- `EDITAL` e `PORTARIA` já estão definidos (cabeçalho, ano, órgão, tipo, `orgaos_do_escopo`, programas), mas só entram em
-  `ESPECIES_ATIVAS` por decisão da DBF. Hoje nenhum edital ou portaria é separado, gravado ou comparado. Os testes
-  ativam o edital para conferir o fluxo completo (separar, gravar em pendentes, lote, registro e limpeza).
+- `ESPECIES_ATIVAS = (DECRETO, EDITAL)` desde 30/11/2026. `PORTARIA` está definida (cabeçalho, órgão, tipo,
+  `orgaos_do_escopo`, programas), mas não entra (decisão da DBF de 27/11/2026).
 - **Edital (fase 3, 27/11/2026).** Decisões da DBF: o edital entra no pipeline; a portaria não entra. O que já está
   pronto, medido nos 48 editais da DBF/DBM dos cadernos de 2010, 2019, 2020, 2025 e 2026 (todos terminam no cargo,
   passam no critério e têm tipo, menos o 016/2020, que é uma errata com o cabeçalho do edital):
@@ -502,7 +503,10 @@ etapas não precisam ser reescritas.
   - Tabela (decisão de 30/11/2026): fica como vem do Diário, uma célula por linha.
   - Medido nos 47 editais da DBF/DBM no escopo dos cadernos de 2010, 2019, 2020, 2025 e 2026: todos exportados,
     identificados e normalizados; os de 2026 e de 2010 dão idênticos ao arquivo da base.
-- Falta para ativar o edital: só incluí-lo em `ESPECIES_ATIVAS`.
+- **Ativado em 30/11/2026.** Nos 5 cadernos de referência, o `--separar --gravar` separa 30 editais e grava em pendentes
+  os 14 da DBF (os mesmos que o catálogo dá no escopo); o lote os grava como `Edital 017-2026.pdf`, `Edital
+  063-2026.pdf`... com o ano no registro de publicações. Os decretos não mudam (separação, critério e PDF normalizado).
+  As ferramentas `regressao_separador` e `medir_criterio` medem uma espécie por vez (`--especie`, padrão Decreto).
 - `tests/test_especie_generica.py` usa espécies fictícias (uma delas com ano no nome e escopo por órgão) para garantir
   que nenhuma etapa dependa de regra de decreto.
 

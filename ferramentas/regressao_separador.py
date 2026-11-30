@@ -15,6 +15,10 @@ Com --detalhes, cada decreto diferente aparece com as linhas que saíram e as qu
 texto e os avisos que mudaram, e o fim traz quantos decretos tiveram cada tipo de mudança
 ("só linhas removidas", "linhas acrescentadas", "só avisos", "decreto novo ou sumido").
 
+Compara uma espécie por vez (`--especie`, padrão Decreto): o commit antigo pode não ter outras
+espécies ativas (o edital entrou em 30/11/2026), e os decretos de referência continuam sendo a
+régua. Para os editais: `python -m ferramentas.regressao_separador main --especie Edital`.
+
 Sai com código 0 se tudo for idêntico e 1 se houver diferença.
 """
 
@@ -33,28 +37,33 @@ from pathlib import Path
 from dbf_cepe.saida import marcar, titulo, usa_cores
 
 PASTAS_PADRAO = ("dados/cadernos", "tests/amostras_cadernos")
+_PLURAL = {"decreto": "decretos", "edital": "editais"}
 
 # Roda dentro de cada versão: importa o separador do layout que existir e imprime JSON.
 _SEPARAR = r"""
-import json, sys
+import json, os, re, sys
 try:
     from dbf_cepe.leitura import separador
 except ImportError:
     import separador
+especie = os.environ["REGRESSAO_ESPECIE"].casefold()
 saida = {}
 for pdf in sys.argv[1:]:
     r = separador.separar_caderno(pdf)
-    saida[pdf] = [[a.numero, a.cabecalho, a.texto, a.pagina_inicial, a.pagina_final, list(a.avisos)] for a in r.atos]
-    saida[pdf].append([list(r.avisos), r.paginas, list(r.paginas_digitalizadas)])
+    atos = [a for a in r.atos if getattr(getattr(a, "especie", None), "nome", "Decreto").casefold() == especie]
+    saida[pdf] = [[a.numero, a.cabecalho, a.texto, a.pagina_inicial, a.pagina_final, list(a.avisos)] for a in atos]
+    # Aviso do caderno sobre outra espécie ("Edital 005/2026 aparece 2 vezes...") não conta.
+    avisos = [x for x in r.avisos if not re.match(r"(?:Decreto|Edital|Portaria)\b", x) or x.casefold().startswith(especie)]
+    saida[pdf].append([avisos, r.paginas, list(r.paginas_digitalizadas)])
 print(json.dumps(saida, ensure_ascii=False))
 """
 
 
-def _separar(raiz: Path, pdfs: list[str]) -> dict:
+def _separar(raiz: Path, pdfs: list[str], especie: str = "Decreto") -> dict:
     caminho = f"{raiz / 'src'}{';' if sys.platform == 'win32' else ':'}{raiz}"
     resultado = subprocess.run(
         [sys.executable, "-c", _SEPARAR, *pdfs],
-        cwd=raiz, env={**__import__("os").environ, "PYTHONPATH": caminho},
+        cwd=raiz, env={**__import__("os").environ, "PYTHONPATH": caminho, "REGRESSAO_ESPECIE": especie},
         capture_output=True, text=True, encoding="utf-8", check=True,
     )
     return json.loads(resultado.stdout)
@@ -117,6 +126,14 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     detalhes = "--detalhes" in args
     args = [x for x in args if x != "--detalhes"]
+    especie = "Decreto"
+    if "--especie" in args:
+        posicao = args.index("--especie")
+        if posicao + 1 >= len(args):
+            print(__doc__)
+            return 2
+        especie = args[posicao + 1]
+        del args[posicao : posicao + 2]
     if not args:
         print(__doc__)
         return 2
@@ -129,8 +146,8 @@ def main(argv: list[str] | None = None) -> int:
         arquivo = subprocess.run(["git", "archive", base], capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(arquivo)) as tar:
             tar.extractall(tmp, filter="data")
-        antes = _separar(Path(tmp), pdfs)
-    depois = _separar(Path.cwd(), pdfs)
+        antes = _separar(Path(tmp), pdfs, especie)
+    depois = _separar(Path.cwd(), pdfs, especie)
     tudo, total = True, 0
     contagem: dict[str, int] = {}
     cores = usa_cores(sys.stdout)
@@ -139,7 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         igual = antes[pdf] == depois[pdf]
         tudo &= igual
         total += len(depois[pdf]) - 1
-        linha = f"{Path(pdf).name[:44]:<44} decretos={len(depois[pdf]) - 1:>3}  {'IDÊNTICO' if igual else 'DIFERENTE'}"
+        rotulo = _PLURAL.get(especie.casefold(), especie.casefold())
+        linha = f"{Path(pdf).name[:44]:<44} {rotulo}={len(depois[pdf]) - 1:>3}  {'IDÊNTICO' if igual else 'DIFERENTE'}"
         print(linha if igual else marcar(linha, logging.WARNING, cores))
         if detalhes and not igual:
             linhas, tipos = detalhar(antes[pdf], depois[pdf])
@@ -147,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
             for tipo in tipos:
                 contagem[tipo] = contagem.get(tipo, 0) + 1
     print("\n" + titulo("RESUMO"))
-    print(f"{total} decretos separados; tudo idêntico ao commit {base}: {'sim' if tudo else 'NÃO'}")
+    rotulo = _PLURAL.get(especie.casefold(), especie.casefold())
+    print(f"{total} {rotulo} separados; tudo idêntico ao commit {base}: {'sim' if tudo else 'NÃO'}")
     if detalhes and contagem:
         print("Mudanças: " + ", ".join(f"{tipo} {n}" for tipo, n in sorted(contagem.items())))
     return 0 if tudo else 1

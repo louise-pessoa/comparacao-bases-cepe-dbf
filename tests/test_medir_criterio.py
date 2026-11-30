@@ -98,3 +98,22 @@ def test_main_com_pdf_ilegivel_avisa_e_sai_com_1(tmp_path, capsys):
     (tmp_path / "20260627_ResumoDiario.pdf").write_bytes(b"nao e pdf")
     assert mc.main([str(tmp_path)]) == 1
     assert "caderno não lido" in capsys.readouterr().err
+
+
+EDITAL_DBF = (
+    "EDITAL DBF Nº 063/2026\nCREDENCIAMENTO\nA Diretoria de Benefícios Fiscais - DBF, nos termos da Lei de "
+    "Incentivo ao Esporte, resolve credenciar a entidade.\nRecife, 21 de outubro de 2026.\nFulano de Tal\nDiretor\n"
+)
+EDITAL_DE_OUTRO_ORGAO = "EDITAL SES Nº 005/2026\nINTIMAÇÃO\nA Secretaria intima os interessados.\n"
+
+
+def test_mede_uma_especie_por_vez(tmp_path):
+    # Com o edital ativo, a régua dos decretos não muda; os editais são medidos com --especie Edital.
+    _caderno(tmp_path, "20261022_ResumoDiario.pdf", _decreto("60.929"), EDITAL_DBF, EDITAL_DE_OUTRO_ORGAO)
+    decretos, _ = mc.medir([tmp_path])
+    assert (decretos["2026"].decretos, decretos["2026"].reprovados) == (1, 0)
+    editais, _ = mc.medir([tmp_path], especie="Edital")
+    # O edital de outro órgão não tem o fecho "Recife, <data>.": reprova, mas fora da DBF.
+    assert (editais["2026"].decretos, editais["2026"].dbf, editais["2026"].reprovados, editais["2026"].dbf_reprovados) == (
+        2, 1, 1, 0,
+    )
