@@ -112,6 +112,10 @@ class Especie:
     sufixo_republicacao: str = " (republicação)"
     sufixo_republicacao_n: str = " (republicação {n})"
     sufixo_conferir: str = " (conferir duplicata)"
+    # Errata (fase 5, 01/12/2026): o arquivo da errata na base é "Decreto 58509 Errata.pdf",
+    # "Edital 064-2025 Errata.pdf" (exemplos da base). Não é uma publicação do número: fica fora
+    # da família (`e_da_familia`), para não confundir a regra de republicação.
+    sufixo_errata: str = " Errata"
     # Órgão lido do cabeçalho casado por `cabecalho` (edital, portaria). None = a espécie
     # não traz órgão no cabeçalho (decreto). Usado com `orgaos_do_escopo`.
     orgao_do_cabecalho: Callable[[re.Match[str]], str | None] | None = None
@@ -188,6 +192,17 @@ class Especie:
         sufixo = self.sufixo_republicacao if ordem == 1 else self.sufixo_republicacao_n.format(n=ordem)
         return self._com_sufixo(numero, sufixo, ano)
 
+    def nome_da_errata(self, numero: str, ano: str | None = None) -> str:
+        """'Decreto 58509 Errata.pdf', 'Edital 064-2025 Errata.pdf'."""
+        return self._com_sufixo(numero, self.sufixo_errata, ano)
+
+    def e_errata(self, nome: str, numero: str, ano: str | None = None) -> bool:
+        """O nome é o da errata deste número ('Decreto 58509 Errata.pdf', também com outro sufixo
+        depois: 'Decreto 58509 Errata 2.pdf')?"""
+        raiz = self.nome_da_errata(numero, ano).rpartition(".")[0].casefold()
+        alvo = unicodedata.normalize("NFC", nome).casefold()
+        return alvo.startswith(raiz) and (len(alvo) == len(raiz) or not alvo[len(raiz)].isalnum())
+
     def nome_conferir_duplicata(self, numero: str, ano: str | None = None) -> str:
         """'Decreto 61055 (conferir duplicata).pdf'."""
         return self._com_sufixo(numero, self.sufixo_conferir, ano)
@@ -217,6 +232,8 @@ class Especie:
         ('Decreto 61055 (1).pdf', 'Decreto 61055-A.pdf'); 'Decreto 610551.pdf' não é."""
         if self.ordem_do_nome(nome, numero, ano) is not None:
             return True
+        if self.e_errata(nome, numero, ano):
+            return False  # a errata do número não é uma publicação dele
         raiz = self.nome_arquivo(numero, ano).rpartition(".")[0].casefold()
         alvo = unicodedata.normalize("NFC", nome).casefold()
         return alvo.startswith(raiz) and len(alvo) > len(raiz) and not alvo[len(raiz)].isdigit()

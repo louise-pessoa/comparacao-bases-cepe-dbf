@@ -54,6 +54,7 @@ import re
 import tempfile
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 from enum import Enum
 from pathlib import Path
 
@@ -74,6 +75,7 @@ log = logging.getLogger("pipeline")
 
 PASTA_FONTES = Path(__file__).resolve().parents[1] / "recursos" / "fontes"
 FONTE_TEXTO = "LiberationSerif-Regular.ttf"
+FONTE_TEXTO_NEGRITO = "LiberationSerif-Bold.ttf"
 FONTE_EDITAL = "LiberationSans-Regular.ttf"
 FONTE_EDITAL_NEGRITO = "LiberationSans-Bold.ttf"
 
@@ -150,6 +152,14 @@ LAYOUT_EDITAL = Layout(
     fonte_negrito=FONTE_EDITAL_NEGRITO, negrito=frozenset({Estilo.TITULO, Estilo.NOME_ASSINANTE}),
 )
 LAYOUTS = {"decreto": LAYOUT_DECRETO, "edital": LAYOUT_EDITAL}
+# Errata de decreto (exemplo da base: "Decreto 58509 Errata.pdf", Word): o layout do decreto, com
+# o título do decreto e o "ERRATA" em negrito, como no exemplo.
+LAYOUT_ERRATA_DE_DECRETO = Layout(
+    formato="A4", margem_esquerda=_MARGEM_ESQUERDA, margem_direita=_MARGEM_DIREITA,
+    margem_superior=_MARGEM_SUPERIOR, margem_inferior=_MARGEM_INFERIOR,
+    fonte=FONTE_TEXTO, tamanho=_TAMANHO_FONTE, fator_linha=_FATOR_LINHA, linha_entre_blocos=True,
+    fonte_negrito=FONTE_TEXTO_NEGRITO, negrito=frozenset({Estilo.TITULO}),
+)
 
 
 @dataclass(frozen=True)
@@ -270,9 +280,10 @@ def _e_titulo(linha: str) -> bool:
     return any(c.isalpha() for c in linha) and not any(c.islower() for c in linha)
 
 
-def _paragrafos_por_largura(linhas: list[str]) -> list[Bloco]:
+def _paragrafos_por_largura(linhas: list[str], inicio: re.Pattern[str] | None = None) -> list[Bloco]:
     """Parágrafos do edital: a linha continua o parágrafo se a anterior está cheia; a linha
-    curta (fim de parágrafo, célula de tabela) fica como está."""
+    curta (fim de parágrafo, célula de tabela) fica como está. A linha que casa com `inicio`
+    sempre abre parágrafo (na errata: "Onde se lê", "Leia-se")."""
     limpas = [" ".join(l.split()) for l in linhas if l.strip()]
     if not limpas:
         return []
@@ -280,7 +291,7 @@ def _paragrafos_por_largura(linhas: list[str]) -> list[Bloco]:
     blocos: list[Bloco] = []
     atual: list[str] = []
     for linha in limpas:
-        if atual and len(atual[-1]) < cheia:
+        if atual and (len(atual[-1]) < cheia or (inicio is not None and inicio.match(linha))):
             blocos.append(Bloco(Estilo.CORPO, _juntar(atual)))
             atual = []
         atual.append(linha)
@@ -312,22 +323,26 @@ def _estruturar_edital(texto: str, especie: Especie) -> Documento:
             break
         titulo.append(" ".join(linhas.pop(0).split()))
     blocos.extend(Bloco(Estilo.TITULO, linha) for linha in titulo)
-    resto = "\n".join(linhas)
+    blocos.extend(_corpo_e_assinatura_do_edital("\n".join(linhas), especie, avisos))
+    return Documento(tuple(blocos), tuple(avisos))
 
-    # Fecho: "Recife, <data>." e, depois, o nome e o cargo de quem assina.
+
+def _corpo_e_assinatura_do_edital(
+    resto: str, especie: Especie, avisos: list[str], inicio: re.Pattern[str] | None = None
+) -> list[Bloco]:
+    """Corpo (parágrafos pela largura) e, depois do fecho "Recife, <data>.", o nome e o cargo."""
     fecho = especie.fecho.search(resto) if especie.fecho else None
     if not fecho:
         avisos.append("fecho não encontrado; a assinatura não foi centralizada")
-        blocos.extend(_paragrafos_por_largura(resto.split("\n")))
-        return Documento(tuple(blocos), tuple(avisos))
-    blocos.extend(_paragrafos_por_largura(resto[: fecho.start()].split("\n")))
+        return _paragrafos_por_largura(resto.split("\n"), inicio)
+    blocos = _paragrafos_por_largura(resto[: fecho.start()].split("\n"), inicio)
     blocos.append(Bloco(Estilo.ASSINATURA, " ".join(fecho.group(0).split())))
     final = [" ".join(l.split()) for l in resto[fecho.end() :].split("\n") if l.strip()]
     for indice, linha in enumerate(final):
         seguinte = final[indice + 1] if indice + 1 < len(final) else ""
         e_nome = bool(especie.cargo_assinante and especie.cargo_assinante.match(seguinte))
         blocos.append(Bloco(Estilo.NOME_ASSINANTE if e_nome else Estilo.ASSINATURA, linha))
-    return Documento(tuple(blocos), tuple(avisos))
+    return blocos
 
 
 def estruturar(texto_bruto: str, especie: Especie) -> Documento:
@@ -542,4 +557,115 @@ def gerar_pdf_normalizado(
         documento = _gerar(leitura.texto, ident, destino, pasta_fontes)
     for aviso in documento.avisos:
         saida.aviso(log, "normalização de %s: %s", nome, aviso)
+    return destino
+
+# ----------------------------------------------------------------------------
+# Errata (fase 5, 01/12/2026)
+# ----------------------------------------------------------------------------
+# Formatos da base (exemplos enviados pela responsável pelo projeto):
+#   - errata de EDITAL ("Edital 064-2025 Errata.pdf"): só a errata, no layout do edital: "ERRATA"
+#     em negrito e centralizado, o texto e, depois do "Recife, <data>.", o nome e o cargo;
+#   - errata de DECRETO ("Decreto 58509 Errata.pdf"): o decreto da base inteiro, com "(Vide errata
+#     no final do texto.)" logo abaixo do título e, no fim, "ERRATA", "(Publicada no Diário Oficial
+#     de 14 de maio de 2025, pág. 10, coluna 2.)" e o texto da errata, em parágrafos. O decreto
+#     original continua na base; este é um arquivo novo.
+
+NOTA_VIDE_ERRATA = "(Vide errata no final do texto.)"
+_MESES = (
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
+# Parágrafo novo no texto da errata de decreto: "Onde se lê:", "Leia-se:" e o trecho citado, que
+# abre com aspas; ou depois de uma linha que termina em dois-pontos.
+_INICIO_NA_ERRATA = re.compile(r"(?:Onde\s+se\s+l[êe]|ONDE\s+SE\s+L[ÊE]|Leia-se|LEIA-SE|[“\"])")
+
+
+def nota_da_publicacao(data: date, pagina: int, coluna: int) -> str:
+    """'(Publicada no Diário Oficial de 14 de maio de 2025, pág. 10, coluna 2.)'."""
+    return f"(Publicada no Diário Oficial de {data.day} de {_MESES[data.month - 1]} de {data.year}, pág. {pagina}, coluna {coluna}.)"
+
+
+def _paragrafos_da_errata(linhas: list[str]) -> list[Bloco]:
+    blocos: list[Bloco] = []
+    atual: list[str] = []
+    for bruta in linhas:
+        linha = " ".join(bruta.split())
+        if not linha:
+            continue
+        if atual and (_INICIO_NA_ERRATA.match(linha) or atual[-1].endswith(":")):
+            blocos.append(Bloco(Estilo.CORPO, _juntar(atual)))
+            atual = []
+        atual.append(linha)
+    if atual:
+        blocos.append(Bloco(Estilo.CORPO, _juntar(atual)))
+    return blocos
+
+
+def estruturar_errata(
+    texto_errata: str, especie: Especie, nota: str, texto_do_original: str | None = None
+) -> Documento:
+    """Blocos do arquivo da errata. `texto_errata` começa pela linha "ERRATA"; `nota` é a da
+    publicação (`nota_da_publicacao`); `texto_do_original` (só no decreto) é o texto do decreto
+    da base, que abre o arquivo."""
+    texto = unicodedata.normalize("NFC", limpar_ligaduras(texto_errata)).replace("\r", "")
+    linhas = [l for l in texto.split("\n") if l.strip()]
+    if not linhas:
+        raise ErroNormalizacao("errata sem texto")
+    titulo, resto = " ".join(linhas[0].split()), linhas[1:]
+    avisos: list[str] = []
+    if especie.layout == "edital":
+        corpo = _corpo_e_assinatura_do_edital("\n".join(resto), especie, avisos, _INICIO_NA_ERRATA)
+        blocos = [Bloco(Estilo.TITULO, titulo), *corpo]
+        return Documento(tuple(blocos), tuple(avisos))
+    if texto_do_original is None:
+        raise ErroNormalizacao(f"a errata de {especie.nome.lower()} precisa do texto do original")
+    original = estruturar(texto_do_original, especie)
+    blocos = list(original.blocos)
+    depois_do_titulo = next(i for i, b in enumerate(blocos) if b.estilo is Estilo.TITULO) + 1
+    blocos.insert(depois_do_titulo, Bloco(Estilo.CORPO, NOTA_VIDE_ERRATA))
+    blocos += [Bloco(Estilo.TITULO, titulo), Bloco(Estilo.ASSINATURA, nota), *_paragrafos_da_errata(resto)]
+    return Documento(tuple(blocos), original.avisos)
+
+
+def gerar_pdf_da_errata(
+    texto_errata: str,
+    especie: Especie,
+    pasta_saida: Path,
+    nome: str,
+    nota: str,
+    texto_do_original: str | None = None,
+    simular: bool = False,
+    pasta_fontes: Path = PASTA_FONTES,
+) -> Path:
+    """Gera o PDF da errata em `pasta_saida / nome` e confere o texto relido (o mesmo dos blocos,
+    só com outros espaços). Em `simular`, gera numa pasta temporária que é apagada."""
+    documento = estruturar_errata(texto_errata, especie, nota, texto_do_original)
+    medidas = LAYOUT_EDITAL if especie.layout == "edital" else LAYOUT_ERRATA_DE_DECRETO
+    esperado = _para_conferencia("\n".join(b.texto for b in documento.blocos))
+
+    def gerar(destino: Path) -> Path:
+        parcial = destino.with_name(destino.name + ".part")
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            _montar_pdf(documento, nome.rpartition(".")[0], pasta_fontes, medidas).output(str(parcial))
+            relido = ler_pdf(parcial)
+            if relido.status is not StatusLeitura.OK or _para_conferencia(relido.texto) != esperado:
+                raise ErroNormalizacao("o texto do PDF da errata difere do esperado (caractere sem glifo na fonte?)")
+            parcial.replace(destino)
+        except ErroNormalizacao:
+            _remover(parcial)
+            raise
+        except Exception as erro:
+            _remover(parcial)
+            raise ErroNormalizacao(f"{type(erro).__name__}: {erro}") from erro
+        return destino
+
+    if simular:
+        with tempfile.TemporaryDirectory() as pasta_temporaria:
+            gerar(Path(pasta_temporaria) / nome)
+        destino = pasta_saida / nome
+    else:
+        destino = gerar(pasta_saida / nome)
+    for aviso in documento.avisos:
+        log.warning("%s | AVISO (normalização): %s", nome, aviso)
     return destino

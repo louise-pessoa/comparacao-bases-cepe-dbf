@@ -38,6 +38,8 @@ class Publicacao:
     pagina: int  # página do caderno onde o ato começa (base 1)
     # O caderno marca o ato como republicação ("(REPUBLICADO ...)"); não entra na ordem.
     marcada_como_republicacao: bool = False
+    # Coluna da página onde o ato começa (só a errata a usa: "pág. 10, coluna 2"); não entra na ordem.
+    coluna: int | None = None
 
     @property
     def extra(self) -> bool:
@@ -56,6 +58,8 @@ class Publicacao:
         dados: dict[str, object] = {"data": self.data.isoformat(), "caderno": self.caderno, "pagina": self.pagina}
         if self.marcada_como_republicacao:
             dados["republicado"] = True
+        if self.coluna is not None:
+            dados["coluna"] = self.coluna
         return dados
 
     @classmethod
@@ -66,7 +70,10 @@ class Publicacao:
         caderno = dados["caderno"]
         if not isinstance(caderno, str) or not caderno:
             raise ValueError(f"caderno inválido: {caderno!r}")
-        return cls(date.fromisoformat(str(dados["data"])), caderno, pagina, dados.get("republicado") is True)
+        coluna = dados.get("coluna")
+        if coluna is not None and (not isinstance(coluna, int) or isinstance(coluna, bool) or coluna < 1):
+            raise ValueError(f"coluna inválida: {coluna!r}")
+        return cls(date.fromisoformat(str(dados["data"])), caderno, pagina, dados.get("republicado") is True, coluna)
 
     def __str__(self) -> str:
         return f"{self.data:%d/%m/%Y}, {self.caderno}, p. {self.pagina}"
