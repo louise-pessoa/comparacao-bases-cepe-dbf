@@ -189,15 +189,16 @@ def _processar_errata(
     def entrada(situacao: str, arquivo: str | None) -> Entrada:
         return Entrada(especie_registro, numero, ano, publicacao, hash_texto, arquivo, situacao)
 
-    # Errata já na base: a mesma (descarta) ou outra (revisão: segunda errata do mesmo ato?).
-    ja_na_base = sorted(n for n in estado.nomes_na_base if especie.e_errata(n, numero, ano))
-    if ja_na_base:
-        leitura = ler_pdf(cfg.pasta_dbf / ja_na_base[0])
-        if leitura.status is StatusLeitura.OK and modulo_errata.contem_a_errata(leitura.texto, texto):
+    # Erratas do ato já na base: a mesma (descarta) ou outras (esta vira a próxima: "Errata 2").
+    for existente in modulo_errata.erratas_na_base(especie, numero, ano, estado.nomes_na_base):
+        leitura = ler_pdf(cfg.pasta_dbf / existente)
+        if leitura.status is not StatusLeitura.OK:
+            return revisao(f"{existente} da base não tem texto legível; confira se é esta errata")
+        if modulo_errata.contem_a_errata(leitura.texto, texto):
             estado.registro.adicionar(entrada(DUPLICATA, None))
             _salvar(estado.registro, simular)
-            return _descartar(pdf, Destino.DESCARTADO_DUPLICADO, f"{ja_na_base[0]} já traz esta errata", simular)
-        return revisao(f"a base já tem {ja_na_base[0]} com outro texto (outra errata do mesmo ato?); confira")
+            return _descartar(pdf, Destino.DESCARTADO_DUPLICADO, f"{existente} já traz esta errata", simular)
+    nome = modulo_errata.proxima_errata(especie, numero, ano, estado.nomes_na_base)
 
     texto_do_original, nota = None, ""
     if especie.layout != "edital":

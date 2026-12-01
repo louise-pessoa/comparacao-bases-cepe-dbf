@@ -213,9 +213,15 @@ pendentes: Decreto 58509.pdf está na base)`. No manifesto a errata é anotada c
 - Com os exemplos da base, os arquivos gerados para o Decreto 58.509 (decreto de 30/04/2025 e errata de 14/05/2025) e
   para o Edital 064/2025 (errata de 29/07/2025) dão texto idêntico ao da base.
 
+**Segunda errata do mesmo ato (decisão de 01/12/2026):** `Decreto 58509 Errata 2.pdf`, `Errata 3` e assim por diante
+(`Edital 064-2025 Errata 2.pdf` no edital). Cada arquivo traz só a sua errata (no decreto, com o decreto da base). O
+lote compara a errata com cada arquivo de errata do ato na base: se um deles já traz o texto dela, é a mesma errata e
+ela é descartada como duplicata; senão, ganha a ordem seguinte à maior que existe. No `--separar`, "já existe na DBF"
+só quando uma errata da base traz o mesmo texto.
+
 **Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou não tem texto legível
-(imagem); a coluna não foi achada; a base já tem uma errata desse ato com outro texto (uma segunda errata: o nome dela
-ainda não foi definido); a errata não traz o ano do edital. A mesma errata já arquivada é descartada como duplicata.
+(imagem); a coluna não foi achada; um arquivo de errata do ato na base não tem texto legível (não dá para saber se é a
+mesma errata); a errata não traz o ano do edital.
 
 ## Republicação
 
