@@ -45,6 +45,9 @@ CASOS = [
     ("PRORROGACAO", "Dispoe sobre a prorrogacao do prazo de fruicao do PRODEPE."),  # sem acentos
     ("RENOVACAO", "Dispõe sobre a renovação do prazo de fruição de estímulo do PRODEPE concedido pelo Decreto nº 40.909."),
     ("RENOVACAO", "Dispõe sobre as renovações dos prazos de fruição do PRODEPE."),  # plural (presumido)
+    # sem o artigo, ementa que também modifica o decreto da empresa (Decreto 37.202/2011)
+    ("RENOVACAO", "Dispõe sobre renovação do prazo de fruição e introduz modificações no Decreto nº 25.110, de 23 de "
+     "janeiro de 2003, e alteração, que concede incentivo do PRODEPE à empresa CENTRAL WIRELESS TELECOM LTDA."),
     # --- Segunda prorrogação / renovação (presumidos) ---
     ("SEGUNDA_PRORROGACAO", "Dispõe sobre a segunda prorrogação do prazo de fruição de estímulo do PRODEPE."),
     ("SEGUNDA_PRORROGACAO", "Dispõe sobre a 2ª prorrogação do prazo de fruição de estímulo do PRODEPE."),
