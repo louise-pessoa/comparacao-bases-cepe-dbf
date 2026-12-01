@@ -33,7 +33,7 @@ from fpdf import FPDF
 
 from dbf_cepe.leitura.identificador import StatusIdentificacao, identificar
 from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
-from dbf_cepe.leitura.separador import AtoSeparado
+from dbf_cepe.leitura.separador import AtoSeparado, ErrataSeparada
 from dbf_cepe.pipeline.comparacao import comparar_textos, palavras
 from dbf_cepe.pipeline.publicacao import Publicacao, metadados
 
@@ -64,7 +64,7 @@ def _remover(caminho: Path) -> None:
             pass
 
 
-def _montar_pdf(ato: AtoSeparado, pasta_fontes: Path) -> FPDF:
+def _montar_pdf(ato: AtoSeparado | ErrataSeparada, pasta_fontes: Path) -> FPDF:
     regular, negrito = pasta_fontes / FONTE_REGULAR, pasta_fontes / FONTE_NEGRITO
     for fonte in (regular, negrito):
         if not fonte.is_file():
@@ -81,7 +81,8 @@ def _montar_pdf(ato: AtoSeparado, pasta_fontes: Path) -> FPDF:
     if ato.data_publicacao is not None and ato.caderno:
         # A data do caderno acompanha o ato até a etapa 5 (ver publicacao.py).
         publicacao = Publicacao(
-            ato.data_publicacao, ato.caderno, ato.pagina_inicial, ato.marcado_como_republicacao
+            ato.data_publicacao, ato.caderno, ato.pagina_inicial,
+            getattr(ato, "marcado_como_republicacao", False), getattr(ato, "coluna", None),
         )
         pdf.set_keywords(metadados(publicacao))
     pdf.add_page()
@@ -106,12 +107,19 @@ def _corpo_que_cabe(pdf: FPDF, linha: str, tamanho: float) -> float:
     return max(_MENOR_FONTE, int(tamanho * largura * 0.97 / necessaria * 10) / 10)
 
 
-def _conferir(parcial: Path, ato: AtoSeparado) -> None:
+def _conferir(parcial: Path, ato: AtoSeparado | ErrataSeparada) -> None:
     leitura = ler_pdf(parcial)
     if leitura.status is not StatusLeitura.OK:
         raise ErroExportacao(f"PDF gerado não pôde ser relido ({leitura.status.value}): {leitura.detalhe}")
     ident = identificar(leitura.texto)
-    if ident.status is not StatusIdentificacao.IDENTIFICADO or ident.numero != ato.numero:
+    if isinstance(ato, ErrataSeparada):
+        # A errata não é um ato identificável: confere que o lote vai lê-la como errata do mesmo ato.
+        from dbf_cepe.pipeline.errata import referido_do_texto
+
+        referido = referido_do_texto(leitura.texto)
+        if referido is None or (referido.especie, referido.numero) != (ato.especie, ato.numero):
+            raise ErroExportacao(f"PDF gerado não se lê como a errata de {ato.especie.nome} {ato.numero}")
+    elif ident.status is not StatusIdentificacao.IDENTIFICADO or ident.numero != ato.numero:
         raise ErroExportacao(
             f"PDF gerado foi identificado como {ident.numero!r} ({ident.status.value}), "
             f"esperado {ato.numero!r}"
@@ -127,9 +135,9 @@ def _conferir(parcial: Path, ato: AtoSeparado) -> None:
 
 
 def gravar_pdf_do_ato(
-    ato: AtoSeparado, destino: Path, pasta_fontes: Path = PASTA_FONTES
+    ato: AtoSeparado | ErrataSeparada, destino: Path, pasta_fontes: Path = PASTA_FONTES
 ) -> Path:
-    """Grava o decreto em `destino` (um arquivo .pdf que ainda não existe)."""
+    """Grava o ato (ou a errata) em `destino` (um arquivo .pdf que ainda não existe)."""
     if destino.exists():
         raise ErroExportacao(f"{destino.name} já existe; não será sobrescrito")
     parcial = destino.with_name(destino.name + ".part")

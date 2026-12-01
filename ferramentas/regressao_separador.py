@@ -77,7 +77,7 @@ def _resumo(texto: str, limite: int = 70) -> str:
     return texto if len(texto) <= limite else texto[: limite - 1] + "…"
 
 
-def detalhar(antes: list, depois: list) -> tuple[list[str], list[str]]:
+def detalhar(antes: list, depois: list, especie: str = "Decreto") -> tuple[list[str], list[str]]:
     """Linhas de relatório e o tipo de cada mudança, decreto a decreto, entre duas
     separações do mesmo caderno (listas de [numero, cabecalho, texto, pag_ini, pag_fim,
     avisos], com os dados do caderno no último item)."""
@@ -87,7 +87,7 @@ def detalhar(antes: list, depois: list) -> tuple[list[str], list[str]]:
     a, d = por_chave(antes), por_chave(depois)
     linhas, tipos = [], []
     for chave in sorted(a.keys() | d.keys(), key=lambda k: (k[1], k[0])):
-        rotulo = f"  Decreto {chave[0]} (p. {chave[1]})"
+        rotulo = f"  {especie.capitalize()} {chave[0]} (p. {chave[1]})"
         if chave not in a or chave not in d:
             linhas.append(f"{rotulo}: {'novo' if chave not in a else 'sumiu'}")
             tipos.append("decreto novo ou sumido")
@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         linha = f"{Path(pdf).name[:44]:<44} {rotulo}={len(depois[pdf]) - 1:>3}  {'IDÊNTICO' if igual else 'DIFERENTE'}"
         print(linha if igual else marcar(linha, logging.WARNING, cores))
         if detalhes and not igual:
-            linhas, tipos = detalhar(antes[pdf], depois[pdf])
+            linhas, tipos = detalhar(antes[pdf], depois[pdf], especie)
             print("\n".join(f"    {x}" for x in linhas))
             for tipo in tipos:
                 contagem[tipo] = contagem.get(tipo, 0) + 1

@@ -30,6 +30,7 @@ from dbf_cepe.config import (
 from dbf_cepe.leitura.identificador import Identificacao, StatusIdentificacao, identificar
 from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
 from dbf_cepe.pipeline import armazenamento, comparacao, normalizador
+from dbf_cepe.pipeline import errata as modulo_errata
 from dbf_cepe.pipeline.armazenamento import (
     ArquivoJaExiste,
     ErroArmazenamento,
@@ -121,6 +122,11 @@ def processar_arquivo(
     if leitura.status is StatusLeitura.IMAGEM:
         return _mover(pdf, cfg.pasta_ocr, Destino.ENVIADO_OCR, leitura.detalhe, simular)
 
+    # --- Errata (fase 5): começa por "ERRATA" e corrige um ato de espécie ativa ---
+    referido = modulo_errata.referido_do_texto(leitura.texto)
+    if referido is not None:
+        return _processar_errata(pdf, cfg, estado, simular, leitura.texto, referido, publicacao)
+
     # --- Etapa 2: identificação -------------------------------------------
     ident = identificar(leitura.texto)
     if ident.status is StatusIdentificacao.OUTRA_ESPECIE:
@@ -151,6 +157,90 @@ def processar_arquivo(
         return _sem_tipo(pdf, cfg, nome, ident, simular)
     estado.vistos_no_lote.add(chave_nome(nome))
     return _normalizar_e_gravar(pdf, cfg, estado, simular, ident, nome, ())
+
+
+def _processar_errata(
+    pdf: Path,
+    cfg: Configuracao,
+    estado: EstadoDoLote,
+    simular: bool,
+    texto: str,
+    referido: modulo_errata.AtoReferido,
+    publicacao: Publicacao | None,
+) -> Destino:
+    """Grava "Decreto N Errata.pdf" / "Edital NNN-AAAA Errata.pdf" (ver pipeline/errata.py)."""
+    especie, numero, ano = referido.especie, referido.numero, referido.chave_ano
+    nome = referido.nome_da_errata
+    rotulo = nome or f"errata de {especie.nome} {numero}"
+    assert cfg.pasta_dbf is not None
+
+    def revisao(motivo: str) -> Destino:
+        return _mover(pdf, cfg.pasta_erros, Destino.ENVIADO_ERROS, f"{rotulo}: {motivo}", simular)
+
+    if nome is None:
+        return revisao("a errata não traz o ano do ato referido")
+    if publicacao is None:
+        return revisao("errata sem a publicação nos metadados do PDF (posto à mão em pendentes?)")
+    especie_registro = modulo_errata.especie_no_registro(especie)
+    if estado.registro.ja_registrada(especie_registro, numero, ano, publicacao):
+        return _descartar(pdf, Destino.DESCARTADO_DUPLICADO, f"{nome}: publicação de {publicacao} já registrada", simular)
+    hash_texto = hash_do_texto(texto)
+
+    def entrada(situacao: str, arquivo: str | None) -> Entrada:
+        return Entrada(especie_registro, numero, ano, publicacao, hash_texto, arquivo, situacao)
+
+    # Errata já na base: a mesma (descarta) ou outra (revisão: segunda errata do mesmo ato?).
+    ja_na_base = sorted(n for n in estado.nomes_na_base if especie.e_errata(n, numero, ano))
+    if ja_na_base:
+        leitura = ler_pdf(cfg.pasta_dbf / ja_na_base[0])
+        if leitura.status is StatusLeitura.OK and modulo_errata.contem_a_errata(leitura.texto, texto):
+            estado.registro.adicionar(entrada(DUPLICATA, None))
+            _salvar(estado.registro, simular)
+            return _descartar(pdf, Destino.DESCARTADO_DUPLICADO, f"{ja_na_base[0]} já traz esta errata", simular)
+        return revisao(f"a base já tem {ja_na_base[0]} com outro texto (outra errata do mesmo ato?); confira")
+
+    texto_do_original, nota = None, ""
+    if especie.layout != "edital":
+        originais = modulo_errata.arquivos_do_original(especie, numero, ano, estado.nomes_na_base)
+        if not originais:
+            return revisao(f"o original ({especie.nome_arquivo(numero, ano)}) não está na base")
+        leitura = ler_pdf(cfg.pasta_dbf / originais[0])
+        if leitura.status is not StatusLeitura.OK:
+            return revisao(f"{originais[0]} da base não tem texto legível ({leitura.status.value})")
+        texto_do_original = comparacao.sem_moldura_da_base(leitura.texto)
+        nota = modulo_errata.nota(publicacao) or ""
+        if not nota:
+            return revisao("a coluna da errata não está nos metadados do PDF")
+
+    try:
+        gerado = normalizador.gerar_pdf_da_errata(
+            texto, especie, cfg.pasta_normalizados, nome, nota, texto_do_original, simular
+        )
+    except ErroNormalizacao as erro:
+        return revisao(f"normalização falhou ({erro})")
+
+    def conferir(arquivo: Path, descricao: str) -> None:
+        relido = ler_pdf(arquivo)
+        if relido.status is not StatusLeitura.OK or not modulo_errata.contem_a_errata(relido.texto, texto):
+            raise GravacaoDivergente(f"{descricao} não traz o texto da errata")
+
+    try:
+        armazenamento.armazenar(gerado, nome, cfg.pasta_dbf, pdf, simular, conferencia=conferir)
+    except ArquivoJaExiste:
+        armazenamento.descartar_se_existir(gerado)
+        log.error("%s | %s | %s apareceu na DBF durante o lote", pdf.name, Destino.FALHA_AO_GRAVAR.value, nome)
+        return Destino.FALHA_AO_GRAVAR
+    except GravacaoDivergente as erro:
+        return revisao(f"gravação na DBF não confere ({erro})")
+    except ErroArmazenamento as erro:
+        log.error("%s | %s | %s: %s", pdf.name, Destino.FALHA_AO_GRAVAR.value, nome, erro)
+        return Destino.FALHA_AO_GRAVAR
+    estado.nomes_na_base.add(nome)
+    estado.registro.adicionar(entrada(GRAVADO, nome))
+    _salvar(estado.registro, simular)
+    saida.linha_do_item(log, "%s | %s | %s (errata de %s)", pdf.name, Destino.CONCLUIDO.value, nome,
+                        especie.nome_arquivo(numero, ano))
+    return Destino.CONCLUIDO
 
 
 def _sem_tipo(pdf: Path, cfg: Configuracao, nome: str, ident: Identificacao, simular: bool) -> Destino:

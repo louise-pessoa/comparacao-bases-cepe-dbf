@@ -27,8 +27,9 @@ from dbf_cepe import saida
 from dbf_cepe.regras.especies import DECRETO
 from dbf_cepe.regras.programas import cita_programa_so_no_corpo, programas_do_ato
 from dbf_cepe.leitura.separador import (
-    AtoSeparado, ErroSeparacao, ResultadoSeparacao, data_do_caderno, separar_caderno,
+    AtoSeparado, ErrataSeparada, ErroSeparacao, ResultadoSeparacao, data_do_caderno, separar_caderno,
 )
+from dbf_cepe.pipeline import errata as modulo_errata
 
 log = logging.getLogger("pipeline")
 
@@ -83,6 +84,10 @@ class ContextoDaGravacao:
     textos_no_lote: dict[tuple[str, str, str | None], set[str]] = field(default_factory=dict)
 
 
+# Erratas (fase 5): situação da errata gravada em pendentes, no log e no manifesto.
+ERRATA_GRAVADA = "ERRATA"
+
+
 def _relatar_caderno(
     cfg: Configuracao,
     caderno: Path,
@@ -92,6 +97,7 @@ def _relatar_caderno(
     comparar: bool = False,
     contexto: ContextoDaGravacao | None = None,
     resultado: ResultadoSeparacao | None = None,
+    no_escopo: set[tuple[str, str, str | None]] | None = None,
 ) -> None:
     # Cada ato passa pelo critério da leitura em cascata; o reprovado em todos os níveis
     # sai com um aviso (revisão manual).
@@ -108,6 +114,9 @@ def _relatar_caderno(
     for ato in resultado.atos:
         with saida.item(ato.nome_padrao or ato.rotulo):
             _relatar_ato(cfg, caderno, ato, indice, gravar, resumo, comparar, contexto, gravados, decretos_dbf)
+    for errata in resultado.erratas:
+        with saida.item(errata.rotulo):
+            _relatar_errata(cfg, errata, indice, gravar, resumo, contexto, no_escopo or set(), decretos_dbf)
     for aviso in resultado.avisos:
         log.warning("%s", aviso)
     resumo.avisos += len(resultado.avisos)
@@ -199,6 +208,68 @@ def _relatar_ato(
     saida.linha_do_item(log, "%s | %s | %s | %s | %s", nome, paginas, tipo, programa, situacao)
 
 
+def _relatar_errata(
+    cfg: Configuracao,
+    errata: ErrataSeparada,
+    indice: set[str] | None,
+    gravar: bool,
+    resumo: ResumoRelatorio,
+    contexto: ContextoDaGravacao | None,
+    no_escopo: set[tuple[str, str, str | None]],
+    decretos_dbf: list[dict[str, object]],
+) -> None:
+    """Errata de decreto ou edital (ver pipeline/errata.py)."""
+    referido = modulo_errata.AtoReferido(errata.especie, errata.numero, errata.ano, errata.orgao)
+    nomes = contexto.nomes_na_base if contexto is not None else indice
+    entra, motivo = modulo_errata.escopo(referido, errata.texto, nomes, no_escopo)
+    nome = errata.rotulo
+    original = errata.nome_do_original or f"{errata.especie.nome} {errata.numero}"
+    onde = f"p. {errata.pagina_inicial}, coluna {errata.coluna or '?'}"
+    if not entra:
+        situacao = f"fora do escopo da DBF ({motivo})"
+    elif errata.nome_padrao is not None and indice is not None and ja_existe(indice, errata.nome_padrao):
+        situacao = "já existe na DBF"
+    elif errata.coluna is None:
+        situacao = f"{limpeza.REVISAO_MANUAL} (a coluna da errata não foi achada na página; não gravada)"
+    elif gravar and indice is not None and contexto is not None and errata.data_publicacao and errata.caderno:
+        situacao = _gravar_errata(cfg, errata, motivo, contexto, resumo)
+    elif indice is None:
+        situacao = "base da DBF não consultada"
+    else:
+        situacao = f"{ERRATA_GRAVADA} ({motivo})"
+    resumo.situacoes[situacao.split(" (")[0]] += 1
+    if entra:
+        decretos_dbf.append({
+            "numero": errata.numero, "pagina": errata.pagina_inicial, "situacao": situacao.split(" (")[0],
+            "especie": modulo_errata.especie_no_registro(errata.especie), "ano": errata.chave_ano,
+        })
+    if entra:  # o aviso de leitura (coluna não achada) só importa para a errata da DBF
+        for aviso in errata.avisos:
+            saida.aviso(log, "%s", aviso)
+        resumo.avisos += bool(errata.avisos)
+    saida.linha_do_item(log, "%s | %s | errata de %s | %s", nome, onde, original, situacao)
+
+
+def _gravar_errata(
+    cfg: Configuracao, errata: ErrataSeparada, motivo: str, contexto: ContextoDaGravacao, resumo: ResumoRelatorio
+) -> str:
+    assert errata.nome_padrao is not None and errata.data_publicacao is not None and errata.caderno
+    publicacao = Publicacao(errata.data_publicacao, errata.caderno, errata.pagina_inicial, coluna=errata.coluna)
+    especie_registro = modulo_errata.especie_no_registro(errata.especie)
+    if contexto.registro.ja_registrada(especie_registro, errata.numero, errata.chave_ano, publicacao):
+        return "já registrado (mesma publicação)"
+    destino = cfg.pasta_temp / nome_em_pendentes(errata.nome_padrao, errata)
+    if destino.exists():
+        return f"{ERRATA_GRAVADA} (já está em pendentes)"
+    try:
+        gravar_pdf_do_ato(errata, destino)
+    except ErroExportacao as erro:
+        log.error("%s | falha ao gravar em pendentes: %s", errata.nome_padrao, erro)
+        resumo.falhas += 1
+        return f"{ERRATA_GRAVADA} (FALHA ao gravar)"
+    return f"{ERRATA_GRAVADA} (gravada em pendentes: {motivo})"
+
+
 def _descrever(comparado: comparacao.Comparacao) -> str:
     if not comparado.lido:
         return f" (PDF da base não lido: {comparado.detalhe})"
@@ -250,7 +321,7 @@ def _resumir_comparacoes(resumo: ResumoRelatorio) -> None:
         log.info("  %6.2f%%  %s", comparado.similaridade * 100, nome)
 
 
-def nome_em_pendentes(nome: str, ato: AtoSeparado) -> str:
+def nome_em_pendentes(nome: str, ato: AtoSeparado | ErrataSeparada) -> str:
     """Nome do PDF intermediário com a publicação: 'Decreto 61055 - 20260715_ResumoDiario p3.pdf'.
     Duas publicações do mesmo número (mesmo caderno ou não) não colidem em pendentes."""
     raiz, _, extensao = nome.rpartition(".")
@@ -399,8 +470,13 @@ def _relatorio(
     resultados = [_separar(caderno) for caderno in cadernos]
     if contexto is not None:
         contexto.textos_no_lote = _textos_no_lote(resultados)
+    # Atos da DBF nos cadernos desta rodada: sinal de escopo da errata que os corrige.
+    no_escopo = {
+        modulo_errata.chave_no_lote(a.especie, a.numero, a.chave_ano)
+        for r in resultados for a in r.atos if criterio.da_dbf(a)
+    }
     for caderno, resultado in zip(cadernos, resultados):
-        _relatar_caderno(cfg, caderno, indice, gravar, resumo, comparar, contexto, resultado)
+        _relatar_caderno(cfg, caderno, indice, gravar, resumo, comparar, contexto, resultado, no_escopo)
     _resumir_comparacoes(resumo)
     saida.fechar(log)
     log.info("Total: %d caderno(s), %d ato(s).", resumo.cadernos, resumo.atos)

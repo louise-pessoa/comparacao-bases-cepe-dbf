@@ -3,9 +3,10 @@
 Sincroniza a base local de atos dos programas de estímulos fiscais da Diretoria de Benefícios Fiscais (DBF) com os atos
 publicados pela CEPE no Diário Oficial de Pernambuco:
 
-- baixa os cadernos do Diário e separa os decretos e os editais;
+- baixa os cadernos do Diário e separa os decretos, os editais e as erratas deles;
 - descarta o que a DBF já tem e reconhece republicações (o mesmo número publicado de novo, em outra data);
-- recria cada decreto e edital inédito em um PDF limpo e linear, mais fácil de ler por IA ("Normalização na Fonte");
+- recria cada decreto e edital inédito em um PDF limpo e linear, mais fácil de ler por IA ("Normalização na Fonte"),
+  e a errata como `Decreto N Errata.pdf` / `Edital NNN-AAAA Errata.pdf`, no formato da base;
 - cataloga, só para leitura, decretos, editais, portarias, erratas e republicações.
 
 Análise semântica dos atos **não** faz parte do projeto.
@@ -20,7 +21,7 @@ Análise semântica dos atos **não** faz parte do projeto.
 | 3 | Validação de duplicidade e republicação contra a base da DBF | implementada |
 | 4 | Normalização: PDF limpo com o layout da base (decreto: o da DBF; edital: o texto do SDOE) (fpdf2) | implementada |
 | 5 | Gravação na pasta da DBF | implementada |
-| – | Catálogo dos atos (CSV, só leitura) | implementada; portaria e errata só reconhecidas, fora do pipeline |
+| – | Catálogo dos atos (CSV, só leitura) | implementada; a portaria só é reconhecida, fora do pipeline |
 
 O original só é descartado depois de o resultado ser gravado e conferido na base.
 

@@ -58,7 +58,7 @@ import pymupdf
 
 from dbf_cepe.regras import especies as _regras_especies
 from dbf_cepe.regras.especies import Especie
-from dbf_cepe.regras.regras_atos import NOMES_DE_MARCADOR, limpar_ligaduras  # uma fonte só
+from dbf_cepe.regras.regras_atos import NOMES_DE_MARCADOR, limpar_ligaduras, limpar_texto  # uma fonte só
 from dbf_cepe.regras.regras_atos import identificar as identificar_atos
 from dbf_cepe.leitura.reader import _ilegivel, _pagina_digitalizada
 
@@ -212,12 +212,53 @@ class AtoSeparado:
 
 
 @dataclass(frozen=True)
+class ErrataSeparada:
+    """Uma errata de decreto ou edital recortada do caderno (fase 5, 01/12/2026). Não tem número
+    próprio: `especie`, `numero`, `ano` e `orgao` são os do ATO REFERIDO, lidos do começo dela
+    pela mesma regra do catálogo (regras_atos.identificar)."""
+    especie: Especie  # espécie do ato referido (DECRETO, EDITAL)
+    numero: str
+    ano: str | None
+    orgao: str | None  # quando a errata traz a sigla ("No EDITAL DBF Nº 064/2025")
+    texto: str  # da linha "ERRATA" ao fim da errata
+    pagina_inicial: int
+    pagina_final: int
+    # Coluna da página onde a errata começa (1 = a da esquerda), para a nota "(Publicada no Diário
+    # Oficial de ..., pág. X, coluna Y.)"; None se a posição não pôde ser achada no PDF.
+    coluna: int | None = None
+    data_publicacao: date | None = None
+    caderno: str | None = None
+    avisos: tuple[str, ...] = ()
+
+    @property
+    def chave_ano(self) -> str | None:
+        return self.especie.ano_da_chave(self.ano)
+
+    @property
+    def nome_do_original(self) -> str | None:
+        """'Decreto 58509.pdf', 'Edital 064-2025.pdf'; None sem o ano que o nome exige."""
+        return self.especie.nome_do_ato(self.numero, self.ano)
+
+    @property
+    def nome_padrao(self) -> str | None:
+        """'Decreto 58509 Errata.pdf', 'Edital 064-2025 Errata.pdf'; None sem o ano exigido."""
+        if self.especie.usa_ano and not self.ano:
+            return None
+        return self.especie.nome_da_errata(self.numero, self.chave_ano)
+
+    @property
+    def rotulo(self) -> str:
+        return self.nome_padrao or f"{self.especie.nome} {self.numero} Errata (sem ano)"
+
+
+@dataclass(frozen=True)
 class ResultadoSeparacao:
     """Agrupe atos separados, páginas digitalizadas e avisos da edição."""
     atos: tuple[AtoSeparado, ...]
     paginas: int
     paginas_digitalizadas: tuple[int, ...] = ()
     avisos: tuple[str, ...] = field(default=())
+    erratas: tuple[ErrataSeparada, ...] = ()
 
 
 def _regex_marcadores(especies: tuple[Especie, ...]) -> re.Pattern[str]:
@@ -595,15 +636,121 @@ def ler_caderno(caminho: Path, por_coluna: bool = False) -> tuple[str, list[int]
     return texto, inicios, digitalizadas, paginas
 
 
+# Errata (fase 5). Título de seção que o trecho da errata pega do ato seguinte quando ela não tem
+# fecho (a errata de decreto termina no "Leia-se"): linhas em maiúsculas sem pontuação no fim.
+_PONTUACAO_DE_FIM = (".", ":", ";", ",", "”", '"', ")")
+
+
+def _sem_titulo_no_fim(trecho: str) -> str:
+    linhas = trecho.rstrip().split("\n")
+    while len(linhas) > 2:
+        ultima = linhas[-1].strip()
+        if ultima and (any(c.islower() for c in ultima) or ultima.endswith(_PONTUACAO_DE_FIM)):
+            break
+        linhas.pop()
+    return "\n".join(linhas)
+
+
+def _fim_da_errata(trecho: str, especie: Especie) -> str:
+    """A errata vai até o fecho e o cargo de quem assina (errata de edital: "Recife, <data>." /
+    nome / "Diretor"); sem fecho, até antes do título da seção seguinte."""
+    for candidata in (especie, _regras_especies.EDITAL):
+        if candidata.fecho and candidata.fecho.search(trecho):
+            fim = _fim_sem_anexo(trecho, candidata)
+            if fim is not None:
+                return trecho[:fim].rstrip()
+    return _sem_titulo_no_fim(trecho)
+
+
+_FOLGA_DA_COLUNA = 2.0
+
+
+def coluna_na_pagina(pagina: pymupdf.Page, x: float) -> int | None:
+    """Coluna (1 = a da esquerda) em que fica a posição horizontal `x`. As colunas são as faixas
+    ocupadas pelos blocos de texto que não atravessam a página (os mesmos critérios da leitura
+    por coluna); None se `x` não cair em nenhuma."""
+    limite = _LARGURA_QUE_ATRAVESSA * pagina.rect.width
+    faixas: list[list[float]] = []
+    caixas = sorted(
+        (b[0], b[2]) for b in pagina.get_text("blocks") if b[6] == 0 and b[4].strip() and b[2] - b[0] <= limite
+    )
+    for x0, x1 in caixas:
+        if faixas and x0 <= faixas[-1][1] + _FOLGA_DA_COLUNA:
+            faixas[-1][1] = max(faixas[-1][1], x1)
+        else:
+            faixas.append([x0, x1])
+    return next((i for i, (x0, x1) in enumerate(faixas, 1) if x0 - _FOLGA_DA_COLUNA <= x <= x1), None)
+
+
+def _coluna_da_errata(doc: pymupdf.Document, pagina: int, texto: str) -> int | None:
+    """Coluna onde a errata começa: a posição da primeira linha do texto dela (depois do
+    "ERRATA") na página. None se a linha não for achada uma vez só."""
+    if not 1 <= pagina <= doc.page_count:
+        return None
+    linhas = [l.strip() for l in texto.split("\n")[1:] if l.strip()]
+    pagina_pdf = doc[pagina - 1]
+    # Trechos cada vez mais curtos da linha: o mais longo distingue erratas que começam igual
+    # ("No inciso VI do art. 1º do Decreto nº 48.143..." e "... 48.166..." na mesma página).
+    for linha in linhas[:2]:
+        for tamanho in (90, 60, 40):
+            trecho = linha[:tamanho]
+            if len(trecho) < 12:
+                continue
+            achados = pagina_pdf.search_for(trecho)
+            if len(achados) == 1:
+                return coluna_na_pagina(pagina_pdf, achados[0].x0)
+    return None
+
+
+def separar_erratas(
+    texto: str, inicios: list[int], especies: tuple[Especie, ...], doc: pymupdf.Document | None = None
+) -> list[ErrataSeparada]:
+    """As erratas de decreto e de edital (das espécies pedidas) do texto do caderno."""
+    por_destino = {e.nome.casefold(): e for e in especies}
+    limpo = limpar_texto(texto)
+    erratas = []
+    for achado in identificar_atos(limpo, inicios):
+        if achado.especie != "Errata" or achado.destino not in por_destino or not achado.ref_numero:
+            continue
+        especie = por_destino[achado.destino]
+        trecho = _fim_da_errata(limpo[achado.posicao : achado.fim].strip("\n"), especie)
+        trecho = "\n".join(linha.rstrip() for linha in trecho.split("\n"))
+        pagina_final = _pagina_da_posicao(inicios, achado.posicao + max(len(trecho) - 1, 0))
+        coluna = _coluna_da_errata(doc, achado.pagina or 1, trecho) if doc is not None else None
+        avisos = () if coluna is not None or doc is None else ("coluna da errata não achada na página",)
+        erratas.append(ErrataSeparada(
+            especie, achado.ref_numero, achado.ref_ano, achado.ref_orgao, unicodedata.normalize("NFC", trecho),
+            achado.pagina or 1, pagina_final, coluna, avisos=avisos,
+        ))
+    return erratas
+
+
+def _absorvido_por_errata(ato: AtoSeparado, erratas: list[ErrataSeparada]) -> bool:
+    """O cabeçalho do ato é o do ato corrigido, repetido no começo da errata ("ERRATA" / "EDITAL
+    DBF Nº 016/2020" / "Onde se lê"): não é um ato novo (a mesma regra do catálogo)."""
+    return any(
+        e.especie is ato.especie and e.numero.lstrip("0") == ato.numero.lstrip("0")
+        and e.pagina_inicial == ato.pagina_inicial and ato.cabecalho in " ".join(e.texto.split())
+        for e in erratas
+    )
+
+
 def separar_caderno(
     caminho: Path, especies: tuple[Especie, ...] | None = None
 ) -> ResultadoSeparacao:
-    """Lê o caderno e devolve um `AtoSeparado` por ato das espécies pedidas."""
+    """Lê o caderno e devolve um `AtoSeparado` por ato das espécies pedidas e as erratas delas."""
+    especies = especies if especies is not None else _regras_especies.ESPECIES_ATIVAS
     texto, inicios, digitalizadas, paginas = ler_caderno(caminho)
 
     atos, avisos = separar_texto(texto, inicios, especies)
     nome = Path(caminho).name  # aceita também o caminho como texto
     publicado_em = data_do_caderno(nome)
+    with pymupdf.open(caminho) as doc:
+        erratas = [
+            replace(e, data_publicacao=publicado_em, caderno=nome)
+            for e in separar_erratas(texto, inicios, especies, doc)
+        ]
+    atos = [ato for ato in atos if not _absorvido_por_errata(ato, erratas)]
     marcados = {
         (achado.especie, achado.numero, achado.pagina)
         for achado in identificar_atos(texto, inicios)
@@ -623,4 +770,4 @@ def separar_caderno(
         )
     if not atos and not digitalizadas and not texto.strip():
         avisos.append("nenhum texto extraível no caderno")
-    return ResultadoSeparacao(tuple(atos), paginas, digitalizadas, tuple(avisos))
+    return ResultadoSeparacao(tuple(atos), paginas, digitalizadas, tuple(avisos), tuple(erratas))

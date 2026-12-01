@@ -89,4 +89,6 @@ def test_errata_de_decreto_e_o_decreto_com_a_errata_no_fim():
     assert "(Vide errata no final do texto.)" in texto
     assert "(Publicada no Diário Oficial de 14 de maio de 2025, pág. 10, coluna 2.)" in texto
     assert texto.index("Governadora do Estado") < texto.index("ERRATA") < texto.index("Onde se lê")
-    assert DECRETO.e_da_familia("Decreto 58509 Errata.pdf", "58509")
+    # A errata não é uma publicação do número: fica fora da família (regra de republicação).
+    assert not DECRETO.e_da_familia("Decreto 58509 Errata.pdf", "58509")
+    assert DECRETO.e_errata("Decreto 58509 Errata.pdf", "58509")

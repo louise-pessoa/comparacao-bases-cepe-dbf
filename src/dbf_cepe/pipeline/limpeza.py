@@ -61,7 +61,7 @@ log = logging.getLogger("pipeline")
 NOME_SIMULACAO = "limpeza_simulada.json"
 # Situações do relatório (`--separar --gravar`) em que o decreto foi para pendentes e, depois
 # do lote, tem de estar no registro de publicações.
-SITUACOES_PARA_PENDENTES = ("INÉDITO", "REPUBLICAÇÃO", "ANTERIOR À DA BASE", "CONFERIR DUPLICATA")
+SITUACOES_PARA_PENDENTES = ("INÉDITO", "REPUBLICAÇÃO", "ANTERIOR À DA BASE", "CONFERIR DUPLICATA", "ERRATA")
 REVISAO_MANUAL = "REVISÃO MANUAL"
 # Situação do decreto no manifesto quando a base tem o número num PDF em imagem ou ilegível, sem
 # comparação (o --separar --gravar o dá como "já existe na DBF (PDF da base é imagem...)").
@@ -187,7 +187,8 @@ def _motivos_do_registro(
         numero, pagina, situacao = decreto["numero"], decreto["pagina"], decreto["situacao"]
         # Manifesto sem "especie": só havia decretos.
         especie, ano = decreto.get("especie", DECRETO.nome), decreto.get("ano")
-        ato = f"{especie} {numero}" + (f"/{ano}" if ano else "")
+        base, sufixo, _ = especie.partition(" Errata")  # "Decreto Errata" -> "Decreto 58509 Errata"
+        ato = f"{base} {numero}" + (f"/{ano}" if ano else "") + sufixo
         if situacao == REVISAO_MANUAL:
             motivos.append(f"{ato} em revisão manual")
             continue

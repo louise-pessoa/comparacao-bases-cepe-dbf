@@ -5,9 +5,9 @@ pelo projeto aparecem com a data.
 
 ## Escopo
 
-- O **pipeline** (etapas 1b a 5) trata **decretos** e **editais** (o edital entrou em 30/11/2026; ver "Nova espécie").
-  Portarias e erratas são só reconhecidas pelo catálogo: a portaria não entra (decisão da DBF de 27/11/2026); a errata
-  entra numa fase futura.
+- O **pipeline** (etapas 1b a 5) trata **decretos**, **editais** e as **erratas** deles (o edital entrou em 30/11/2026,
+  a errata em 01/12/2026; ver "Nova espécie" e "Errata"). A portaria é só reconhecida pelo catálogo: não entra (decisão
+  da DBF de 27/11/2026).
 - Edital: só os da DBF/DBM que citam programa (o mesmo escopo do catálogo), gravados como `Edital 035-2026.pdf`.
 - Dentro dos decretos, só interessam os de **programas de benefício fiscal da DBF** (`regras/programas.py`). Crédito
   suplementar, utilidade pública e outros assuntos são ignorados.
@@ -94,9 +94,10 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 |---|---|
 | Não abre, vazio, sem páginas ou com senha | `dados/erros` |
 | Digitalizado (total ou parcialmente) | `dados/leitura tesseract`, com o nome original |
-| Começa por Lei, Portaria, Errata... | descartado |
+| Errata de decreto ou de edital | gera o arquivo da errata (ver "Errata") |
+| Começa por Lei, Portaria, outra errata... | descartado |
 | Sem cabeçalho reconhecível, ou com cabeçalhos de mais de um ato | `dados/erros` (revisão manual) |
-| Decreto | segue para a etapa 3 |
+| Decreto ou edital | segue para a etapa 3 |
 
 - O cabeçalho `DECRETO Nº ...` precisa estar no início do texto e em maiúsculas, para não confundir o ato com decretos
   citados.
@@ -128,7 +129,6 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 
 **Limitações:**
 
-- Errata continua fora: tem o número do ato referido, mas não é separada como decreto.
 - A checagem de pastas sobrepostas compara caminhos já resolvidos, sem diferenciar maiúsculas. A mesma pasta acessada por
   dois caminhos de natureza diferente (por exemplo, `G:` e um caminho de rede UNC) não é detectada.
 
@@ -179,6 +179,43 @@ O PDF normalizado vai para a pasta da DBF como `Decreto {numero}.pdf`:
 - Se o conteúdo gravado não conferir, o arquivo sai da base e o original vai para `dados/erros`.
 - O `.part` é o único arquivo temporário na pasta sincronizada com o Drive e só existe durante a cópia.
 - Falhas de acesso e o que fazer: [`uso.md`](uso.md#lote-etapas-2-a-5).
+
+## Errata
+
+Desde 01/12/2026 a errata de decreto e a de edital entram no pipeline (`leitura/separador.py`, `pipeline/errata.py`,
+`normalizador.gerar_pdf_da_errata`). A errata não tem número próprio: a chave dela é o ato que ela corrige (espécie,
+número e ano), lido do começo do texto pela mesma regra do catálogo.
+
+**Separação.** `separar_caderno` devolve as erratas em `ResultadoSeparacao.erratas`, cada uma com o ato referido, a
+página e a coluna da página em que começa (a posição da primeira linha dela, nas faixas de coluna dos blocos de
+texto). A errata de edital vai até o cargo de quem assina; a de decreto, que não tem assinatura, até antes do título da
+seção seguinte. O cabeçalho do ato corrigido repetido no começo da errata (`ERRATA` / `EDITAL DBF Nº 016/2020`) não
+vira um ato a mais. Errata de portaria e de outras espécies fica só no catálogo.
+
+**Escopo (`--separar --gravar`).** A errata vai para `pendentes` se o ato referido é da DBF: o órgão que ela traz não é
+de fora do escopo da espécie (`No EDITAL DPC Nº ...` fica fora) e há ao menos um sinal (o original está na base, o ato
+está no escopo nos cadernos lidos na mesma rodada, ou a errata cita programa da espécie). A linha do log traz a página,
+a coluna e o motivo: `Decreto 58509 Errata.pdf | p. 10, coluna 2 | errata de Decreto 58509.pdf | ERRATA (gravada em
+pendentes: Decreto 58509.pdf está na base)`. No manifesto a errata é anotada como espécie `Decreto Errata`.
+
+**Arquivo na base (lote).** Decisões de 30/11/2026, pelos exemplos da base (`tests/amostras`):
+
+| Errata de | Arquivo | Conteúdo |
+|---|---|---|
+| edital | `Edital 064-2025 Errata.pdf` | só a errata, no layout do edital: `ERRATA` em negrito, o texto (`Onde se lê`, `Leia-se` em parágrafos próprios), data, nome em negrito e cargo |
+| decreto | `Decreto 58509 Errata.pdf` | o decreto da base inteiro, com `(Vide errata no final do texto.)` abaixo do título e, no fim, `ERRATA`, `(Publicada no Diário Oficial de 14 de maio de 2025, pág. 10, coluna 2.)` e o texto da errata em parágrafos; título e `ERRATA` em negrito, como no exemplo |
+
+- O decreto original continua na base; o arquivo da errata é novo. A página é a do caderno (a impressa no topo dela);
+  a coluna é obrigatória.
+- O lote processa os PDFs em ordem de publicação: o decreto publicado antes é gravado antes da errata dele.
+- No registro de publicações a errata é a espécie `Decreto Errata` / `Edital Errata`, com o número e o ano do ato.
+- O arquivo `Decreto N Errata.pdf` não é uma publicação do número: fica fora da família na regra de republicação.
+- Com os exemplos da base, os arquivos gerados para o Decreto 58.509 (decreto de 30/04/2025 e errata de 14/05/2025) e
+  para o Edital 064/2025 (errata de 29/07/2025) dão texto idêntico ao da base.
+
+**Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou não tem texto legível
+(imagem); a coluna não foi achada; a base já tem uma errata desse ato com outro texto (uma segunda errata: o nome dela
+ainda não foi definido); a errata não traz o ano do edital. A mesma errata já arquivada é descartada como duplicata.
 
 ## Republicação
 

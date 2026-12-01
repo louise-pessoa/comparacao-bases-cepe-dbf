@@ -36,6 +36,7 @@ import hashlib
 import logging
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from dbf_cepe import saida
@@ -135,22 +136,31 @@ def armazenar(
     original: Path,
     simular: bool = False,
     nome_identificado: str | None = None,
+    conferencia: Callable[[Path, str], None] | None = None,
 ) -> Path:
     """Grava `pdf_gerado` em `pasta_dbf / nome_final` e então descarta `original`.
 
     Devolve o caminho gravado. Em `simular`, só confere que o nome ainda está livre.
     `nome_identificado` é o nome que o TEXTO do PDF produz (padrão: `nome_final`);
     difere numa republicação ('Decreto N (republicação).pdf' se identifica como
-    'Decreto N.pdf').
+    'Decreto N.pdf'). `conferencia(pdf, descricao)` substitui a conferência pela identificação
+    (a errata, que não é um ato identificável); levanta `GravacaoDivergente` se não conferir.
     """
     esperado_no_texto = nome_identificado or nome_final
+
+    def conferir(pdf: Path, nome: str, descricao: str) -> None:
+        if conferencia is not None:
+            conferencia(pdf, descricao)
+        else:
+            _conferir_se_identifica_como(pdf, nome, descricao)
+
     destino = pasta_dbf / nome_final
     if destino.exists():
         raise ArquivoJaExiste(f"{nome_final} já existe em {pasta_dbf}")
     if simular:
         return destino
 
-    _conferir_se_identifica_como(pdf_gerado, esperado_no_texto, "o PDF gerado")
+    conferir(pdf_gerado, esperado_no_texto, "o PDF gerado")
 
     parcial = destino.with_name(destino.name + ".part")
     try:
@@ -171,7 +181,7 @@ def armazenar(
         except FileExistsError as erro:
             raise ArquivoJaExiste(f"{nome_final} apareceu em {pasta_dbf} durante a gravação") from erro
         try:
-            _conferir_se_identifica_como(destino, esperado_no_texto, f"{nome_final} gravado na DBF")
+            conferir(destino, esperado_no_texto, f"{nome_final} gravado na DBF")
         except GravacaoDivergente:
             descartar_se_existir(destino)  # fomos nós que o criamos há instantes
             raise
