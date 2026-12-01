@@ -45,6 +45,9 @@ def test_decreto_completo_e_aprovado():
         ((FECHO, FECHO + "\n" + FECHO), criterio.FECHO_REPETIDO),
         ((ABERTURA, "no uso das atribuições que lhe são conferidas,"), criterio.SEM_ABERTURA),
         ((CORPO, CORPO + "\nDECRETO Nº 60.930, DE 25 DE JUNHO DE 2026.\nAltera algo."), criterio.OUTRO_CABECALHO),
+        # O corpo de outro ato no lugar do final deste (Decreto 37.174/2011): um fecho só, dois DECRETA
+        ((CORPO, CORPO + "\nCONSIDERANDO a Resolução nº 7,\nDECRETA:\nArt. 1º Fica concedido à empresa Y."),
+         criterio.CORPO_DE_OUTRO_ATO),
         ((CORPO, CORPO + "\nSECRETÁRIOS DE ESTADO\nSECRETÁRIA DE ADMINISTRAÇÃO\nFulana"), criterio.EXPEDIENTE),
         ((CORPO, CORPO + "\nCOMPANHIA EDITORA DE PERNAMBUCO\nCNPJ 10.921.252/0001-07"), criterio.EXPEDIENTE),
         ((EMENTA, "Estabelece condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."), criterio.DBF_SEM_TIPO),

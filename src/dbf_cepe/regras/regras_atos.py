@@ -118,8 +118,9 @@ _FI = r"(?:fi|ﬁ\s?)"
 # "ção" ou "ções" (a, depois o plural), com ou sem acento.
 _CAO = r"(?:[çc][ãa]o|[çc][õo]es)"
 # "Dispõe sobre a(s) <assunto>": o Diário usa o plural quando o decreto trata de
-# mais de um ato (ex.: "Dispõe sobre as prorrogações dos prazos...").
-_DISPOE_SOBRE_A = r"Disp[õo]e\s+sobre\s+(?:a|as)\s+"
+# mais de um ato (ex.: "Dispõe sobre as prorrogações dos prazos..."); às vezes, sem o artigo
+# ("Dispõe sobre renovação do prazo de fruição", Decreto 37.202/2011).
+_DISPOE_SOBRE_A = r"Disp[õo]e\s+sobre\s+(?:(?:a|as)\s+)?"
 # "Decreto nº" com as variantes de grafia do "nº".
 _DECRETO_N = r"Decreto\s+n\s*\.?\s*[ºo°]\.?\s*"
 # Decretos que regulamentam os programas da DBF: PRODEPE (21.959/1999), PEAP
@@ -137,7 +138,7 @@ _DECRETOS_DE_PROGRAMA = rf"{_DECRETO_N}(?:21\.?959|34\.?560|44\.?650|44\.?766)\b
 # Segurança"), o tipo é só informativo (catálogo): o escopo vem de regras/programas.py.
 _NORMA_DE_PROGRAMA = (
     rf"(?:Introduz\s+(?:altera[çc][õo]es|modi{_FI}ca[çc][õo]es)|Altera|Modi{_FI}ca|D[áa]\s+nova\s+reda[çc][ãa]o"
-    r"|Regulamenta|Disp[õo]e\s+sobre\s+(?!(?:a|as|o|os)\s+(?:segund[ao]s?\s+|2\S*\s+)?"
+    r"|Regulamenta|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
     r"(?:prorroga|renova|concess|transfer|revoga|frui)))\b"
     r"(?!.*\b(?:[àa]s?|pela|pelas|da|das|na|nas)\s+empresas?\b(?!\s+benefici[áa]ri))"
     r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa])\b)"
