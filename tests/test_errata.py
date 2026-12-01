@@ -297,17 +297,62 @@ def test_lote_sem_a_coluna_manda_para_revisao(cfg, caplog):
     assert any("coluna" in r.getMessage() for r in caplog.records)
 
 
-def test_errata_ja_na_base_igual_e_descartada_e_diferente_vai_para_revisao(cfg, caplog):
+def test_errata_ja_na_base_igual_e_descartada_e_outra_vira_errata_2(cfg, caplog):
     _base_com_o_decreto(cfg)
     gerar_pdf_da_errata(ERRATA_58509, DECRETO, cfg.pasta_dbf, "Decreto 58509 Errata.pdf", NOTA_58509,
                         _decreto_58509_da_base())
     _errata_em_pendentes(cfg)
     assert executar(cfg) == {Destino.DESCARTADO_DUPLICADO: 1}
-    # Outra publicação, com outro texto: uma segunda errata do mesmo decreto. Revisão manual.
-    outra = ERRATA_58509.replace("0002-30", "0003-30")
-    _errata_em_pendentes(cfg, outra, dia=date(2025, 6, 2))
+    # Outra publicação, com outro texto: a segunda errata do decreto (decisão de 01/12/2026).
+    segunda = ERRATA_58509.replace("0002-30", "0003-30")
+    _errata_em_pendentes(cfg, segunda, dia=date(2025, 6, 2))
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    texto = " ".join(ler_pdf(cfg.pasta_dbf / "Decreto 58509 Errata 2.pdf").texto.split())
+    assert "0003-30" in texto and "0002-30" not in texto  # só a segunda errata, com o decreto da base
+    assert "(Publicada no Diário Oficial de 2 de junho de 2025, pág. 10, coluna 2.)" in texto
+    # A segunda de novo, em outra publicação: já está na "Errata 2". Uma terceira vira "Errata 3".
+    _errata_em_pendentes(cfg, segunda, dia=date(2025, 6, 3))
+    assert executar(cfg) == {Destino.DESCARTADO_DUPLICADO: 1}
+    _errata_em_pendentes(cfg, ERRATA_58509.replace("0002-30", "0004-30"), dia=date(2025, 6, 4))
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    assert sorted(p.name for p in cfg.pasta_dbf.iterdir() if "Errata" in p.name) == [
+        "Decreto 58509 Errata 2.pdf", "Decreto 58509 Errata 3.pdf", "Decreto 58509 Errata.pdf",
+    ]
+    arquivos = [e.arquivo for e in Registro.carregar(cfg.registro).entradas if e.arquivo]
+    assert arquivos == ["Decreto 58509 Errata 2.pdf", "Decreto 58509 Errata 3.pdf"]
+
+
+def test_segunda_errata_de_edital(cfg):
+    (cfg.pasta_dbf / "Decreto 1.pdf").write_bytes(b"base nao vazia")
+    gerar_pdf_da_errata(ERRATA_064, EDITAL, cfg.pasta_dbf, "Edital 064-2025 Errata.pdf", "")
+    _errata_em_pendentes(cfg, ERRATA_064.replace("18.07.2026", "17.07.2026"), EDITAL, "064", "2025")
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    assert "17.07.2026" in ler_pdf(cfg.pasta_dbf / "Edital 064-2025 Errata 2.pdf").texto
+
+
+def test_errata_da_base_sem_texto_vai_para_revisao(cfg, caplog):
+    _base_com_o_decreto(cfg)
+    criar_pdf_imagem(cfg.pasta_dbf / "Decreto 58509 Errata.pdf")
+    _errata_em_pendentes(cfg)
     assert executar(cfg) == {Destino.ENVIADO_ERROS: 1}
-    assert any("com outro texto" in r.getMessage() for r in caplog.records)
+    assert any("Decreto 58509 Errata.pdf da base não tem texto legível" in r.getMessage() for r in caplog.records)
+
+
+def test_nome_e_ordem_da_errata():
+    assert DECRETO.nome_da_errata("58509", ordem=2) == "Decreto 58509 Errata 2.pdf"
+    assert EDITAL.nome_da_errata("64", "2025", 3) == "Edital 064-2025 Errata 3.pdf"
+    assert [DECRETO.ordem_da_errata(n, "58509") for n in (
+        "Decreto 58509 Errata.pdf", "decreto 58509 errata 2.pdf", "Decreto 58509 Errata 12.pdf",
+        "Decreto 58509 Errata 1.pdf", "Decreto 58509 Errata x.pdf", "Decreto 58509.pdf",
+    )] == [1, 2, 12, None, None, None]
+    with pytest.raises(ValueError):
+        DECRETO.nome_da_errata("58509", ordem=0)
+    nomes = {"Decreto 58509.pdf", "Decreto 58509 Errata.pdf", "Decreto 58509 Errata 3.pdf", "Decreto 585090 Errata.pdf"}
+    assert modulo_errata.erratas_na_base(DECRETO, "58509", None, nomes) == [
+        "Decreto 58509 Errata.pdf", "Decreto 58509 Errata 3.pdf",
+    ]
+    assert modulo_errata.proxima_errata(DECRETO, "58509", None, nomes) == "Decreto 58509 Errata 4.pdf"
+    assert modulo_errata.proxima_errata(DECRETO, "60000", None, nomes) == "Decreto 60000 Errata.pdf"
 
 
 def test_separar_gravar_lote_e_limpeza_com_a_errata(cfg, caplog):
@@ -353,3 +398,31 @@ def test_separar_gravar_lote_e_limpeza_com_a_errata(cfg, caplog):
     assert ler_pdf(cfg.pasta_dbf / "Decreto 58509 Errata.pdf").texto.count("pág. 1, coluna 2") == 1
     (depois,) = avaliar(cfg, cfg.pasta_cadernos, hoje=hoje)
     assert depois.motivos == []
+
+
+@pytest.mark.parametrize(
+    ("na_base", "situacao"),
+    [
+        (ERRATA_58509, "já existe na DBF (Decreto 58509 Errata.pdf traz esta errata)"),
+        (ERRATA_58509.replace("0002-30", "0009-30"), "ERRATA (gravada em pendentes: Decreto 58509.pdf está na base)"),
+    ],
+)
+def test_separar_com_uma_errata_do_ato_ja_na_base(cfg, caplog, na_base, situacao):
+    from dbf_cepe.pipeline.relatorio import relatorio_dos_cadernos
+
+    # Aspas retas e hífen: a fonte do PDF sintético não tem as aspas curvas nem o travessão
+    # (sairiam como "?" no caderno).
+    def retas(texto: str) -> str:
+        return texto.replace("“", '"').replace("”", '"').replace("–", "-")
+
+    caplog.set_level(logging.INFO, logger="pipeline")
+    cfg.pasta_cadernos.mkdir()
+    _base_com_o_decreto(cfg)
+    gerar_pdf_da_errata(retas(na_base), DECRETO, cfg.pasta_dbf, "Decreto 58509 Errata.pdf", NOTA_58509,
+                        _decreto_58509_da_base())
+    # Várias linhas na coluna da esquerda: com uma só, os blocos das duas colunas se juntam.
+    esquerda = "Texto da coluna da esquerda,\ncom várias linhas,\npara a página ter duas colunas.\n" * 3
+    _caderno_em_duas_colunas(cfg.pasta_cadernos, esquerda, retas(ERRATA_58509).replace(" \n", "\n"))
+    relatorio_dos_cadernos(cfg, cfg.pasta_cadernos, gravar=True)
+    assert any("Decreto 58509 Errata.pdf | p. 1, coluna 2" in r.getMessage() and situacao in r.getMessage()
+               for r in caplog.records)

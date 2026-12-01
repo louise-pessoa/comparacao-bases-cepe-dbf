@@ -21,6 +21,7 @@ from dbf_cepe.pipeline.republicacao import Acao, planejar
 from dbf_cepe.pipeline.exportador import ErroExportacao, gravar_pdf_do_ato
 from dbf_cepe.leitura.cascata import aplicar_cascata
 from dbf_cepe.leitura.identificador import identificar
+from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
 from dbf_cepe.leitura import criterio
 from dbf_cepe.pipeline import limpeza
 from dbf_cepe import saida
@@ -225,10 +226,11 @@ def _relatar_errata(
     nome = errata.rotulo
     original = errata.nome_do_original or f"{errata.especie.nome} {errata.numero}"
     onde = f"p. {errata.pagina_inicial}, coluna {errata.coluna or '?'}"
+    arquivada = _errata_arquivada(cfg, errata, nomes) if entra and nomes is not None else None
     if not entra:
         situacao = f"fora do escopo da DBF ({motivo})"
-    elif errata.nome_padrao is not None and indice is not None and ja_existe(indice, errata.nome_padrao):
-        situacao = "já existe na DBF"
+    elif arquivada is not None:
+        situacao = f"já existe na DBF ({arquivada} traz esta errata)"
     elif errata.coluna is None:
         situacao = f"{limpeza.REVISAO_MANUAL} (a coluna da errata não foi achada na página; não gravada)"
     elif gravar and indice is not None and contexto is not None and errata.data_publicacao and errata.caderno:
@@ -248,6 +250,18 @@ def _relatar_errata(
             saida.aviso(log, "%s", aviso)
         resumo.avisos += bool(errata.avisos)
     saida.linha_do_item(log, "%s | %s | errata de %s | %s", nome, onde, original, situacao)
+
+
+def _errata_arquivada(cfg: Configuracao, errata: ErrataSeparada, nomes: set[str]) -> str | None:
+    """O arquivo de errata da base que já traz o texto desta errata, ou None. A base com outra
+    errata do mesmo ato não impede a gravação: esta vira a próxima ("Errata 2"; o lote decide)."""
+    if cfg.pasta_dbf is None:
+        return None
+    for existente in modulo_errata.erratas_na_base(errata.especie, errata.numero, errata.ano, nomes):
+        leitura = ler_pdf(cfg.pasta_dbf / existente)
+        if leitura.status is StatusLeitura.OK and modulo_errata.contem_a_errata(leitura.texto, errata.texto):
+            return existente
+    return None
 
 
 def _gravar_errata(

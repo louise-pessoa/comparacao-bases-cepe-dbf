@@ -14,6 +14,9 @@ Arquivo na base (decisões de 30/11/2026, pelos exemplos da base):
     final do texto.)" abaixo do título e, no fim, "ERRATA", "(Publicada no Diário Oficial de ...,
     pág. X, coluna Y.)" e o texto da errata. O decreto original continua na base. A coluna é
     obrigatória: sem ela, a errata vai para revisão manual.
+  - segunda errata do mesmo ato (decisão de 01/12/2026): "Decreto 58509 Errata 2.pdf", "Errata 3"...
+    (`proxima_errata`); cada arquivo traz só a sua errata. A errata que um arquivo da base já traz é
+    descartada como duplicata (`contem_a_errata`).
 
 No registro de publicações a errata é a espécie "<Espécie> Errata" ("Decreto Errata"), com o número
 e o ano do ato referido.
@@ -98,6 +101,23 @@ def escopo(
     if programas:
         return True, f"a errata cita {', '.join(p.sigla for p in programas)}"
     return False, "ato referido não está na base nem no escopo dos cadernos lidos"
+
+
+def erratas_na_base(especie: Especie, numero: str, ano: str | None, nomes: set[str]) -> list[str]:
+    """Os arquivos de errata do ato na base, na ordem ("... Errata.pdf", "... Errata 2.pdf", ...;
+    o nome fora do padrão vai por último)."""
+    chave_ano = especie.ano_da_chave(ano)
+    erratas = [n for n in nomes if especie.e_errata(n, numero, chave_ano)]
+    return sorted(erratas, key=lambda n: (especie.ordem_da_errata(n, numero, chave_ano) or 10**6, n.casefold()))
+
+
+def proxima_errata(especie: Especie, numero: str, ano: str | None, nomes: set[str]) -> str:
+    """O nome da próxima errata do ato: "... Errata.pdf" se a base não tem nenhuma; senão, a ordem
+    seguinte à maior que existe ("... Errata 2.pdf"). Decisão de 01/12/2026."""
+    chave_ano = especie.ano_da_chave(ano)
+    existentes = erratas_na_base(especie, numero, ano, nomes)
+    ordens = [especie.ordem_da_errata(n, numero, chave_ano) or 1 for n in existentes]
+    return especie.nome_da_errata(numero, chave_ano, max(ordens, default=0) + 1)
 
 
 def chave_no_lote(especie: Especie, numero: str, chave_ano: str | None) -> tuple[str, str, str | None]:

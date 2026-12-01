@@ -116,6 +116,9 @@ class Especie:
     # "Edital 064-2025 Errata.pdf" (exemplos da base). Não é uma publicação do número: fica fora
     # da família (`e_da_familia`), para não confundir a regra de republicação.
     sufixo_errata: str = " Errata"
+    # A segunda errata do mesmo ato (decisão de 01/12/2026): "Decreto 58509 Errata 2.pdf", e assim
+    # por diante.
+    sufixo_errata_n: str = " Errata {n}"
     # Órgão lido do cabeçalho casado por `cabecalho` (edital, portaria). None = a espécie
     # não traz órgão no cabeçalho (decreto). Usado com `orgaos_do_escopo`.
     orgao_do_cabecalho: Callable[[re.Match[str]], str | None] | None = None
@@ -192,9 +195,27 @@ class Especie:
         sufixo = self.sufixo_republicacao if ordem == 1 else self.sufixo_republicacao_n.format(n=ordem)
         return self._com_sufixo(numero, sufixo, ano)
 
-    def nome_da_errata(self, numero: str, ano: str | None = None) -> str:
-        """'Decreto 58509 Errata.pdf', 'Edital 064-2025 Errata.pdf'."""
-        return self._com_sufixo(numero, self.sufixo_errata, ano)
+    def nome_da_errata(self, numero: str, ano: str | None = None, ordem: int = 1) -> str:
+        """'Decreto 58509 Errata.pdf', 'Edital 064-2025 Errata.pdf'; da 2ª em diante,
+        'Decreto 58509 Errata 2.pdf'."""
+        if ordem < 1:
+            raise ValueError(f"ordem inválida: {ordem}")
+        sufixo = self.sufixo_errata if ordem == 1 else self.sufixo_errata_n.format(n=ordem)
+        return self._com_sufixo(numero, sufixo, ano)
+
+    def ordem_da_errata(self, nome: str, numero: str, ano: str | None = None) -> int | None:
+        """Inverso de `nome_da_errata`: 1 para 'Decreto 58509 Errata.pdf', 2 para '... Errata 2.pdf';
+        None se o nome não segue o padrão."""
+        alvo = unicodedata.normalize("NFC", nome).casefold()
+        if alvo == self.nome_da_errata(numero, ano).casefold():
+            return 1
+        raiz, _, extensao = self.nome_arquivo(numero, ano).rpartition(".")
+        antes, _, depois = self.sufixo_errata_n.partition("{n}")
+        padrao = re.compile(
+            re.escape(raiz + antes) + r"([2-9]|[1-9]\d+)" + re.escape(depois + "." + extensao), re.IGNORECASE
+        )
+        casamento = padrao.fullmatch(unicodedata.normalize("NFC", nome))
+        return int(casamento.group(1)) if casamento else None
 
     def e_errata(self, nome: str, numero: str, ano: str | None = None) -> bool:
         """O nome é o da errata deste número ('Decreto 58509 Errata.pdf', também com outro sufixo
