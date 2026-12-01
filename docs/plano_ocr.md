@@ -1,15 +1,19 @@
 # Plano: leitura por OCR (Tesseract) dos cadernos da CEPE e da base da DBF
 
-Situação: **em implementação** na branch `claude/plano-ocr-tesseract`. Escrito em 16/11/2026.
+Situação: **em implementação**. Fases 0, 1, 2 e 5 no `main` (PR 28); melhoria do OCR e período ruim na branch
+`claude/ocr-pre-processamento`. Escrito em 16/11/2026; atualizado em 01/12/2026.
 
 | Fase | Situação |
 |---|---|
 | 0 — ambiente e levantamento | pronta e rodada na máquina da DBF (17/11/2026); resultado abaixo |
 | 1 — `leitura/ocr.py`, configuração e cache | pronta |
-| 2 — calibração | ferramenta pronta (`ferramentas/medir_ocr.py`); falta rodar nos cadernos de 2010 e 2020 |
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
-| 5 — base em imagem | implementada (23/11/2026); falta o teste na máquina da DBF |
-| 3, 4 e 6 | a fazer |
+| 5 — base em imagem | implementada (23/11/2026); o lote roda com `OCR_ATIVO=nao` até o teste na máquina da DBF |
+| Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
+| 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
+| 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
+| 6 — piloto e documentação | a fazer |
+| Editais e erratas (ativos desde os PRs 37 e 39) | a base em imagem do edital já passa pelo OCR; a errata com a base em imagem vai para revisão manual (sem OCR) |
 
 *Decisão de 16/11/2026:* as fases são feitas e testadas nesta branch, um commit por fase; o merge na `main` só acontece
 depois de todas testadas (não há merge só do plano).
