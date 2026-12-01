@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import criar_pdf_imagem, texto_decreto
+from conftest import criar_pdf_imagem, criar_pdf_texto, texto_decreto
 from dbf_cepe import cli as modulo_cli
 from dbf_cepe.config import Configuracao
 from dbf_cepe.leitura.reader import ler_pdf
@@ -168,7 +168,7 @@ def test_sem_arquivo_na_base_nao_oferece_substituir(cfg):
     assert resumo == {conferencia.PULADO: 1} and pdf.exists()
 
 
-def test_falha_na_troca_devolve_o_arquivo_antigo(cfg, monkeypatch):
+def test_falha_na_troca_devolve_o_arquivo_antigo(caplog, cfg, monkeypatch):
     pdf = para_conferir(cfg)
     antes = (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes()
     verdadeira = armazenamento._conferir_se_identifica_como
@@ -182,7 +182,7 @@ def test_falha_na_troca_devolve_o_arquivo_antigo(cfg, monkeypatch):
 
     monkeypatch.setattr(armazenamento, "_conferir_se_identifica_como", falha_depois_da_troca)
     resumo, saida = rodar(cfg, "d")
-    assert resumo == {conferencia.PULADO: 1} and "ERRO: releitura não confere" in saida
+    assert resumo == {conferencia.PULADO: 1} and "falha na substituição: releitura não confere" in caplog.text
     assert (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes() == antes
     assert pdf.exists() and not entrada(cfg).decisao
     assert not (cfg.pasta_dbf / "Decreto 48606.pdf.part").exists()
@@ -209,11 +209,11 @@ def test_registro_ilegivel_ou_com_operacao_pendente_para_tudo(cfg):
     assert pdf.exists()
 
 
-def test_sem_publicacao_no_registro_avisa(cfg):
+def test_sem_publicacao_no_registro_avisa(cfg, caplog):
     pdf = para_conferir(cfg)
     cfg.registro.unlink()
     resumo, saida = rodar(cfg, "b")
-    assert "não está no registro" in saida and resumo == {conferencia.BASE: 1} and not pdf.exists()
+    assert "não está no registro" in caplog.text and resumo == {conferencia.BASE: 1} and not pdf.exists()
 
 
 def test_pasta_vazia(cfg):
@@ -248,3 +248,14 @@ def test_cada_decisao_vai_para_a_publicacao_certa(cfg):
     por_numero = {e.numero: e for e in Registro.carregar(cfg.registro).entradas}
     assert (por_numero["48606"].situacao, por_numero["48606"].decisao) == (CONFERIR, conferencia.MANTIDA_A_BASE)
     assert por_numero["48607"].situacao == GRAVADO and por_numero["48607"].decisao.startswith("substituída")
+
+
+def test_base_do_sdoe_e_comparada_sem_a_moldura(cfg, tmp_path):
+    # O PDF que o SDOE emite traz o cabeçalho do Diário e a página de protocolo: não são do ato.
+    topo = "Poder Executivo\nAno CII • Nº 135\nRecife, 29 de julho de 2025\nCERTIFICADO DIGITALMENTE\n"
+    protocolo = "PROTOCOLO DE ASSINATURAS\nCódigo de verificação:\n6N8AIQ5VK0-LV8YIE4DDS\n" + topo
+    criar_pdf_texto(cfg.pasta_dbf / "Decreto 48606.pdf", topo + DIARIO, protocolo)
+    pdf = criar_pdf_texto(tmp_path / "diario.pdf", DIARIO)
+    item = conferencia.preparar(pdf, cfg.pasta_dbf, {"Decreto 48606.pdf"}, Registro.carregar(cfg.registro))
+    assert item.nome_base == "Decreto 48606.pdf"
+    assert item.comparacao is not None and item.comparacao.identico

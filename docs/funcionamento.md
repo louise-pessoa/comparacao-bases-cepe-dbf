@@ -5,8 +5,10 @@ pelo projeto aparecem com a data.
 
 ## Escopo
 
-- O **pipeline** (etapas 1b a 5) trata só **decretos**. Editais, portarias e erratas são reconhecidos pelo catálogo, mas
-  só entram no pipeline em fase futura, se forem dos programas de estímulos da DBF.
+- O **pipeline** (etapas 1b a 5) trata **decretos**, **editais** e as **erratas** deles (o edital entrou em 30/11/2026,
+  a errata em 01/12/2026; ver "Nova espécie" e "Errata"). A portaria é só reconhecida pelo catálogo: não entra (decisão
+  da DBF de 27/11/2026).
+- Edital: só os da DBF/DBM que citam programa (o mesmo escopo do catálogo), gravados como `Edital 035-2026.pdf`.
 - Dentro dos decretos, só interessam os de **programas de benefício fiscal da DBF** (`regras/programas.py`). Crédito
   suplementar, utilidade pública e outros assuntos são ignorados.
 - Cada decreto que a DBF não tem ganha o próprio PDF; os decretos não são agrupados como no Diário.
@@ -19,7 +21,7 @@ Um decreto é da DBF se a ementa ou os considerandos (do início até o `DECRETA
 - Cada programa é reconhecido pela sigla, pelo nome oficial, pela lei ou decreto de origem e pelo anexo do RICMS-PE. O
   "Anexo 33" só vale com o Decreto nº 44.650 ou o RICMS ao lado.
 - Termos genéricos soltos ("setor automotivo", "indústria naval") não marcam programa.
-- Programa citado só no corpo: o decreto fica fora do escopo, mas o log traz um `AVISO` para conferir.
+- Programa citado só no corpo: o decreto fica fora do escopo, mas o log traz um `[AVISO]` para conferir.
 - Os programas ainda não decididos (COOPERA, fios, tecidos e confecções, monofásica, Inovar-PE e FEEF) já têm padrão em
   `PROGRAMAS_OPCIONAIS`; para incluí-los, mova-os para `PROGRAMAS_DBF`.
 - Para o credenciamento por edital vale `PROGRAMAS_DE_CREDENCIAMENTO`: os programas da DBF mais a Lei de Incentivo ao
@@ -92,9 +94,10 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 |---|---|
 | Não abre, vazio, sem páginas ou com senha | `dados/erros` |
 | Digitalizado (total ou parcialmente) | `dados/leitura tesseract`, com o nome original |
-| Começa por Lei, Portaria, Edital, Errata... | descartado |
+| Errata de decreto ou de edital | gera o arquivo da errata (ver "Errata") |
+| Começa por Lei, Portaria, outra errata... | descartado |
 | Sem cabeçalho reconhecível, ou com cabeçalhos de mais de um ato | `dados/erros` (revisão manual) |
-| Decreto | segue para a etapa 3 |
+| Decreto ou edital | segue para a etapa 3 |
 
 - O cabeçalho `DECRETO Nº ...` precisa estar no início do texto e em maiúsculas, para não confundir o ato com decretos
   citados.
@@ -126,7 +129,6 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 
 **Limitações:**
 
-- Errata continua fora: tem o número do ato referido, mas não é separada como decreto.
 - A checagem de pastas sobrepostas compara caminhos já resolvidos, sem diferenciar maiúsculas. A mesma pasta acessada por
   dois caminhos de natureza diferente (por exemplo, `G:` e um caminho de rede UNC) não é detectada.
 
@@ -151,7 +153,7 @@ modelos, a divisão em parágrafos é idêntica à do Word.
 - O PDF gerado é relido: texto, número e tipo precisam bater, senão ele é descartado e o original vai para `dados/erros`
   com o motivo (por exemplo, um caractere que a fonte não tem).
 - O `--simular` também gera e confere o PDF, numa pasta temporária, sem gravar nada.
-- Pontos de atenção viram `AVISO` no log: ementa não encontrada, fecho ausente, citação sem aspas de fechamento, anexo.
+- Pontos de atenção viram `[AVISO]` no log: ementa não encontrada, fecho ausente, citação sem aspas de fechamento, anexo.
 - Um PDF normalizado que sobrou de uma execução anterior é substituído: é cópia derivada, não a base.
 
 **Limitação:** a estrutura é inferida do texto. Um erro de inferência (parágrafo não separado, ou separado a mais) só muda
@@ -177,6 +179,49 @@ O PDF normalizado vai para a pasta da DBF como `Decreto {numero}.pdf`:
 - Se o conteúdo gravado não conferir, o arquivo sai da base e o original vai para `dados/erros`.
 - O `.part` é o único arquivo temporário na pasta sincronizada com o Drive e só existe durante a cópia.
 - Falhas de acesso e o que fazer: [`uso.md`](uso.md#lote-etapas-2-a-5).
+
+## Errata
+
+Desde 01/12/2026 a errata de decreto e a de edital entram no pipeline (`leitura/separador.py`, `pipeline/errata.py`,
+`normalizador.gerar_pdf_da_errata`). A errata não tem número próprio: a chave dela é o ato que ela corrige (espécie,
+número e ano), lido do começo do texto pela mesma regra do catálogo.
+
+**Separação.** `separar_caderno` devolve as erratas em `ResultadoSeparacao.erratas`, cada uma com o ato referido, a
+página e a coluna da página em que começa (a posição da primeira linha dela, nas faixas de coluna dos blocos de
+texto). A errata de edital vai até o cargo de quem assina; a de decreto, que não tem assinatura, até antes do título da
+seção seguinte. O cabeçalho do ato corrigido repetido no começo da errata (`ERRATA` / `EDITAL DBF Nº 016/2020`) não
+vira um ato a mais. Errata de portaria e de outras espécies fica só no catálogo.
+
+**Escopo (`--separar --gravar`).** A errata vai para `pendentes` se o ato referido é da DBF: o órgão que ela traz não é
+de fora do escopo da espécie (`No EDITAL DPC Nº ...` fica fora) e há ao menos um sinal (o original está na base, o ato
+está no escopo nos cadernos lidos na mesma rodada, ou a errata cita programa da espécie). A linha do log traz a página,
+a coluna e o motivo: `Decreto 58509 Errata.pdf | p. 10, coluna 2 | errata de Decreto 58509.pdf | ERRATA (gravada em
+pendentes: Decreto 58509.pdf está na base)`. No manifesto a errata é anotada como espécie `Decreto Errata`.
+
+**Arquivo na base (lote).** Decisões de 30/11/2026, pelos exemplos da base (`tests/amostras`):
+
+| Errata de | Arquivo | Conteúdo |
+|---|---|---|
+| edital | `Edital 064-2025 Errata.pdf` | só a errata, no layout do edital: `ERRATA` em negrito, o texto (`Onde se lê`, `Leia-se` em parágrafos próprios), data, nome em negrito e cargo |
+| decreto | `Decreto 58509 Errata.pdf` | o decreto da base inteiro, com `(Vide errata no final do texto.)` abaixo do título e, no fim, `ERRATA`, `(Publicada no Diário Oficial de 14 de maio de 2025, pág. 10, coluna 2.)` e o texto da errata em parágrafos; título e `ERRATA` em negrito, como no exemplo |
+
+- O decreto original continua na base; o arquivo da errata é novo. A página é a do caderno (a impressa no topo dela);
+  a coluna é obrigatória.
+- O lote processa os PDFs em ordem de publicação: o decreto publicado antes é gravado antes da errata dele.
+- No registro de publicações a errata é a espécie `Decreto Errata` / `Edital Errata`, com o número e o ano do ato.
+- O arquivo `Decreto N Errata.pdf` não é uma publicação do número: fica fora da família na regra de republicação.
+- Com os exemplos da base, os arquivos gerados para o Decreto 58.509 (decreto de 30/04/2025 e errata de 14/05/2025) e
+  para o Edital 064/2025 (errata de 29/07/2025) dão texto idêntico ao da base.
+
+**Segunda errata do mesmo ato (decisão de 01/12/2026):** `Decreto 58509 Errata 2.pdf`, `Errata 3` e assim por diante
+(`Edital 064-2025 Errata 2.pdf` no edital). Cada arquivo traz só a sua errata (no decreto, com o decreto da base). O
+lote compara a errata com cada arquivo de errata do ato na base: se um deles já traz o texto dela, é a mesma errata e
+ela é descartada como duplicata; senão, ganha a ordem seguinte à maior que existe. No `--separar`, "já existe na DBF"
+só quando uma errata da base traz o mesmo texto.
+
+**Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou não tem texto legível
+(imagem); a coluna não foi achada; um arquivo de errata do ato na base não tem texto legível (não dá para saber se é a
+mesma errata); a errata não traz o ano do edital.
 
 ## Republicação
 
@@ -472,12 +517,39 @@ etapas não precisam ser reescritas.
   procura o original na base.
 - `ESPECIES_ATIVAS` é lida na hora de cada chamada (separador, identificador, cascata), não no import: ativar uma
   espécie é mudar só essa tupla.
-- `EDITAL` e `PORTARIA` já estão definidos (cabeçalho, ano, órgão, tipo, `orgaos_do_escopo`, programas), mas só entram em
-  `ESPECIES_ATIVAS` por decisão da DBF. Hoje nenhum edital ou portaria é separado, gravado ou comparado. Os testes
-  ativam o edital para conferir o fluxo completo (separar, gravar em pendentes, lote, registro e limpeza).
-- Antes de ativar o edital ainda falta (fase 3): o tipo do edital vem do título (`EDITAL DE CREDENCIAMENTO ...`), mas o
-  identificador classifica o texto depois do cabeçalho, então o edital de 2010 sai sem tipo e vai para revisão; o
-  fecho e o assinante do edital; o modelo de layout. Na portaria, o nome do arquivo ainda não tem órgão nem ano.
+- `ESPECIES_ATIVAS = (DECRETO, EDITAL)` desde 30/11/2026. `PORTARIA` está definida (cabeçalho, órgão, tipo,
+  `orgaos_do_escopo`, programas), mas não entra (decisão da DBF de 27/11/2026).
+- **Edital (fase 3, 27/11/2026).** Decisões da DBF: o edital entra no pipeline; a portaria não entra. O que já está
+  pronto, medido nos 48 editais da DBF/DBM dos cadernos de 2010, 2019, 2020, 2025 e 2026 (todos terminam no cargo,
+  passam no critério e têm tipo, menos o 016/2020, que é uma errata com o cabeçalho do edital):
+  - fecho `Recife, <data>.` e assinante (nome em caixa mista logo acima de `Diretor`/`DIRETOR`/`Diretor em
+    exercício`); o cargo encerra o edital (`assinaturas_depois_do_cargo=False`), porque o que vem depois é o título da
+    seção seguinte;
+  - tipo pelo título do cabeçalho (`titulo_do_cabecalho`: `EDITAL DE CREDENCIAMENTO ...` / `DBM Nº 01/2010`) e os
+    tipos `RENOVACAO` e `PRORROGACAO` (o Diário às vezes traz `RENOVAÇÂO`);
+  - nome com o número em 3 dígitos, como na base: `DBM Nº 01/2010` -> `Edital 001-2010.pdf`. Arquivo da base com
+    sufixo (`Edital 001-2010 Peap.pdf`) conta como da família do número;
+  - comparação com a base sem a moldura (`comparacao.sem_moldura_da_base`): o PDF do SDOE (editais de 2025 em diante)
+    traz o cabeçalho do Diário e a página `PROTOCOLO DE ASSINATURAS`; o Word de 2010 abre com `SECRETARIA DA FAZENDA`.
+    Com os exemplos da base, os editais 035/2026 (SDOE), 001/2010 (Word) e 080/2019 (imagem, pelo OCR) dão idênticos.
+- **Layout do edital normalizado (30/11/2026: manter o formato da base).** A base guarda, desde 2025, o PDF que o
+  SDOE emite para o ato. O normalizador reproduz só a parte textual dele (`Especie.layout = "edital"`, medido no
+  Edital 035/2026): Carta, Liberation Sans 9,5 com 11,8 pt entre linhas, margens laterais de 20 pt, sem linha em
+  branco entre parágrafos; título em negrito e centralizado, linha a linha; corpo justificado, sem recuo; data, nome
+  (em negrito) e cargo centralizados. **Não** reproduz o brasão, o cabeçalho da edição, o selo "CERTIFICADO
+  DIGITALMENTE" nem a página de protocolo com o código de verificação: o PDF gerado não é o do SDOE e não pode
+  parecer certificado.
+  - Parágrafo: a linha continua o parágrafo quando a anterior está cheia (80% da maior linha do ato). Para isso,
+    no edital, o PDF intermediário de `pendentes` mantém cada linha do Diário numa linha só (a fonte encolhe se não
+    couber). No decreto o intermediário não muda: manter as linhas mudaria o PDF normalizado de 16 dos 60 decretos
+    da DBF medidos.
+  - Tabela (decisão de 30/11/2026): fica como vem do Diário, uma célula por linha.
+  - Medido nos 47 editais da DBF/DBM no escopo dos cadernos de 2010, 2019, 2020, 2025 e 2026: todos exportados,
+    identificados e normalizados; os de 2026 e de 2010 dão idênticos ao arquivo da base.
+- **Ativado em 30/11/2026.** Nos 5 cadernos de referência, o `--separar --gravar` separa 30 editais e grava em pendentes
+  os 14 da DBF (os mesmos que o catálogo dá no escopo); o lote os grava como `Edital 017-2026.pdf`, `Edital
+  063-2026.pdf`... com o ano no registro de publicações. Os decretos não mudam (separação, critério e PDF normalizado).
+  As ferramentas `regressao_separador` e `medir_criterio` medem uma espécie por vez (`--especie`, padrão Decreto).
 - `tests/test_especie_generica.py` usa espécies fictícias (uma delas com ano no nome e escopo por órgão) para garantir
   que nenhuma etapa dependa de regra de decreto.
 

@@ -67,6 +67,9 @@ from urllib.parse import urlsplit
 
 import pymupdf
 
+from dbf_cepe import saida
+from dbf_cepe.arquivos import trocar
+
 log = logging.getLogger("pipeline")
 
 HOSTS_PERMITIDOS = frozenset({"cepebr-prod.s3.amazonaws.com", "diariooficial.cepe.com.br"})
@@ -251,7 +254,7 @@ def _gravar_manifesto(caminho: Path, arquivos: dict[str, dict[str, Any]]) -> Non
         json.dumps({"versao": 1, "arquivos": arquivos}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    os.replace(temporario, caminho)
+    trocar(temporario, caminho)  # tolera o arquivo preso pelo antivírus/OneDrive
 
 
 def ler_manifesto(pasta_cadernos: Path) -> dict[str, dict[str, Any]]:
@@ -480,6 +483,7 @@ def baixar_cadernos(
                 destino = urlsplit(proxy)
                 log.info("Usando o proxy %s:%s", destino.hostname, destino.port or "(porta padrão)")
 
+    saida.bloco(log, f"CADERNOS ({len(dias)} dia(s) x {len(cadernos)} caderno(s) por dia)")
     resultados: list[ResultadoDownload] = []
     houve_requisicao = False
     sem_conexao_seguidos = 0
@@ -511,7 +515,12 @@ def baixar_cadernos(
                     sem_conexao_seguidos += 1
                 else:
                     sem_conexao_seguidos = 0
-            log.info("%s | %s | %s", nome, res.status.value, res.detalhe or caderno.url(dia))
+            nivel = (
+                logging.ERROR if res.status is StatusDownload.FALHA
+                else logging.WARNING if res.status is StatusDownload.SEM_CONEXAO
+                else logging.INFO
+            )
+            log.log(nivel, "%s | %s | %s", nome, res.status.value, res.detalhe or caderno.url(dia))
             resultados.append(res)
 
     if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:

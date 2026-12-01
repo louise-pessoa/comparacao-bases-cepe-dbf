@@ -36,8 +36,11 @@ import hashlib
 import logging
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
+from dbf_cepe import saida
+from dbf_cepe.arquivos import trocar
 from dbf_cepe.pipeline.duplicidade import chave_nome
 from dbf_cepe.leitura.identificador import StatusIdentificacao, identificar
 from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
@@ -97,7 +100,7 @@ def descartar_se_existir(caminho: Path) -> bool:
         except OSError:
             if tentativa == 1:
                 gc.collect()
-    log.warning("Não foi possível apagar %s; apague à mão.", caminho)
+    saida.aviso(log, "Não foi possível apagar %s; apague à mão.", caminho)
     return False
 
 
@@ -133,22 +136,31 @@ def armazenar(
     original: Path,
     simular: bool = False,
     nome_identificado: str | None = None,
+    conferencia: Callable[[Path, str], None] | None = None,
 ) -> Path:
     """Grava `pdf_gerado` em `pasta_dbf / nome_final` e então descarta `original`.
 
     Devolve o caminho gravado. Em `simular`, só confere que o nome ainda está livre.
     `nome_identificado` é o nome que o TEXTO do PDF produz (padrão: `nome_final`);
     difere numa republicação ('Decreto N (republicação).pdf' se identifica como
-    'Decreto N.pdf').
+    'Decreto N.pdf'). `conferencia(pdf, descricao)` substitui a conferência pela identificação
+    (a errata, que não é um ato identificável); levanta `GravacaoDivergente` se não conferir.
     """
     esperado_no_texto = nome_identificado or nome_final
+
+    def conferir(pdf: Path, nome: str, descricao: str) -> None:
+        if conferencia is not None:
+            conferencia(pdf, descricao)
+        else:
+            _conferir_se_identifica_como(pdf, nome, descricao)
+
     destino = pasta_dbf / nome_final
     if destino.exists():
         raise ArquivoJaExiste(f"{nome_final} já existe em {pasta_dbf}")
     if simular:
         return destino
 
-    _conferir_se_identifica_como(pdf_gerado, esperado_no_texto, "o PDF gerado")
+    conferir(pdf_gerado, esperado_no_texto, "o PDF gerado")
 
     parcial = destino.with_name(destino.name + ".part")
     try:
@@ -169,7 +181,7 @@ def armazenar(
         except FileExistsError as erro:
             raise ArquivoJaExiste(f"{nome_final} apareceu em {pasta_dbf} durante a gravação") from erro
         try:
-            _conferir_se_identifica_como(destino, esperado_no_texto, f"{nome_final} gravado na DBF")
+            conferir(destino, esperado_no_texto, f"{nome_final} gravado na DBF")
         except GravacaoDivergente:
             descartar_se_existir(destino)  # fomos nós que o criamos há instantes
             raise
@@ -356,7 +368,7 @@ def substituir_na_base(
     trocado = False
     try:
         _copiar_conferindo(pdf_novo, parcial)
-        os.replace(parcial, destino)
+        trocar(parcial, destino)
         trocado = True
         _conferir_se_identifica_como(destino, esperado_no_texto, f"{nome} na base")
         if _sha256(destino) != _sha256(pdf_novo):
@@ -376,7 +388,7 @@ def _devolver(copia: Path, destino: Path) -> None:
     parcial = destino.with_name(destino.name + ".part")
     try:
         _copiar_conferindo(copia, parcial)
-        os.replace(parcial, destino)
+        trocar(parcial, destino)
     except (ErroArmazenamento, OSError) as erro:
         descartar_se_existir(parcial)
         raise ErroArmazenamento(

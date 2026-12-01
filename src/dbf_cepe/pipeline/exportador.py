@@ -16,6 +16,12 @@ arquivo fica para trás. Nunca sobrescreve um arquivo existente.
 
 A fonte é a Liberation Sans (licença SIL OFL 1.1), versionada em `fontes/`
 junto com o texto da licença.
+
+No edital, cada linha do Diário é UMA linha do PDF (30/11/2026): a linha que não cabe na largura
+sai com a fonte menor, em vez de quebrar em duas. Assim o tamanho das linhas que a etapa 4 lê é o
+do Diário, e o layout do edital remonta os parágrafos pela largura (`normalizador`). No decreto a
+linha longa continua quebrando: o layout dele separa parágrafos pela pontuação, e manter as
+linhas mudaria o PDF normalizado de 16 dos 60 decretos da DBF medidos (os do pontilhado).
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from fpdf import FPDF
 
 from dbf_cepe.leitura.identificador import StatusIdentificacao, identificar
 from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
-from dbf_cepe.leitura.separador import AtoSeparado
+from dbf_cepe.leitura.separador import AtoSeparado, ErrataSeparada
 from dbf_cepe.pipeline.comparacao import comparar_textos, palavras
 from dbf_cepe.pipeline.publicacao import Publicacao, metadados
 
@@ -40,6 +46,7 @@ _TAMANHO_TITULO = 12
 _TAMANHO_TEXTO = 10
 _ALTURA_LINHA = 5
 _ESPACO_LINHA_VAZIA = 3
+_MENOR_FONTE = 4  # abaixo disto, a linha quebra (nunca visto: as linhas do Diário cabem com 7 a 8)
 
 
 class ErroExportacao(Exception):
@@ -57,7 +64,7 @@ def _remover(caminho: Path) -> None:
             pass
 
 
-def _montar_pdf(ato: AtoSeparado, pasta_fontes: Path) -> FPDF:
+def _montar_pdf(ato: AtoSeparado | ErrataSeparada, pasta_fontes: Path) -> FPDF:
     regular, negrito = pasta_fontes / FONTE_REGULAR, pasta_fontes / FONTE_NEGRITO
     for fonte in (regular, negrito):
         if not fonte.is_file():
@@ -74,7 +81,8 @@ def _montar_pdf(ato: AtoSeparado, pasta_fontes: Path) -> FPDF:
     if ato.data_publicacao is not None and ato.caderno:
         # A data do caderno acompanha o ato até a etapa 5 (ver publicacao.py).
         publicacao = Publicacao(
-            ato.data_publicacao, ato.caderno, ato.pagina_inicial, ato.marcado_como_republicacao
+            ato.data_publicacao, ato.caderno, ato.pagina_inicial,
+            getattr(ato, "marcado_como_republicacao", False), getattr(ato, "coluna", None),
         )
         pdf.set_keywords(metadados(publicacao))
     pdf.add_page()
@@ -82,20 +90,36 @@ def _montar_pdf(ato: AtoSeparado, pasta_fontes: Path) -> FPDF:
         if not linha.strip():
             pdf.ln(_ESPACO_LINHA_VAZIA)
             continue
-        if posicao == 0:
-            pdf.set_font("Liberation", "B", _TAMANHO_TITULO)
-        else:
-            pdf.set_font("Liberation", "", _TAMANHO_TEXTO)
+        estilo, tamanho = ("B", _TAMANHO_TITULO) if posicao == 0 else ("", _TAMANHO_TEXTO)
+        pdf.set_font("Liberation", estilo, tamanho)
+        if ato.especie.layout == "edital":
+            pdf.set_font_size(_corpo_que_cabe(pdf, linha, tamanho))
         pdf.multi_cell(0, _ALTURA_LINHA, linha, new_x="LMARGIN", new_y="NEXT")
     return pdf
 
 
-def _conferir(parcial: Path, ato: AtoSeparado) -> None:
+def _corpo_que_cabe(pdf: FPDF, linha: str, tamanho: float) -> float:
+    """Corpo da fonte para a linha caber numa linha só do PDF (a do Diário)."""
+    largura = pdf.w - pdf.l_margin - pdf.r_margin - 2 * pdf.c_margin
+    necessaria = pdf.get_string_width(linha)
+    if necessaria <= largura * 0.98:
+        return tamanho
+    return max(_MENOR_FONTE, int(tamanho * largura * 0.97 / necessaria * 10) / 10)
+
+
+def _conferir(parcial: Path, ato: AtoSeparado | ErrataSeparada) -> None:
     leitura = ler_pdf(parcial)
     if leitura.status is not StatusLeitura.OK:
         raise ErroExportacao(f"PDF gerado não pôde ser relido ({leitura.status.value}): {leitura.detalhe}")
     ident = identificar(leitura.texto)
-    if ident.status is not StatusIdentificacao.IDENTIFICADO or ident.numero != ato.numero:
+    if isinstance(ato, ErrataSeparada):
+        # A errata não é um ato identificável: confere que o lote vai lê-la como errata do mesmo ato.
+        from dbf_cepe.pipeline.errata import referido_do_texto
+
+        referido = referido_do_texto(leitura.texto)
+        if referido is None or (referido.especie, referido.numero) != (ato.especie, ato.numero):
+            raise ErroExportacao(f"PDF gerado não se lê como a errata de {ato.especie.nome} {ato.numero}")
+    elif ident.status is not StatusIdentificacao.IDENTIFICADO or ident.numero != ato.numero:
         raise ErroExportacao(
             f"PDF gerado foi identificado como {ident.numero!r} ({ident.status.value}), "
             f"esperado {ato.numero!r}"
@@ -111,9 +135,9 @@ def _conferir(parcial: Path, ato: AtoSeparado) -> None:
 
 
 def gravar_pdf_do_ato(
-    ato: AtoSeparado, destino: Path, pasta_fontes: Path = PASTA_FONTES
+    ato: AtoSeparado | ErrataSeparada, destino: Path, pasta_fontes: Path = PASTA_FONTES
 ) -> Path:
-    """Grava o decreto em `destino` (um arquivo .pdf que ainda não existe)."""
+    """Grava o ato (ou a errata) em `destino` (um arquivo .pdf que ainda não existe)."""
     if destino.exists():
         raise ErroExportacao(f"{destino.name} já existe; não será sobrescrito")
     parcial = destino.with_name(destino.name + ".part")

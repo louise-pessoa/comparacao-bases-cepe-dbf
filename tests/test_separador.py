@@ -166,8 +166,10 @@ def test_anexo_vai_ate_o_proximo_ato():
 @pytest.mark.parametrize("outro", ["PORTARIA SF Nº 115, DE 25.06.2026.", "LEI Nº 19.256, DE 25 DE JUNHO DE 2026.", "EDITAL DPC Nº 062/2026"])
 def test_outras_especies_encerram_o_decreto_com_anexo(outro):
     texto = decreto("60.007") + f"ANEXO I\nTabela\n{outro}\nTexto.\n"
-    (ato,), _ = separar_texto(texto)
-    assert outro not in ato.texto and ato.texto.endswith("Tabela")
+    ato, *outros = separar_texto(texto)[0]
+    assert ato.numero == "60007" and outro not in ato.texto and ato.texto.endswith("Tabela")
+    # O edital é espécie ativa: vira um ato próprio; portaria e lei, não.
+    assert [a.especie.nome for a in outros] == (["Edital"] if outro.startswith("EDITAL") else [])
 
 
 def test_sem_fecho_o_fim_e_estimado_e_ha_aviso():

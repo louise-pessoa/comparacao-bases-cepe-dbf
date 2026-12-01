@@ -781,3 +781,32 @@ def test_capturar_repassa_ssl_estrito_desligado(cfg, monkeypatch):
     capturar(Configuracao(**{**cfg.__dict__, "ssl_estrito": False}), DIA, DIA)
     assert recebido["ssl_estrito"] is False
 """Proteja os limites de rede, integridade de PDF e manifesto da etapa 1."""
+
+
+def test_manifesto_preso_por_outro_programa_e_gravado_na_nova_tentativa(tmp_path, monkeypatch):
+    # No Windows, o antivírus segura o manifesto recém-gravado e o os.replace dá WinError 5.
+    pasta = tmp_path / "cadernos"
+    pasta.mkdir()
+    original = captura.os.replace
+    falhas = iter([True, True])
+
+    def replace_preso(origem, destino):
+        if next(falhas, False):
+            raise PermissionError(13, "Acesso negado")
+        original(origem, destino)
+
+    monkeypatch.setattr(captura.os, "replace", replace_preso)
+    monkeypatch.setattr(captura.time, "sleep", lambda _: None)
+    captura.gravar_manifesto(pasta, {"a.pdf": {"sha256": "x"}})
+    assert json.loads((pasta / "manifesto.json").read_text("utf-8"))["arquivos"] == {"a.pdf": {"sha256": "x"}}
+    assert not (pasta / "manifesto.json.tmp").exists()
+
+
+def test_manifesto_preso_o_tempo_todo_levanta_o_erro(tmp_path, monkeypatch):
+    def sempre_preso(origem, destino):
+        raise PermissionError(13, "Acesso negado")
+
+    monkeypatch.setattr(captura.os, "replace", sempre_preso)
+    monkeypatch.setattr(captura.time, "sleep", lambda _: None)
+    with pytest.raises(PermissionError):
+        captura.gravar_manifesto(tmp_path, {})

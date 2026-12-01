@@ -46,6 +46,7 @@ from pathlib import Path
 
 import pymupdf
 
+from dbf_cepe.arquivos import trocar
 from dbf_cepe.config import DPI_MAXIMO, DPI_MINIMO, OCR_NAO, OCR_SIM, PRE_PROCESSAMENTOS, ConfiguracaoOcr
 
 # Versão do formato do cache: mudar invalida o cache antigo (outra chave).
@@ -335,7 +336,7 @@ class CacheOcr:
             json.dump({"chave": chave, "pagina": pagina.para_dict()}, saida, ensure_ascii=False)
             saida.flush()
             os.fsync(saida.fileno())
-        os.replace(temporario, arquivo)
+        trocar(temporario, arquivo)
 
 
 class LeitorOcr:

@@ -38,6 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from dbf_cepe.arquivos import trocar
 from dbf_cepe.pipeline.publicacao import Publicacao
 
 VERSAO = 1
@@ -158,7 +159,7 @@ class Registro:
                 json.dump(dados, saida, ensure_ascii=False, indent=1)
                 saida.flush()
                 os.fsync(saida.fileno())
-            os.replace(temporario, self.caminho)
+            trocar(temporario, self.caminho)
         except OSError as erro:
             try:
                 temporario.unlink(missing_ok=True)

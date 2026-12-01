@@ -33,9 +33,12 @@ from dbf_cepe.regras.regras_atos import (
     NOMES_OUTRAS_ESPECIES,  # noqa: F401 (reexportado: separador e identificador)
     ORGAOS_EDITAL_SEFAZ,
     ORGAOS_PORTARIA_SEFAZ,
+    CARGO_ASSINANTE_EDITAL,
+    FECHO_EDITAL,
     cabecalhos_de_edital_em_linhas,
     numero_e_ano_do_cabecalho,
     orgao_do_cabecalho,
+    titulo_do_cabecalho,
 )
 from dbf_cepe.regras.regras_atos import TIPOS_DECRETO as _REGRAS_TIPOS_DECRETO
 from dbf_cepe.regras.regras_atos import TIPOS_EDITAL as _REGRAS_TIPOS_EDITAL
@@ -109,6 +112,13 @@ class Especie:
     sufixo_republicacao: str = " (republicação)"
     sufixo_republicacao_n: str = " (republicação {n})"
     sufixo_conferir: str = " (conferir duplicata)"
+    # Errata (fase 5, 01/12/2026): o arquivo da errata na base é "Decreto 58509 Errata.pdf",
+    # "Edital 064-2025 Errata.pdf" (exemplos da base). Não é uma publicação do número: fica fora
+    # da família (`e_da_familia`), para não confundir a regra de republicação.
+    sufixo_errata: str = " Errata"
+    # A segunda errata do mesmo ato (decisão de 01/12/2026): "Decreto 58509 Errata 2.pdf", e assim
+    # por diante.
+    sufixo_errata_n: str = " Errata {n}"
     # Órgão lido do cabeçalho casado por `cabecalho` (edital, portaria). None = a espécie
     # não traz órgão no cabeçalho (decreto). Usado com `orgaos_do_escopo`.
     orgao_do_cabecalho: Callable[[re.Match[str]], str | None] | None = None
@@ -116,8 +126,17 @@ class Especie:
     # CREDENCIAMENTO ..." / "DBM Nº 054/2010"). Recebe o texto e devolve os casamentos, no
     # início de linha, com os mesmos grupos de `cabecalho`.
     cabecalhos_em_linhas: Callable[[str], list[re.Match[str]]] | None = None
+    # Título que o cabeçalho traz antes do número (edital de 2010: "EDITAL DE CREDENCIAMENTO
+    # ..." / "DBM Nº 054/2010"). O tipo é procurado nele antes do texto depois do cabeçalho.
+    titulo_do_cabecalho: Callable[[re.Match[str]], str | None] | None = None
     # A base da DBF guarda os atos desta espécie (a portaria não tem arquivo na base).
     arquivada_na_base: bool = True
+    # Layout do PDF normalizado (etapa 4): "decreto" (o dos decretos-modelo da base) ou "edital"
+    # (o texto do PDF do SDOE, sem a moldura). Ver pipeline/normalizador.py.
+    layout: str = "decreto"
+    # Depois do cargo de quem assina vêm outras assinaturas (no decreto, as dos secretários).
+    # False: o cargo encerra o ato (no edital, o que vem depois é o título da seção seguinte).
+    assinaturas_depois_do_cargo: bool = True
 
     @property
     def usa_ano(self) -> bool:
@@ -176,6 +195,35 @@ class Especie:
         sufixo = self.sufixo_republicacao if ordem == 1 else self.sufixo_republicacao_n.format(n=ordem)
         return self._com_sufixo(numero, sufixo, ano)
 
+    def nome_da_errata(self, numero: str, ano: str | None = None, ordem: int = 1) -> str:
+        """'Decreto 58509 Errata.pdf', 'Edital 064-2025 Errata.pdf'; da 2ª em diante,
+        'Decreto 58509 Errata 2.pdf'."""
+        if ordem < 1:
+            raise ValueError(f"ordem inválida: {ordem}")
+        sufixo = self.sufixo_errata if ordem == 1 else self.sufixo_errata_n.format(n=ordem)
+        return self._com_sufixo(numero, sufixo, ano)
+
+    def ordem_da_errata(self, nome: str, numero: str, ano: str | None = None) -> int | None:
+        """Inverso de `nome_da_errata`: 1 para 'Decreto 58509 Errata.pdf', 2 para '... Errata 2.pdf';
+        None se o nome não segue o padrão."""
+        alvo = unicodedata.normalize("NFC", nome).casefold()
+        if alvo == self.nome_da_errata(numero, ano).casefold():
+            return 1
+        raiz, _, extensao = self.nome_arquivo(numero, ano).rpartition(".")
+        antes, _, depois = self.sufixo_errata_n.partition("{n}")
+        padrao = re.compile(
+            re.escape(raiz + antes) + r"([2-9]|[1-9]\d+)" + re.escape(depois + "." + extensao), re.IGNORECASE
+        )
+        casamento = padrao.fullmatch(unicodedata.normalize("NFC", nome))
+        return int(casamento.group(1)) if casamento else None
+
+    def e_errata(self, nome: str, numero: str, ano: str | None = None) -> bool:
+        """O nome é o da errata deste número ('Decreto 58509 Errata.pdf', também com outro sufixo
+        depois: 'Decreto 58509 Errata 2.pdf')?"""
+        raiz = self.nome_da_errata(numero, ano).rpartition(".")[0].casefold()
+        alvo = unicodedata.normalize("NFC", nome).casefold()
+        return alvo.startswith(raiz) and (len(alvo) == len(raiz) or not alvo[len(raiz)].isalnum())
+
     def nome_conferir_duplicata(self, numero: str, ano: str | None = None) -> str:
         """'Decreto 61055 (conferir duplicata).pdf'."""
         return self._com_sufixo(numero, self.sufixo_conferir, ano)
@@ -205,6 +253,8 @@ class Especie:
         ('Decreto 61055 (1).pdf', 'Decreto 61055-A.pdf'); 'Decreto 610551.pdf' não é."""
         if self.ordem_do_nome(nome, numero, ano) is not None:
             return True
+        if self.e_errata(nome, numero, ano):
+            return False  # a errata do número não é uma publicação dele
         raiz = self.nome_arquivo(numero, ano).rpartition(".")[0].casefold()
         alvo = unicodedata.normalize("NFC", nome).casefold()
         return alvo.startswith(raiz) and len(alvo) > len(raiz) and not alvo[len(raiz)].isdigit()
@@ -272,6 +322,10 @@ def _orgao_do_edital(cabecalho: re.Match[str]) -> str | None:
     return orgao_do_cabecalho(cabecalho, "Edital")
 
 
+def _titulo_do_edital(cabecalho: re.Match[str]) -> str | None:
+    return titulo_do_cabecalho(cabecalho, "Edital")
+
+
 def _orgao_da_portaria(cabecalho: re.Match[str]) -> str | None:
     return orgao_do_cabecalho(cabecalho, "Portaria")
 
@@ -290,12 +344,20 @@ def _orgao_da_portaria(cabecalho: re.Match[str]) -> str | None:
 EDITAL = Especie(
     nome="Edital",
     cabecalho=CABECALHO_EDITAL,
-    padrao_arquivo="{especie} {numero}-{ano}.pdf",
+    # Número com 3 dígitos, como na base: "DBM Nº 01/2010" -> "Edital 001-2010.pdf" (os exemplos
+    # da base: 001-2010, 080-2019, 064-2025, 035-2026).
+    padrao_arquivo="{especie} {numero:0>3}-{ano}.pdf",
     tipos=tuple(Tipo(nome, padrao, None, evidencia) for nome, padrao, evidencia in _REGRAS_TIPOS_EDITAL),
     programas=PROGRAMAS_DE_CREDENCIAMENTO,
     orgaos_do_escopo=ORGAOS_EDITAL_SEFAZ,
     orgao_do_cabecalho=_orgao_do_edital,
     cabecalhos_em_linhas=cabecalhos_de_edital_em_linhas,
+    titulo_do_cabecalho=_titulo_do_edital,
+    # "Recife, 03 de julho de 2026." / nome / "Diretor" encerram o edital.
+    fecho=FECHO_EDITAL,
+    cargo_assinante=CARGO_ASSINANTE_EDITAL,
+    assinaturas_depois_do_cargo=False,
+    layout="edital",
 )
 
 # ----------------------------------------------------------------------------
@@ -322,10 +384,10 @@ PORTARIA = Especie(
 # Registro
 # ----------------------------------------------------------------------------
 
-# Espécies tratadas nesta fase. O pipeline lê esta tupla na hora de cada chamada (separador,
-# identificador, cascata), não no import. EDITAL e PORTARIA já estão definidos acima, mas
-# só entram aqui por decisão da DBF (ver as pendências em cada um).
-ESPECIES_ATIVAS: tuple[Especie, ...] = (DECRETO,)
+# Espécies tratadas pelo pipeline. O pipeline lê esta tupla na hora de cada chamada (separador,
+# identificador, cascata), não no import. Decisões da DBF: o edital entra (30/11/2026); a
+# portaria não entra (27/11/2026), só é reconhecida pelo catálogo.
+ESPECIES_ATIVAS: tuple[Especie, ...] = (DECRETO, EDITAL)
 
 # Espécies que, quando o documento COMEÇA por elas, são reconhecidas como
 # "outra espécie" e descartadas (a lista mora em regras_atos.py, importada acima).

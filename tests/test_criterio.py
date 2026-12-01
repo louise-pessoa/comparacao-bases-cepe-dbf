@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from dbf_cepe.leitura import criterio
@@ -43,6 +45,9 @@ def test_decreto_completo_e_aprovado():
         ((FECHO, FECHO + "\n" + FECHO), criterio.FECHO_REPETIDO),
         ((ABERTURA, "no uso das atribuições que lhe são conferidas,"), criterio.SEM_ABERTURA),
         ((CORPO, CORPO + "\nDECRETO Nº 60.930, DE 25 DE JUNHO DE 2026.\nAltera algo."), criterio.OUTRO_CABECALHO),
+        # O corpo de outro ato no lugar do final deste (Decreto 37.174/2011): um fecho só, dois DECRETA
+        ((CORPO, CORPO + "\nCONSIDERANDO a Resolução nº 7,\nDECRETA:\nArt. 1º Fica concedido à empresa Y."),
+         criterio.CORPO_DE_OUTRO_ATO),
         ((CORPO, CORPO + "\nSECRETÁRIOS DE ESTADO\nSECRETÁRIA DE ADMINISTRAÇÃO\nFulana"), criterio.EXPEDIENTE),
         ((CORPO, CORPO + "\nCOMPANHIA EDITORA DE PERNAMBUCO\nCNPJ 10.921.252/0001-07"), criterio.EXPEDIENTE),
         ((EMENTA, "Estabelece condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."), criterio.DBF_SEM_TIPO),
@@ -102,8 +107,17 @@ def test_motivo_dbf_calculado_quando_nao_informado():
 
 
 def test_especie_sem_fecho_nem_abertura_nao_e_cobrada_por_eles():
-    edital = AtoSeparado(EDITAL, "063", "EDITAL DBF Nº 063/2026", "EDITAL DBF Nº 063/2026\nCREDENCIAMENTO\nTexto.", 1, 1)
+    sem_fecho = replace(EDITAL, fecho=None, cargo_assinante=None)
+    edital = AtoSeparado(sem_fecho, "063", "EDITAL DBF Nº 063/2026", "EDITAL DBF Nº 063/2026\nCREDENCIAMENTO\nTexto.", 1, 1)
     assert criterio.motivos_de_reprovacao(edital, e_da_dbf=False) == []
+
+
+def test_edital_e_cobrado_pelo_fecho_recife():
+    texto = "EDITAL DBF Nº 063/2026\nCREDENCIAMENTO\nTexto."
+    sem = AtoSeparado(EDITAL, "063", "EDITAL DBF Nº 063/2026", texto, 1, 1)
+    com = replace(sem, texto=texto + "\nRecife, 21 de outubro de 2026.\nFulano de Tal\nDiretor")
+    assert criterio.motivos_de_reprovacao(sem, e_da_dbf=False) == [criterio.SEM_FECHO]
+    assert criterio.motivos_de_reprovacao(com, e_da_dbf=False) == []
 
 
 @pytest.mark.parametrize(
