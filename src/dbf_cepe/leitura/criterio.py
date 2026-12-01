@@ -12,6 +12,10 @@ só é aprovado se cumprir tudo:
   - abertura do corpo da espécie logo depois do cabeçalho (no decreto, "A GOVERNADORA",
     "O GOVERNADOR" ou quem está "NO EXERCÍCIO DO CARGO DE GOVERNADOR(A)");
   - nenhum outro cabeçalho da espécie no início de uma linha do texto;
+  - fim do cabeçalho da espécie (no decreto, "DECRETA:") no máximo uma vez. Duas ou mais
+    vezes, "corpo de outro ato": o texto levou o corpo de outro ato no lugar do próprio
+    (Decreto 37.174/2011, com o final do 37.176 da coluna ao lado: um fecho só e nenhum
+    outro cabeçalho, mas dois "DECRETA:");
   - nenhum trecho do expediente do Diário no texto;
   - ato de programa da DBF: tipo reconhecido. Como o ato que cita o programa só nos
     considerandos e não tem tipo já fica fora da DBF (`da_dbf`), este motivo só aparece
@@ -31,6 +35,7 @@ FECHO_ANTIGO = "fecho antigo"
 FECHO_REPETIDO = "fecho repetido"
 SEM_ABERTURA = "sem abertura"
 OUTRO_CABECALHO = "outro cabeçalho"
+CORPO_DE_OUTRO_ATO = "corpo de outro ato"
 EXPEDIENTE = "expediente"
 DBF_SEM_TIPO = "DBF sem tipo"
 
@@ -85,6 +90,8 @@ def motivos_de_reprovacao(
         if achado.start() > 0 and not texto[inicio_da_linha : achado.start()].strip():
             motivos.append(OUTRO_CABECALHO)
             break
+    if especie.fim_do_cabecalho is not None and len(especie.fim_do_cabecalho.findall(texto)) > 1:
+        motivos.append(CORPO_DE_OUTRO_ATO)
     if TRECHO_DO_EXPEDIENTE.search(texto):
         motivos.append(EXPEDIENTE)
     if (da_dbf(ato) if e_da_dbf is None else e_da_dbf) and identificar(texto, (especie,)).tipo is None:
