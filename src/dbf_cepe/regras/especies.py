@@ -35,6 +35,7 @@ from dbf_cepe.regras.regras_atos import (
     ORGAOS_PORTARIA_SEFAZ,
     CARGO_ASSINANTE_EDITAL,
     FECHO_EDITAL,
+    ano_colado_no_cabecalho,
     cabecalhos_de_edital_em_linhas,
     numero_e_ano_do_cabecalho,
     orgao_do_cabecalho,
@@ -152,6 +153,8 @@ class Especie:
     def dados_do_cabecalho(self, cabecalho: re.Match[str]) -> tuple[str, str | None, str | None]:
         """(número, ano, órgão) de um cabeçalho desta espécie."""
         numero, ano = numero_e_ano_do_cabecalho(cabecalho)
+        if self.usa_ano and ano is None and (colado := ano_colado_no_cabecalho(cabecalho)):
+            numero, ano = colado  # "DBM Nº 0872011" -> 087/2011 (regras_atos._NUMERO_COM_ANO_COLADO)
         orgao = self.orgao_do_cabecalho(cabecalho) if self.orgao_do_cabecalho else None
         return numero, ano, orgao
 

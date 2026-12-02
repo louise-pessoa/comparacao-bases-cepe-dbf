@@ -245,3 +245,48 @@ def test_marcadores_de_ato_do_separador_e_de_regras_atos_coincidem():
         m.group(0).strip() for m in ra.MARCADOR_DE_ATO.finditer(texto)
     ]
 """Proteja o reconhecimento catalográfico de edital, portaria e seus limites."""
+
+
+# "DBM Nº 0872011": o Diário colou o ano ao número (Edital 087/2011, caderno de 30/09/2011).
+EDITAL_ANO_COLADO = (
+    "EDITAL DE CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE\nPORTUÁRIA\nDBM Nº {numero}\n"
+    "A Diretoria de Benefícios Fiscais e Relações com os Municípios – DBM, nos termos do que dispõem "
+    "as normas contidas na Lei nº 13.942, de 04/12/2009 e no Decreto nº 34.560, de 05/02/2010, resolve "
+    "credenciar o contribuinte NEW H X IMPORTAÇÃO E EXPORTAÇÃO LTDA.\n"
+    "Recife, 29 de SETEMBRO de {ano}\nCosme Maranhão Pessoa da Costa\nDiretor\n"
+)
+
+
+def test_ano_colado_ao_numero_no_separador_e_no_identificador():
+    texto = EDITAL_ANO_COLADO.format(numero="0872011", ano="2011")
+    atos, _ = separar_texto(texto, especies=(EDITAL,))
+    assert [(a.numero, a.ano, a.nome_padrao) for a in atos] == [("087", "2011", "Edital 087-2011.pdf")]
+    assert any("'0872011' lido como 087/2011" in aviso for aviso in atos[0].avisos)
+    ident = identificar(texto, (EDITAL,))  # etapa 2: relê o PDF gravado em pendentes
+    assert ident.status is StatusIdentificacao.IDENTIFICADO
+    assert (ident.nome_padrao, ident.tipo.nome) == ("Edital 087-2011.pdf", "CREDENCIAMENTO")
+
+
+@pytest.mark.parametrize(
+    ("numero", "ano_da_data"),
+    [
+        ("0872011", "2012"),  # o ano colado não é o da data do edital
+        ("872011", "2011"),  # número de 2 dígitos: pode ser um número de verdade
+        ("08720110", "2011"),  # sobra dígito
+        ("087", "2011"),
+    ],
+)
+def test_ano_colado_so_com_numero_de_3_ou_4_digitos_e_o_ano_da_data(numero, ano_da_data):
+    assert ra.ano_colado_ao_numero(numero, ano_da_data) is None
+
+
+def test_ano_colado_nao_mexe_no_edital_com_barra_nem_no_decreto():
+    atos, _ = separar_texto(EDITAL_ANO_COLADO.format(numero="088/2011", ano="2011"), especies=(EDITAL,))
+    assert [(a.numero, a.ano, a.avisos) for a in atos] == [("088", "2011", ())]
+    sem_data, _ = separar_texto(EDITAL_ANO_COLADO.format(numero="0872011", ano="").replace("Recife, 29 de SETEMBRO de \n", ""), especies=(EDITAL,))
+    assert [(a.numero, a.ano) for a in sem_data] == [("0872011", None)]  # sem a data, fica sem ano (revisão)
+
+
+def test_catalogo_tambem_separa_o_ano_colado():
+    achados = [a for a in ra.identificar(EDITAL_ANO_COLADO.format(numero="0872011", ano="2011")) if a.especie == "Edital"]
+    assert [(a.numero, a.ano) for a in achados] == [("087", "2011")]

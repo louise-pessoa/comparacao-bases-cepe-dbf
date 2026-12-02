@@ -675,6 +675,30 @@ def numero_e_ano_do_cabecalho(cabecalho: re.Match[str]) -> tuple[str, str | None
     return _numero_sem_milhar(bruto), grupos.get("ano") or _ano_do_composto(bruto)
 
 
+# Número com o ano colado, sem a barra: "DBM Nº 0872011" é o Edital 087/2011 (caderno de
+# 30/09/2011; o seguinte, no mesmo caderno, saiu certo: "DBM Nº 88/2011"). Só vale com o
+# número de 3 ou 4 dígitos, com zeros à esquerda como o Diário escreve ("087", "0004"), e com
+# o ano igual ao da data do próprio ato ("Recife, 29 de SETEMBRO de 2011").
+_NUMERO_COM_ANO_COLADO = re.compile(r"(?P<numero>\d{3,4})(?P<ano>(?:19|20)\d{2})")
+
+
+def ano_colado_ao_numero(numero: str, ano_da_data: str | None) -> tuple[str, str] | None:
+    """(número, ano) de um número com o ano colado ("0872011" com o ato datado de 2011 ->
+    ("087", "2011")), ou None se o número não for assim."""
+    casamento = _NUMERO_COM_ANO_COLADO.fullmatch(numero)
+    if casamento is None or ano_da_data is None or casamento["ano"] != ano_da_data:
+        return None
+    return casamento["numero"], casamento["ano"]
+
+
+def ano_colado_no_cabecalho(cabecalho: re.Match[str]) -> tuple[str, str] | None:
+    """`ano_colado_ao_numero` para um cabeçalho sem ano, com a data do "Recife, <data>" que
+    fecha o ato (procurada no texto depois do cabeçalho)."""
+    numero = _numero_sem_milhar(cabecalho["numero"])
+    data = _data_do_fecho(cabecalho.string, cabecalho.end(), len(cabecalho.string))
+    return ano_colado_ao_numero(numero, data[:4] if data else None)
+
+
 def titulo_do_cabecalho(cabecalho: re.Match[str], especie: str) -> str | None:
     """O título que o cabeçalho do edital traz antes do número ("EDITAL DE CREDENCIAMENTO DE
     ESTÍMULO À ATIVIDADE PORTUÁRIA / DBM Nº 054/2010" -> "CREDENCIAMENTO DE ESTÍMULO À
@@ -1124,6 +1148,9 @@ def identificar(texto: str, inicios_de_pagina: list[int] | None = None) -> list[
                 data = _data_do_fecho(texto, fim_cabecalho, fim)
                 if data:
                     avisos.append("data lida da linha 'Recife, <data>' do fecho (o cabeçalho não traz data)")
+            if completo and ano is None and data and (colado := ano_colado_ao_numero(numero, data[:4])):
+                numero, ano = colado
+                avisos.append(f"número {completo['numero']!r} lido como {numero}/{ano} (ano colado ao número)")
             if ano is None and data:
                 ano = data[:4]
             if orgao == "ADMINISTRATIVA":
