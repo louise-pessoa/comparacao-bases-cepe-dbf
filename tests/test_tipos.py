@@ -65,6 +65,8 @@ CASOS = [
     ("REVOGACAO", "Revoga os Decretos nº 39.617 e nº 39.618, que prorrogaram o prazo de fruição do PRODEPE."),  # cita "prorrogação": segue revogação
     ("REVOGACAO", "Torna sem efeito o Decreto nº 39.617, de 22 de julho de 2013."),  # presumido
     # --- Terceirização (amostra: 60233) ---
+    ("MIGRACAO", "Dispõe sobre a migração de estímulo do PRODEPE concedido à empresa NORDESTE TINTAS INDÚSTRIA E "
+     "COMÉRCIO LTDA., pelo Decreto nº 33.877, de 8 de setembro de 2009."),  # publicado: 37.240/2011
     ("TERCEIRIZACAO", "Autoriza a terceirização da industrialização dos produtos incentivados pelo Decreto nº 22.478, de 21 de julho de 2000."),
 ]
 

@@ -279,6 +279,7 @@ _MODELO_POR_TIPO: dict[str, str | None] = {
     "PRORROGACAO": "60950",
     "RENOVACAO": "60945",
     "TRANSFERENCIA": "60505",
+    "MIGRACAO": None,  # sem decreto-modelo: usa o layout comum (decisão de 02/12/2026)
     "AUTORIZACAO_PROIND": None,  # ainda sem decreto-modelo: a DBF vai indicar um dia publicado
     "REVOGACAO": None,  # sem modelo até a etapa 4 definir o tratamento
     "TERCEIRIZACAO": "60233",

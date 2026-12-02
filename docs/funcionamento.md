@@ -104,7 +104,7 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 - PDF com mais de um ato, ou sem cabeçalho reconhecível, nunca é descartado: vai para revisão manual.
 - O **tipo** do decreto é lido só pelo **início** da ementa, porque "prorrogação" aparece também na ementa da revogação e
   no corpo da renovação. Tipos: concessão, alteração, alteração da norma do programa, prorrogação, renovação, segunda
-  prorrogação/renovação, transferência, revogação, terceirização e PROIND. Decreto de tipo não reconhecido vai para
+  prorrogação/renovação, transferência, migração, revogação, terceirização e PROIND. Decreto de tipo não reconhecido vai para
   `dados/erros`.
 - **Página digitalizada:** menos de 20 caracteres (sem espaços) e uma imagem cobrindo 10% ou mais da área. O brasão da
   CEPE cobre cerca de 3% e não dispara; o Decreto 35945, que é uma imagem, cobre 29%. PDF sem nenhum texto extraível
