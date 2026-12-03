@@ -8,7 +8,7 @@ Situação: **em implementação**. Fases 0, 1, 2 e 5 no `main` (PR 28); melhori
 | 0 — ambiente e levantamento | pronta e rodada na máquina da DBF (17/11/2026); resultado abaixo |
 | 1 — `leitura/ocr.py`, configuração e cache | pronta |
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
-| 5 — base em imagem | implementada (23/11/2026); o lote roda com `OCR_ATIVO=nao` até o teste na máquina da DBF |
+| 5 — base em imagem | implementada (23/11/2026) e testada na máquina da DBF (03/12/2026) |
 | Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
 | 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
 | 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
@@ -158,6 +158,9 @@ Medição da regra na mesma amostra de 2020 (`tessdata_best`, 300 dpi), 27/11/20
   `comparacao.comparar_por_ocr`. Vale no lote e no `--separar --gravar`/`--comparar`; o `--conferir` mostra sempre as
   diferenças. A confiança média abaixo de 80 nunca dá duplicata (fica "não comparado", salvo número lido com confiança).
 - 2018 e 2019 não foram medidos; entram pelo levantamento (digitalizações do mesmo período).
+- Teste na máquina da DBF (03/12/2026, `--separar --comparar`, `tessdata_best`): 2010-12, 13 decretos com a base em
+  imagem, 8 duplicatas pelo OCR e 5 para conferir; 2020-01, 28 decretos, 2 duplicatas, 20 para conferir e 6 não
+  comparados (só ruído). O resumo da comparação mostra o "não comparado" do período ruim numa linha própria.
 
 ## Objetivo e escopo
 

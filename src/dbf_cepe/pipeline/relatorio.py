@@ -332,7 +332,10 @@ def _resumir_comparacoes(resumo: ResumoRelatorio) -> None:
     if por_ocr:
         log.info("%5d  base lida por OCR, sem diferença que o OCR não explique", sum(c.identico for _, c in por_ocr))
         log.info("%5d  base lida por OCR, com diferença (vai para conferir)", sum(not c.identico for _, c in por_ocr))
-    log.info("%5d  PDF da base não lido", len(resumo.comparacoes) - len(lidas) - len(por_ocr))
+    so_ruido = sum(c.so_ruido_no_periodo_ruim for _, c in resumo.comparacoes)
+    if so_ruido:
+        log.info("%5d  base lida por OCR no período ruim, só ruído (não comparado)", so_ruido)
+    log.info("%5d  PDF da base não lido", len(resumo.comparacoes) - len(lidas) - len(por_ocr) - so_ruido)
     diferentes = sorted((par for par in lidas if not par[1].identico), key=lambda par: par[1].similaridade)
     if diferentes:
         log.info("Menos parecidos:")

@@ -97,6 +97,8 @@ class Comparacao:
     # Base lida por OCR: `trechos`/`total_trechos` são as diferenças que o OCR não explica.
     por_ocr: bool = False
     confianca_ocr: float = 0.0
+    # Período de digitalização ruim: o OCR leu, mas só achou ruído; não comparado (lido=False).
+    so_ruido_no_periodo_ruim: bool = False
 
     @property
     def identico(self) -> bool:
@@ -209,6 +211,7 @@ def comparar_por_ocr(texto_ato: str, pdf_base: Path, leitor: LeitorOcr, ano: int
                 lido=False,
                 detalhe=f"imagem; período de digitalização ruim ({ano}): o OCR (confiança média {confianca:.0f}) "
                         f"só achou ruído, {len(resultado.nao_explicadas)} diferença(s) sem número lido com confiança",
+                so_ruido_no_periodo_ruim=True,
             )
     diferencas = [str(d) for d in resultado.nao_explicadas]
     if confianca < CONFIANCA_MINIMA_DA_BASE:
