@@ -127,6 +127,29 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 - A base é tratada como pasta plana (sem subpastas). Maiúsculas e minúsculas não diferenciam nomes, porque a base fica
   no Windows.
 
+**Edital de mesmo número em outra série (decisão de 03/12/2026, `pipeline/serie.py`).** Em 2011 a DBM numerava à parte
+cada série de editais: credenciamento do PEAP, renovação e revogação do credenciamento do PEAP e PRODEAUTO (e, até 2012, PRODEAUTO
+e PEAP ainda se cruzam). A base resolve a colisão com a série no nome, só quando ela acontece ("Edital 016-2011
+PEAP.pdf" e "Edital 016-2011 PRODEAUTO.pdf"; o "Edital 041-2011.pdf", único, sem sufixo). O pipeline segue a mesma
+regra, sem renomear nada da base:
+
+- a série é a sigla do programa, mais o tipo do título quando não é credenciamento: `PEAP`, `PEAP Renovacao`,
+  `PRODEAUTO`, `PEAP Revogacao` ("EDITAL DE REVOGAÇÃO DBM Nº 001/2011 - CREDENCIAMENTO ..."). Todos os editais da DBF de 2011 e 2012 dos cadernos baixados têm série
+  reconhecida;
+- os arquivos da base com o mesmo nome padrão dizem a série pelo nome ou, sem sufixo, pelo texto (o PDF é lido; por
+  isso a comparação e a gravação ficam um pouco mais lentas nos editais com número repetido);
+- se o arquivo sem sufixo é da mesma série, ele é este edital: o nome continua o padrão e a regra de republicação não
+  olha os arquivos das outras séries;
+- se a base tem o número em outra série, ou já tem este edital com o sufixo, o nome ganha a série: a renovação 041/2011
+  fica "Edital 041-2011 PEAP Renovacao.pdf", com o aviso "a base tem o mesmo número em outra série (...)". A série entra
+  na chave do ato no registro de publicações ("2011 PEAP Renovacao"), nas republicações e no nome em pendentes;
+- dois editais do mesmo número no mesmo lote, nenhum na base: o primeiro gravado fica com o nome padrão e o segundo,
+  com a série (também na simulação). No caderno, os dois vão para pendentes com a série no nome intermediário
+  ("... p15 PRODEAUTO.pdf");
+- revisão manual: colisão com a série deste edital não reconhecida, colisão com um arquivo sem sufixo sem texto legível
+  (imagem) e errata de um número que a base tem em mais de uma série (a errata não diz de qual é). No
+  `--separar --gravar` o edital fica como `REVISÃO MANUAL (...; não gravado)` e o `lote_historico` para no mês.
+
 **Limitações:**
 
 - A checagem de pastas sobrepostas compara caminhos já resolvidos, sem diferenciar maiúsculas. A mesma pasta acessada por

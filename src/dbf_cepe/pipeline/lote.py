@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
@@ -44,6 +44,9 @@ from dbf_cepe.pipeline.registro import (
     BASE_IMAGEM, CONFERIR, DUPLICATA, DUPLICATA_OCR, GRAVADO, Entrada, ErroRegistro, Registro,
 )
 from dbf_cepe.pipeline.republicacao import Acao, Plano, planejar
+from dbf_cepe.pipeline.serie import (
+    LeitorDeSeries, Resolucao, ano_sem_serie, resolver, serie_do_texto, serie_no_nome,
+)
 from dbf_cepe import saida
 
 log = logging.getLogger("pipeline")
@@ -76,6 +79,9 @@ class EstadoDoLote:
     registro: Registro
     nomes_na_base: set[str]  # nomes reais (para renomear e achar republicações)
     vistos_no_lote: set[str] = field(default_factory=set)  # PDFs sem publicação
+    # Série dos editais de mesmo número (pipeline/serie.py); None: não confere (testes antigos).
+    series: LeitorDeSeries | None = None
+    ultimo_gravado: str | None = None  # o nome que a última gravação usou na base
 
     @property
     def indice(self) -> set[str]:
@@ -136,9 +142,37 @@ def processar_arquivo(
             pdf, cfg.pasta_erros, Destino.ENVIADO_ERROS, ident.detalhe, simular
         )
 
-    if publicacao is not None:
-        return _com_publicacao(pdf, cfg, estado, simular, ident, leitura.texto, publicacao)
+    # --- Etapa 3: edital de mesmo número em outra série (sufixo só na colisão) ---
+    resolucao = _resolver_serie(estado, ident, leitura.texto)
+    if resolucao is not None:
+        if resolucao.erro is not None:
+            return _mover(pdf, cfg.pasta_erros, Destino.ENVIADO_ERROS,
+                          f"{ident.nome_padrao}: {resolucao.erro}", simular)
+        if resolucao.aviso is not None:
+            saida.aviso(log, "%s", resolucao.aviso)
+        ident = replace(ident, ano=resolucao.ano)
 
+    nomes_na_base = resolucao.nomes if resolucao is not None else estado.nomes_na_base
+    estado.ultimo_gravado = None
+    if publicacao is not None:
+        destino = _com_publicacao(pdf, cfg, estado, simular, ident, leitura.texto, publicacao, nomes_na_base)
+    else:
+        destino = _sem_publicacao(pdf, cfg, estado, simular, ident)
+    if destino is Destino.CONCLUIDO and estado.series is not None and ident.especie is not None:
+        estado.series.anotar_gravado(estado.ultimo_gravado or "", serie_do_texto(leitura.texto, ident.especie))
+    return destino
+
+
+def _resolver_serie(estado: EstadoDoLote, ident: Identificacao, texto: str) -> Resolucao | None:
+    especie, numero = ident.especie, ident.numero
+    if estado.series is None or especie is None or numero is None or not especie.usa_ano:
+        return None
+    leitor = estado.series
+    return resolver(especie, numero, ident.chave_ano, texto, estado.nomes_na_base,
+                    lambda nome: leitor.serie_do_arquivo(especie, nome))
+
+
+def _sem_publicacao(pdf: Path, cfg: Configuracao, estado: EstadoDoLote, simular: bool, ident: Identificacao) -> Destino:
     nome = ident.nome_padrao
 
     # --- Etapa 3: duplicidade (PDF sem publicação: regra antiga) ------------
@@ -179,6 +213,14 @@ def _processar_errata(
 
     if nome is None:
         return revisao("a errata não traz o ano do ato referido")
+    com_serie = sorted(
+        n for n in estado.nomes_na_base
+        if especie.usa_ano and ano and especie.e_da_familia(n, numero, ano) and serie_no_nome(n, especie, numero, ano)
+    )
+    if com_serie:
+        # Editais de séries diferentes com este número (pipeline/serie.py): a errata não diz de qual é.
+        return revisao(f"a base tem editais deste número em mais de uma série ({', '.join(com_serie)}); "
+                       "confira de qual é a errata e grave à mão")
     if publicacao is None:
         return revisao("errata sem a publicação nos metadados do PDF (posto à mão em pendentes?)")
     especie_registro = modulo_errata.especie_no_registro(especie)
@@ -262,6 +304,7 @@ def _com_publicacao(
     ident: Identificacao,
     texto: str,
     publicacao: Publicacao,
+    nomes_na_base: set[str] | None = None,
 ) -> Destino:
     """Etapa 3 com a regra de republicação. Uma republicação nunca é descartada
     como duplicata só por ter o mesmo número de um arquivo da base."""
@@ -283,7 +326,8 @@ def _com_publicacao(
 
     ano = ident.chave_ano
     plano = planejar(
-        especie, numero, publicacao, hash_texto, estado.registro, estado.nomes_na_base, identico, ano=ano
+        especie, numero, publicacao, hash_texto, estado.registro,
+        estado.nomes_na_base if nomes_na_base is None else nomes_na_base, identico, ano=ano,
     )
     for aviso in plano.avisos:
         saida.aviso(log, "%s", aviso)
@@ -350,7 +394,8 @@ def _normalizar_e_gravar(
 ) -> Destino:
     especie, numero = ident.especie, ident.numero
     assert especie is not None and numero is not None and cfg.pasta_dbf is not None
-    nome_no_texto = ident.nome_padrao
+    # O PDF gerado se identifica pelo cabeçalho, sem a série que o nome pode ter (pipeline/serie.py).
+    nome_no_texto = especie.nome_do_ato(numero, ano_sem_serie(ident.ano)) or ident.nome_padrao
 
     # --- Etapa 4: normalização --------------------------------------------
     try:
@@ -428,6 +473,7 @@ def _normalizar_e_gravar(
         if nova_entrada is not None:
             registro.renomear(especie.nome, numero, ident.chave_ano, de, para)
     estado.nomes_na_base.add(nome)
+    estado.ultimo_gravado = nome
     if nova_entrada is not None:
         registro.adicionar(nova_entrada)
         registro.operacao_em_andamento = None
@@ -519,7 +565,7 @@ def _executar(cfg: Configuracao, simular: bool, permitir_pasta_vazia: bool) -> C
     )
 
     resumo: Counter[Destino] = Counter()
-    estado = EstadoDoLote(registro, set(nomes_na_base))
+    estado = EstadoDoLote(registro, set(nomes_na_base), series=LeitorDeSeries(cfg.pasta_dbf))
     saida.bloco(log, f"PDFs EM PENDENTES ({len(pdfs)})")
     for pdf, publicacao in pdfs:
         with saida.item(pdf.name):

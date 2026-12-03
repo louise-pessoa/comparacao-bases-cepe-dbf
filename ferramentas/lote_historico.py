@@ -123,6 +123,8 @@ def _mes_iso(texto: str) -> date:
 
 def motivos_de_parada_na_separacao(resumo: ResumoRelatorio) -> list[str]:
     motivos = [f"decreto da DBF reprovado no critério de leitura: {r}" for r in resumo.reprovados_dbf]
+    motivos += [f"edital da DBF com número repetido na base em outra série, a conferir: {r}"
+                for r in resumo.series_a_conferir]
     for nome, comparado in resumo.comparacoes:
         if comparado.lido and not comparado.identico and comparado.similaridade < SIMILARIDADE_MINIMA:
             motivos.append(f"{nome}: similaridade {comparado.similaridade:.2%} com o arquivo da base")
