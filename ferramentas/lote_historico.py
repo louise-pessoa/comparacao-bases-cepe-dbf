@@ -379,6 +379,7 @@ def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
         f"inéditos {situacoes['INÉDITO'] + situacoes['REPUBLICAÇÃO'] + situacoes['ANTERIOR À DA BASE']}",
         f"já existem {situacoes['já existe na DBF'] + situacoes['já registrado']}",
         f"conferir {situacoes['CONFERIR DUPLICATA']}",
+        *([f"norma sem empresa (não gravada) {n}"] if (n := situacoes["NORMA SEM EMPRESA"]) else []),
         f"{'gravados na base' if executado else 'iriam para a base'} {mes.lote[Destino.CONCLUIDO]}",
     ]
     if mes.limpeza is not None:

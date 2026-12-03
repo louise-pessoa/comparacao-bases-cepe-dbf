@@ -89,13 +89,26 @@ def com_fechos_anteriores(especie: Especie) -> Especie:
     return replace(especie, fecho=fecho)
 
 
+# Palavras do início do ato comparadas para escolher entre atos de mesmo número.
+PALAVRAS_DA_ABERTURA = 15
+
+
 def _mesmo_ato(atos: list[AtoSeparado], original: AtoSeparado) -> AtoSeparado | None:
     """O ato de mesmo número na releitura; havendo mais de um (número repetido no caderno),
-    o que começa na página mais próxima da original."""
+    o que começa na página mais próxima da original e, na mesma página, o de início mais
+    parecido (em 2011 a DBM numerava cada série de editais à parte: no caderno de
+    14/06/2011, página 15, há um "EDITAL DE RENOVAÇÃO" e um "EDITAL DE CREDENCIAMENTO
+    PRODEAUTO", ambos 007/2011)."""
     candidatos = [a for a in atos if a.especie.nome == original.especie.nome and a.numero == original.numero]
     if not candidatos:
         return None
-    return min(candidatos, key=lambda a: abs(a.pagina_inicial - original.pagina_inicial))
+    abertura = _PALAVRA.findall(original.texto.casefold())[:PALAVRAS_DA_ABERTURA]
+
+    def distancia(a: AtoSeparado) -> tuple[int, float]:
+        inicio = _PALAVRA.findall(a.texto.casefold())[:PALAVRAS_DA_ABERTURA]
+        return abs(a.pagina_inicial - original.pagina_inicial), -SequenceMatcher(None, abertura, inicio).ratio()
+
+    return min(candidatos, key=distancia)
 
 
 def _reler(caminho: Path, ato: AtoSeparado, por_coluna: bool) -> AtoSeparado | None:

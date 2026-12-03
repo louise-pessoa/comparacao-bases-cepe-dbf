@@ -133,15 +133,17 @@ _DECRETOS_DE_PROGRAMA = rf"{_DECRETO_N}(?:21\.?959|34\.?560|44\.?650|44\.?766)\b
 # verbo de norma no início ("Dispõe sobre" só se não for prorrogação, renovação, concessão,
 # transferência, revogação, fruição ou migração, que são atos de empresa); nenhuma empresa específica
 # ("à empresa X", "pela empresa X"; "empresa(s) beneficiária(s)" é genérico e não conta) nem
-# incentivo concedido ("que concede", "concedidos à"); e o programa citado na ementa. Nos
+# incentivo concedido ("que concede", "concedidos à"; "concedidos a estabelecimentos" é
+# genérico: 37.653/2011, "Reduz o prazo de utilização dos incentivos fiscais do PRODEPE
+# concedidos a estabelecimentos importadores de pescado"); e o programa citado na ementa. Nos
 # decretos fora da DBF (ex.: "Modifica o Decreto nº 38.438 [...] Programa de Jornada Extra de
 # Segurança"), o tipo é só informativo (catálogo): o escopo vem de regras/programas.py.
 _NORMA_DE_PROGRAMA = (
     rf"(?:Introduz\s+(?:altera[çc][õo]es|modi{_FI}ca[çc][õo]es)|Altera|Modi{_FI}ca|D[áa]\s+nova\s+reda[çc][ãa]o"
-    r"|Regulamenta|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
+    r"|Regulamenta|Reduz|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
     r"(?:prorroga|renova|concess|transfer|revoga|frui|migra)))\b"
     r"(?!.*\b(?:[àa]s?|pela|pelas|da|das|na|nas)\s+empresas?\b(?!\s+benefici[áa]ri))"
-    r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa])\b)"
+    r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa](?!\s+estabelecimentos\b))\b)"
     r"(?=.*?(?:\bPrograma\b|\bPRODEPE\b|\bPROIND\b|\bPEAP\b|\bsistem[áa]tica\s+de\s+tributa[çc][ãa]o\b))"
 )
 

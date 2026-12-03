@@ -341,3 +341,18 @@ def test_leituras_parecidas_ou_coluna_que_reprova_nao_mudam_nada(monkeypatch):
     assert avaliar(original, (), Path("c.pdf")).nivel_de_leitura == 1
     _por_coluna(monkeypatch, None)  # a leitura por coluna não acha o ato
     assert avaliar(original, (), Path("c.pdf")).nivel_de_leitura == 1
+
+
+def test_releitura_escolhe_entre_atos_de_mesmo_numero_pelo_inicio_do_texto():
+    """Caderno de 14/06/2011, página 15: dois editais 007/2011 de séries diferentes."""
+    from dbf_cepe.regras.especies import EDITAL
+
+    def edital(texto: str) -> AtoSeparado:
+        return AtoSeparado(EDITAL, "007", "EDITAL", texto, 15, 15)
+
+    renovacao = edital("EDITAL DE RENOVAÇÃO DO CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA DBM Nº 007/2011 A Diretoria")
+    prodeauto = edital("EDITAL DE CREDENCIAMENTO PRODEAUTO DBM Nº 007/2011 A Diretoria")
+    outra_pagina = replace(prodeauto, pagina_inicial=20, pagina_final=20)
+    assert cascata._mesmo_ato([renovacao, prodeauto], prodeauto) is prodeauto
+    assert cascata._mesmo_ato([prodeauto, renovacao], renovacao) is renovacao
+    assert cascata._mesmo_ato([renovacao, outra_pagina], prodeauto) is renovacao  # a página vem antes

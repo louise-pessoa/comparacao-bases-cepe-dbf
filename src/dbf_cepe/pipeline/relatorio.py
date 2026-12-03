@@ -35,6 +35,8 @@ from dbf_cepe.pipeline import errata as modulo_errata
 log = logging.getLogger("pipeline")
 
 JA_EXISTE_BASE_IMAGEM = "já existe na DBF (PDF da base é imagem ou ilegível; não comparado)"
+# Decreto de norma do programa (tipo ALTERACAO_NORMA) que a base não tem: não é gravado.
+NORMA_SEM_EMPRESA = "NORMA SEM EMPRESA"
 
 
 @dataclass
@@ -182,6 +184,12 @@ def _relatar_ato(
         # Nenhum nível da leitura em cascata aprovou o texto (cortado ou misturado):
         # não vai para pendentes, para não chegar à base com texto errado.
         situacao = f"REVISÃO MANUAL (reprovado no critério de leitura: {', '.join(ato.reprovacao)}; não gravado)"
+    elif tipo == "ALTERACAO_NORMA" and not (indice is not None and ja_existe(indice, nome)):
+        # Norma do programa, sem empresa (34.560/2010, 37.653/2011...): a base só guarda atos
+        # de empresa e nenhum destes está nela (decisão de 03/12/2026). Não vai para pendentes.
+        situacao = f"{NORMA_SEM_EMPRESA} (a base não guarda decreto de norma de programa; não gravado)"
+        saida.aviso(log, "decreto de norma do programa, sem empresa: não gravado; confira se a base deveria tê-lo")
+        resumo.avisos += 1
     elif gravar and indice is not None and ato.data_publicacao is not None and ato.caderno:
         situacao = _gravar_publicacao(cfg, ato, nome, contexto, resumo)
     elif indice is not None and ja_existe(indice, nome):
