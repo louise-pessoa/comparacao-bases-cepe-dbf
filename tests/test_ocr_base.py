@@ -156,6 +156,18 @@ def test_fora_do_periodo_ruim_o_ruido_vai_para_conferir(cfg, ocr_simulado):
     assert executar(cfg)[Destino.ENVIADO_CONFERIR] == 1
 
 
+def test_separar_comparar_aplica_o_periodo_ruim(cfg, ocr_simulado, tmp_path, monkeypatch, caplog):
+    a = ato("48562", pub("2020-01-15"), PRAZO)
+    ocr_simulado(a.texto.replace("estímulo", "XYZWQK"), periodo_ruim=RUIM)
+    monkeypatch.setattr(modulo_relatorio, "separar_caderno", lambda caminho: ResultadoSeparacao((a,), 9))
+    caderno = tmp_path / "20200115_PoderExecutivo.pdf"
+    caderno.write_bytes(b"%PDF-1.4")
+    with caplog.at_level(logging.INFO, logger="pipeline"):
+        relatorio_dos_cadernos(cfg, caderno, comparar=True)
+    assert "período de digitalização ruim (2020)" in caplog.text
+    assert "1  PDF da base não lido" in caplog.text
+
+
 def test_conferencia_ignora_o_periodo_ruim(cfg, ocr_simulado, tmp_path):
     a = ato("48562", pub("2020-01-15"), PRAZO)
     ocr_simulado(a.texto.replace("estímulo", "XYZWQK"), periodo_ruim=RUIM)
