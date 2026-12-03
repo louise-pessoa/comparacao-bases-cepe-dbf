@@ -123,7 +123,40 @@ def test_pares_da_base_so_com_arquivo_em_imagem_e_controle(tmp_path):
     tabela = mo.tabela_base(pares, diferentes)
     assert "mesmo número (2 pares)" in tabela and "COBERTURA" in tabela and "limiar sugerido" in tabela
     assert "DIFERENÇAS NÃO EXPLICADAS" in tabela and "1 de 2 pares de mesmo número ficam como duplicata" in tabela
+    assert [p.periodo_ruim for p in pares] == ["duplicata", "não comparado"]  # "doze" -> "dez": palavra, não número
+    assert "REGRA DO PERÍODO RUIM" in tabela and "mesmo número (2 pares): duplicata: 1; conferir: 0" in tabela
+    assert diferentes["periodo_ruim"] == ["conferir", "conferir"]  # outro número lido com confiança
+    assert "no controle, 2 de 2 pegos" in tabela
     assert mo.pares_da_base([cadernos], base, leitor, 1, []) == pares[:1]
+
+
+def test_pares_da_base_com_edital_usa_o_ano(tmp_path, monkeypatch):
+    """Edital ativo (#37): o nome na base exige o ano ("Edital 054-2010.pdf"); sem o ano no
+    cabeçalho, o edital fica fora da medição em vez de quebrar."""
+    from types import SimpleNamespace
+
+    from dbf_cepe.leitura import cascata
+    from dbf_cepe.regras.especies import EDITAL
+
+    def edital(numero, ano):
+        return SimpleNamespace(nivel_de_leitura=1, especie=EDITAL, numero=numero, chave_ano=ano,
+                               texto=f"EDITAL DBF Nº {numero}/2010 credenciamento PEAP " * 5, pagina_inicial=1)
+
+    cadernos = tmp_path / "cad"
+    cadernos.mkdir()
+    criar_pdf_texto(cadernos / "20100915_PoderExecutivo.pdf", "qualquer")
+    monkeypatch.setattr(cascata, "separar_em_cascata",
+                        lambda caminho: SimpleNamespace(atos=[edital("054", "2010"), edital("055", None)]))
+    monkeypatch.setattr(mo, "da_dbf", lambda ato: True)
+    base = tmp_path / "base"
+    base.mkdir()
+    criar_pdf_imagem(base / "Edital 054-2010.pdf")
+    criar_pdf_imagem(base / "Edital 054-2009.pdf")
+    leitor = LeitorFalso({"Edital 054-2010.pdf": edital("054", "2010").texto})
+    falhas: list[str] = []
+    pares = mo.pares_da_base([cadernos], base, leitor, None, falhas)
+    assert falhas == [] and [p.arquivo_base for p in pares] == ["Edital 054-2010.pdf"]
+    assert pares[0].rotulo == "20100915_PoderExecutivo.pdf p. 1 | Edital 054/2010"
 
 
 def test_tabela_da_base_sem_pares():
