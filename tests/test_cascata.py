@@ -307,3 +307,37 @@ def test_leitura_por_coluna_reprovada_nao_substitui(tmp_path, monkeypatch):
     monkeypatch.setattr(cascata, "NIVEIS", cascata.NIVEIS[:1])  # o nível 2 aprova; o 3 só confere
     (lido,) = separar_em_cascata(caminho).atos
     assert lido.nivel_de_leitura == 2 and "PLANILHA" in lido.texto
+
+
+# Leituras divergentes (Decretos 37.487 e 37.489/2011: as duas leituras aprovam, com listas de
+# produtos trocadas entre decretos vizinhos)
+DA_DBF = BOM.replace(
+    "Abre crédito suplementar.",
+    "Concede estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE, à empresa X LTDA.",
+)
+PRODUTOS_DELE = " ".join(f"produto{i} - NBM/SH 3004.{i:02d}.10;" for i in range(60))
+PRODUTOS_DO_VIZINHO = " ".join(f"ferramenta{i} - NBM/SH 8205.{i:02d}.00;" for i in range(60))
+
+
+def _por_coluna(monkeypatch, texto: str | None) -> None:
+    monkeypatch.setattr(cascata, "_reler_por_coluna", lambda caminho, original: (
+        None if texto is None else replace(original, texto=texto)))
+
+
+def test_leituras_divergentes_vao_para_revisao_manual(monkeypatch):
+    _por_coluna(monkeypatch, DA_DBF.replace("Art. 1º Fica aberto.", "Art. 1º Fica aberto. " + PRODUTOS_DELE))
+    misturado = ato(DA_DBF.replace("Art. 1º Fica aberto.", "Art. 1º Fica aberto. " + PRODUTOS_DO_VIZINHO))
+    lido = avaliar(misturado, (), Path("c.pdf"))
+    assert lido.nivel_de_leitura is None and lido.reprovacao == (cascata.LEITURAS_DIVERGENTES,)
+    assert lido.texto == misturado.texto  # nenhuma das duas leituras é escolhida
+    assert "divergem" in lido.avisos[-1] and "revisão manual" in lido.avisos[-1]
+
+
+def test_leituras_parecidas_ou_coluna_que_reprova_nao_mudam_nada(monkeypatch):
+    original = ato(DA_DBF.replace("Art. 1º Fica aberto.", "Art. 1º Fica aberto. " + PRODUTOS_DELE))
+    _por_coluna(monkeypatch, original.texto.replace("produto3 ", "produto 3 "))  # quase igual
+    assert avaliar(original, (), Path("c.pdf")).nivel_de_leitura == 1
+    _por_coluna(monkeypatch, CORTADO)  # a leitura por coluna reprova: fica a do nível 1
+    assert avaliar(original, (), Path("c.pdf")).nivel_de_leitura == 1
+    _por_coluna(monkeypatch, None)  # a leitura por coluna não acha o ato
+    assert avaliar(original, (), Path("c.pdf")).nivel_de_leitura == 1

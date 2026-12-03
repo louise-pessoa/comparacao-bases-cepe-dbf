@@ -173,3 +173,15 @@ def test_misturado_com_outro_cabecalho_continua_da_dbf_e_reprova():
 
 def test_especie_sem_lista_de_programas_nunca_fica_fora_por_ementa():
     assert not criterio.fora_por_ementa_sem_tipo(AtoSeparado(EDITAL, "1", "EDITAL Nº 1", "EDITAL Nº 1\nTexto.", 1, 1))
+
+
+def test_decreto_da_dbf_sem_decreta_reprova():
+    # Decreto 37.491/2011: o começo do decreto junto com o final de outro, sem nenhum artigo próprio
+    sem_corpo = bom((CORPO, "Art. 10 Revogam-se as disposições em contrário."))
+    assert criterio.motivos_de_reprovacao(sem_corpo, e_da_dbf=True) == [criterio.SEM_DECRETA]
+    assert criterio.motivos_de_reprovacao(sem_corpo, e_da_dbf=False) == []  # fora da DBF não é cobrado
+
+
+def test_decreta_com_ponto_conta_como_decreta():
+    # Decreto 37.148/2011: o Diário imprimiu "DECRETA." no lugar de "DECRETA:"
+    assert criterio.motivos_de_reprovacao(bom((CORPO, CORPO.replace("DECRETA:", "DECRETA."))), e_da_dbf=True) == []

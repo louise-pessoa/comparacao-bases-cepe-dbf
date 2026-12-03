@@ -301,8 +301,8 @@ DECRETO = Especie(
     cargo_assinante=re.compile(r"^Governador(?:a)? do Estado$"),
     # "A GOVERNADORA DO ESTADO, no uso das atribuições..." vem logo após a ementa.
     abertura_do_corpo=ABERTURA_DO_CORPO_DECRETO,
-    # Ementa e considerandos terminam no "DECRETA:".
-    fim_do_cabecalho=re.compile(r"\bDECRETA\s*:"),
+    # Ementa e considerandos terminam no "DECRETA:" (às vezes "DECRETA.", Decreto 37.148/2011).
+    fim_do_cabecalho=re.compile(r"\bDECRETA\s*[:.]"),
     # Escopo: só os decretos dos programas de benefício fiscal da DBF.
     programas=PROGRAMAS_DBF,
     # Dispositivos: "Art. 1º", "§ 1º", "Parágrafo único.", incisos romanos
