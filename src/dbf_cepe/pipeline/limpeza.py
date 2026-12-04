@@ -206,9 +206,13 @@ def _motivos_do_registro(
             continue
         if situacao not in SITUACOES_PARA_PENDENTES:
             continue  # já existia na base ou no registro: nada a esperar do lote
+        # O lote pode ter posto a série na chave do edital ("2011" -> "2011 PEAP Renovacao",
+        # pipeline/serie.py) depois de o caderno ser anotado.
         entradas = [
             e for e in registro.entradas
-            if e.do_ato(especie, numero, ano) and e.publicacao.caderno == nome and e.publicacao.pagina == pagina
+            if (e.do_ato(especie, numero, ano) or (e.especie, e.numero) == (especie, numero)
+                and ano is not None and (e.ano or "").startswith(f"{ano} "))
+            and e.publicacao.caderno == nome and e.publicacao.pagina == pagina
         ]
         if not entradas:
             motivos.append(f"{ato} não está no registro de publicações (o lote ainda não o processou)")

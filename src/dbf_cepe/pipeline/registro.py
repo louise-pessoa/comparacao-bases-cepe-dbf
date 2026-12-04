@@ -201,6 +201,13 @@ class Registro:
             decidido_em=datetime.now().isoformat(timespec="seconds"),
         )
 
+    def renomear_errata(self, de: str, para: str, ano: str | None) -> None:
+        """A errata gravada como `de` passou a `para`, com a chave `ano` ("2011 PEAP"; ver
+        pipeline/serie.py). A errata posta à mão na base não está no registro: nada muda."""
+        for posicao, entrada in enumerate(self.entradas):
+            if entrada.situacao == GRAVADO and entrada.arquivo == de:
+                self.entradas[posicao] = replace(entrada, arquivo=para, ano=ano)
+
     def renomear(self, especie: str, numero: str, ano: str | None, de: str, para: str) -> None:
         """Atualiza o nome de um arquivo gravado (depois de renomeado na base)."""
         for posicao, entrada in enumerate(self.entradas):

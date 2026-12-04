@@ -35,6 +35,7 @@ from dbf_cepe.regras.regras_atos import (
     ORGAOS_PORTARIA_SEFAZ,
     CARGO_ASSINANTE_EDITAL,
     FECHO_EDITAL,
+    ano_colado_no_cabecalho,
     cabecalhos_de_edital_em_linhas,
     numero_e_ano_do_cabecalho,
     orgao_do_cabecalho,
@@ -152,6 +153,8 @@ class Especie:
     def dados_do_cabecalho(self, cabecalho: re.Match[str]) -> tuple[str, str | None, str | None]:
         """(número, ano, órgão) de um cabeçalho desta espécie."""
         numero, ano = numero_e_ano_do_cabecalho(cabecalho)
+        if self.usa_ano and ano is None and (colado := ano_colado_no_cabecalho(cabecalho)):
+            numero, ano = colado  # "DBM Nº 0872011" -> 087/2011 (regras_atos._NUMERO_COM_ANO_COLADO)
         orgao = self.orgao_do_cabecalho(cabecalho) if self.orgao_do_cabecalho else None
         return numero, ano, orgao
 
@@ -276,6 +279,7 @@ _MODELO_POR_TIPO: dict[str, str | None] = {
     "PRORROGACAO": "60950",
     "RENOVACAO": "60945",
     "TRANSFERENCIA": "60505",
+    "MIGRACAO": None,  # sem decreto-modelo: usa o layout comum (decisão de 02/12/2026)
     "AUTORIZACAO_PROIND": None,  # ainda sem decreto-modelo: a DBF vai indicar um dia publicado
     "REVOGACAO": None,  # sem modelo até a etapa 4 definir o tratamento
     "TERCEIRIZACAO": "60233",
@@ -297,8 +301,8 @@ DECRETO = Especie(
     cargo_assinante=re.compile(r"^Governador(?:a)? do Estado$"),
     # "A GOVERNADORA DO ESTADO, no uso das atribuições..." vem logo após a ementa.
     abertura_do_corpo=ABERTURA_DO_CORPO_DECRETO,
-    # Ementa e considerandos terminam no "DECRETA:".
-    fim_do_cabecalho=re.compile(r"\bDECRETA\s*:"),
+    # Ementa e considerandos terminam no "DECRETA:" (às vezes "DECRETA.", Decreto 37.148/2011).
+    fim_do_cabecalho=re.compile(r"\bDECRETA\s*[:.]"),
     # Escopo: só os decretos dos programas de benefício fiscal da DBF.
     programas=PROGRAMAS_DBF,
     # Dispositivos: "Art. 1º", "§ 1º", "Parágrafo único.", incisos romanos

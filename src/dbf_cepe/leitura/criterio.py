@@ -16,6 +16,9 @@ só é aprovado se cumprir tudo:
     vezes, "corpo de outro ato": o texto levou o corpo de outro ato no lugar do próprio
     (Decreto 37.174/2011, com o final do 37.176 da coluna ao lado: um fecho só e nenhum
     outro cabeçalho, mas dois "DECRETA:");
+  - ato de programa da DBF: fim do cabeçalho pelo menos uma vez. Sem ele, "sem DECRETA": o
+    texto juntou o começo deste ato ao final de outro (Decretos 37.491 e 37.496/2011, com o
+    "Esta Lei entra em vigor" ou o "Art. 10 Revogam-se" do ato vizinho e nenhum artigo próprio);
   - nenhum trecho do expediente do Diário no texto;
   - ato de programa da DBF: tipo reconhecido. Como o ato que cita o programa só nos
     considerandos e não tem tipo já fica fora da DBF (`da_dbf`), este motivo só aparece
@@ -36,6 +39,7 @@ FECHO_REPETIDO = "fecho repetido"
 SEM_ABERTURA = "sem abertura"
 OUTRO_CABECALHO = "outro cabeçalho"
 CORPO_DE_OUTRO_ATO = "corpo de outro ato"
+SEM_DECRETA = "sem DECRETA"
 EXPEDIENTE = "expediente"
 DBF_SEM_TIPO = "DBF sem tipo"
 
@@ -90,10 +94,14 @@ def motivos_de_reprovacao(
         if achado.start() > 0 and not texto[inicio_da_linha : achado.start()].strip():
             motivos.append(OUTRO_CABECALHO)
             break
-    if especie.fim_do_cabecalho is not None and len(especie.fim_do_cabecalho.findall(texto)) > 1:
+    e_da_dbf = da_dbf(ato) if e_da_dbf is None else e_da_dbf
+    fins_do_cabecalho = len(especie.fim_do_cabecalho.findall(texto)) if especie.fim_do_cabecalho else None
+    if fins_do_cabecalho is not None and fins_do_cabecalho > 1:
         motivos.append(CORPO_DE_OUTRO_ATO)
+    elif fins_do_cabecalho == 0 and e_da_dbf:
+        motivos.append(SEM_DECRETA)
     if TRECHO_DO_EXPEDIENTE.search(texto):
         motivos.append(EXPEDIENTE)
-    if (da_dbf(ato) if e_da_dbf is None else e_da_dbf) and identificar(texto, (especie,)).tipo is None:
+    if e_da_dbf and identificar(texto, (especie,)).tipo is None:
         motivos.append(DBF_SEM_TIPO)
     return motivos

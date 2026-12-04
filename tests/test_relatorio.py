@@ -310,3 +310,26 @@ def test_gravar_nao_manda_para_pendentes_o_reprovado_em_todos_os_niveis(cfg, cap
     assert resumo.situacoes["REVISÃO MANUAL"] == 1
     assert not any(p.name.startswith("Decreto 60905") for p in cfg.pasta_temp.glob("*.pdf"))
     assert {p.name for p in cfg.pasta_temp.glob("*.pdf")} == {"Decreto 60903.pdf", "Decreto 60904.pdf"}
+
+
+def test_decreto_de_norma_sem_empresa_nao_vai_para_pendentes(cfg, tmp_path, caplog):
+    """Decreto 37.653/2011: norma do PRODEPE, sem empresa. A base só guarda atos de empresa
+    (decisão de 03/12/2026): não é gravado, com aviso, e não para o lote."""
+    import pymupdf
+
+    texto = (
+        "DECRETO Nº 37.653, DE 1º DE DEZEMBRO DE 2011.\nReduz o prazo de utilização dos incentivos fiscais do "
+        "PRODEPE concedidos a estabelecimentos importadores de pescado.\n"
+        "O GOVERNADOR DO ESTADO, no uso das atribuições,\nDECRETA:\nArt. 1º Fica reduzido o prazo.\n"
+        "PALÁCIO DO CAMPO DAS PRINCESAS, em 1º de dezembro de 2011.\nEDUARDO HENRIQUE ACCIOLY CAMPOS\n"
+    )
+    pdf = tmp_path / "20111202_PoderExecutivo.pdf"
+    doc = pymupdf.open()
+    doc.new_page().insert_textbox(pymupdf.Rect(40, 40, 560, 800), texto, fontsize=9)
+    doc.save(pdf)
+    with caplog.at_level(logging.INFO, logger="pipeline"):
+        resumo = relatorio_dos_cadernos(cfg, pdf, gravar=True)
+    assert "Decreto 37653.pdf | p. 1 | ALTERACAO_NORMA | PRODEPE | NORMA SEM EMPRESA" in caplog.text
+    assert "decreto de norma do programa, sem empresa: não gravado" in caplog.text
+    assert resumo.reprovados_dbf == [] and nomes(cfg.pasta_temp) == []
+    assert resumo.situacoes["NORMA SEM EMPRESA"] == 1 and resumo.situacoes["INÉDITO"] == 0

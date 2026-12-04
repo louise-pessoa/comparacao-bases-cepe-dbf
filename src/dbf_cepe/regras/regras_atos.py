@@ -131,17 +131,19 @@ _DECRETO_N = r"Decreto\s+n\s*\.?\s*[ºo°]\.?\s*"
 _DECRETOS_DE_PROGRAMA = rf"{_DECRETO_N}(?:21\.?959|34\.?560|44\.?650|44\.?766)\b"
 # Norma de programa sem número de decreto conhecido (ver ALTERACAO_NORMA em TIPOS_DECRETO):
 # verbo de norma no início ("Dispõe sobre" só se não for prorrogação, renovação, concessão,
-# transferência, revogação ou fruição, que são atos de empresa); nenhuma empresa específica
+# transferência, revogação, fruição ou migração, que são atos de empresa); nenhuma empresa específica
 # ("à empresa X", "pela empresa X"; "empresa(s) beneficiária(s)" é genérico e não conta) nem
-# incentivo concedido ("que concede", "concedidos à"); e o programa citado na ementa. Nos
+# incentivo concedido ("que concede", "concedidos à"; "concedidos a estabelecimentos" é
+# genérico: 37.653/2011, "Reduz o prazo de utilização dos incentivos fiscais do PRODEPE
+# concedidos a estabelecimentos importadores de pescado"); e o programa citado na ementa. Nos
 # decretos fora da DBF (ex.: "Modifica o Decreto nº 38.438 [...] Programa de Jornada Extra de
 # Segurança"), o tipo é só informativo (catálogo): o escopo vem de regras/programas.py.
 _NORMA_DE_PROGRAMA = (
     rf"(?:Introduz\s+(?:altera[çc][õo]es|modi{_FI}ca[çc][õo]es)|Altera|Modi{_FI}ca|D[áa]\s+nova\s+reda[çc][ãa]o"
-    r"|Regulamenta|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
-    r"(?:prorroga|renova|concess|transfer|revoga|frui)))\b"
+    r"|Regulamenta|Reduz|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
+    r"(?:prorroga|renova|concess|transfer|revoga|frui|migra)))\b"
     r"(?!.*\b(?:[àa]s?|pela|pelas|da|das|na|nas)\s+empresas?\b(?!\s+benefici[áa]ri))"
-    r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa])\b)"
+    r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa](?!\s+estabelecimentos\b))\b)"
     r"(?=.*?(?:\bPrograma\b|\bPRODEPE\b|\bPROIND\b|\bPEAP\b|\bsistem[áa]tica\s+de\s+tributa[çc][ãa]o\b))"
 )
 
@@ -271,6 +273,10 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
         _inicio(rf"(?:{_DISPOE_SOBRE_A}transfer[êe]ncias?\b|Transfere\b)"),
         EVIDENCIA_AMOSTRA,
     ),
+    # Migração do estímulo de uma empresa (mudança de estabelecimento, inciso I do § 2º do art.
+    # 23 do Decreto nº 21.959). Publicado: 37.240/2011 ("Dispõe sobre a migração de estímulo do
+    # PRODEPE concedido à empresa ..."). Decisão de 02/12/2026: tipo próprio, sem modelo.
+    ("MIGRACAO", _inicio(rf"{_DISPOE_SOBRE_A}migra{_CAO}\b"), EVIDENCIA_PUBLICADO),
     # PROIND. Amostra: 60.903 e 60.913 (caderno de 26/06/2026).
     (
         "AUTORIZACAO_PROIND",
@@ -675,6 +681,30 @@ def numero_e_ano_do_cabecalho(cabecalho: re.Match[str]) -> tuple[str, str | None
     return _numero_sem_milhar(bruto), grupos.get("ano") or _ano_do_composto(bruto)
 
 
+# Número com o ano colado, sem a barra: "DBM Nº 0872011" é o Edital 087/2011 (caderno de
+# 30/09/2011; o seguinte, no mesmo caderno, saiu certo: "DBM Nº 88/2011"). Só vale com o
+# número de 3 ou 4 dígitos, com zeros à esquerda como o Diário escreve ("087", "0004"), e com
+# o ano igual ao da data do próprio ato ("Recife, 29 de SETEMBRO de 2011").
+_NUMERO_COM_ANO_COLADO = re.compile(r"(?P<numero>\d{3,4})(?P<ano>(?:19|20)\d{2})")
+
+
+def ano_colado_ao_numero(numero: str, ano_da_data: str | None) -> tuple[str, str] | None:
+    """(número, ano) de um número com o ano colado ("0872011" com o ato datado de 2011 ->
+    ("087", "2011")), ou None se o número não for assim."""
+    casamento = _NUMERO_COM_ANO_COLADO.fullmatch(numero)
+    if casamento is None or ano_da_data is None or casamento["ano"] != ano_da_data:
+        return None
+    return casamento["numero"], casamento["ano"]
+
+
+def ano_colado_no_cabecalho(cabecalho: re.Match[str]) -> tuple[str, str] | None:
+    """`ano_colado_ao_numero` para um cabeçalho sem ano, com a data do "Recife, <data>" que
+    fecha o ato (procurada no texto depois do cabeçalho)."""
+    numero = _numero_sem_milhar(cabecalho["numero"])
+    data = _data_do_fecho(cabecalho.string, cabecalho.end(), len(cabecalho.string))
+    return ano_colado_ao_numero(numero, data[:4] if data else None)
+
+
 def titulo_do_cabecalho(cabecalho: re.Match[str], especie: str) -> str | None:
     """O título que o cabeçalho do edital traz antes do número ("EDITAL DE CREDENCIAMENTO DE
     ESTÍMULO À ATIVIDADE PORTUÁRIA / DBM Nº 054/2010" -> "CREDENCIAMENTO DE ESTÍMULO À
@@ -840,6 +870,14 @@ class AtoReferido:
         return f"{self.especie} {self.numero_texto.rstrip('.,;-')}"
 
 
+# Entre a espécie e o "nº", um destes diz que o número é de outro ato (o processo, a licitação).
+_NUMERO_DE_OUTRO_ATO = re.compile(
+    r"\b(?:PROCESSOS?|PROC\.|LICITAT[ÓO]RIO|LICITA[ÇC][ÃA]O|CONCORR[ÊE]NCIA|PREG[ÃA]O|TOMADA\s+DE\s+PRE[ÇC]OS"
+    r"|CONVITE|CONTRATO|LEIL[ÃA]O)\b",
+    re.IGNORECASE,
+)
+
+
 def ato_referido_da_errata(trecho: str) -> AtoReferido:
     """Lê, do começo da errata, qual ato ela corrige: espécie, número e ano."""
     resto = re.sub(r"^\s*errata\b", "", juntar_linhas(trecho), flags=re.IGNORECASE)
@@ -853,6 +891,10 @@ def ato_referido_da_errata(trecho: str) -> AtoReferido:
         meio = re.sub(rf"{_ORDINAL}\s*$", "", resto[achado.end(1) : achado.start(2)].rstrip())
         orgao = _sigla_no_fim(meio)
     numero_texto = achado.group(2).rstrip(".,;-") if achado.group(2) else None
+    if numero_texto and _NUMERO_DE_OUTRO_ATO.search(resto[achado.end(1) : achado.start(2)]):
+        # "ERRATA DE EDITAL / PROCESSO LICITATÓRIO Nº 016/2011": o número é o da licitação, não o
+        # do edital (a errata da CEHAB de 19/10/2011 virava "Edital 016-2011 Errata").
+        numero_texto = None
     numero = ano = None
     if numero_texto:
         pedacos = numero_texto.split("/")
@@ -1124,6 +1166,9 @@ def identificar(texto: str, inicios_de_pagina: list[int] | None = None) -> list[
                 data = _data_do_fecho(texto, fim_cabecalho, fim)
                 if data:
                     avisos.append("data lida da linha 'Recife, <data>' do fecho (o cabeçalho não traz data)")
+            if completo and ano is None and data and (colado := ano_colado_ao_numero(numero, data[:4])):
+                numero, ano = colado
+                avisos.append(f"número {completo['numero']!r} lido como {numero}/{ano} (ano colado ao número)")
             if ano is None and data:
                 ano = data[:4]
             if orgao == "ADMINISTRATIVA":

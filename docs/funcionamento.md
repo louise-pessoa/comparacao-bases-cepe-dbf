@@ -104,7 +104,7 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 - PDF com mais de um ato, ou sem cabeçalho reconhecível, nunca é descartado: vai para revisão manual.
 - O **tipo** do decreto é lido só pelo **início** da ementa, porque "prorrogação" aparece também na ementa da revogação e
   no corpo da renovação. Tipos: concessão, alteração, alteração da norma do programa, prorrogação, renovação, segunda
-  prorrogação/renovação, transferência, revogação, terceirização e PROIND. Decreto de tipo não reconhecido vai para
+  prorrogação/renovação, transferência, migração, revogação, terceirização e PROIND. Decreto de tipo não reconhecido vai para
   `dados/erros`.
 - **Página digitalizada:** menos de 20 caracteres (sem espaços) e uma imagem cobrindo 10% ou mais da área. O brasão da
   CEPE cobre cerca de 3% e não dispara; o Decreto 35945, que é uma imagem, cobre 29%. PDF sem nenhum texto extraível
@@ -126,6 +126,41 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
   revisão manual.
 - A base é tratada como pasta plana (sem subpastas). Maiúsculas e minúsculas não diferenciam nomes, porque a base fica
   no Windows.
+
+**Edital de mesmo número em outra série (decisão de 03/12/2026, `pipeline/serie.py`).** Em 2011 a DBM numerava à parte
+cada série de editais: credenciamento do PEAP, renovação e revogação do credenciamento do PEAP e PRODEAUTO (e, até 2012, PRODEAUTO
+e PEAP ainda se cruzam). A base resolve a colisão com a série no nome, só quando ela acontece ("Edital 016-2011
+PEAP.pdf" e "Edital 016-2011 PRODEAUTO.pdf"; o "Edital 041-2011.pdf", único, sem sufixo). O pipeline segue a mesma
+regra, sem renomear nada da base:
+
+- a série é a sigla do programa, mais o tipo do título quando não é credenciamento: `PEAP`, `PEAP Renovacao`,
+  `PRODEAUTO`, `PEAP Revogacao` ("EDITAL DE REVOGAÇÃO DBM Nº 001/2011 - CREDENCIAMENTO ..."). Todos os editais da DBF de 2011 e 2012 dos cadernos baixados têm série
+  reconhecida;
+- os arquivos da base com o mesmo nome padrão dizem a série pelo nome ou, sem sufixo, pelo texto (o PDF é lido; por
+  isso a comparação e a gravação ficam um pouco mais lentas nos editais com número repetido);
+- se o arquivo sem sufixo é da mesma série, ele é este edital: o nome continua o padrão e a regra de republicação não
+  olha os arquivos das outras séries;
+- se a base tem o número em outra série, ou já tem este edital com o sufixo, o nome ganha a série: a renovação 041/2011
+  fica "Edital 041-2011 PEAP Renovacao.pdf", com o aviso "a base tem o mesmo número em outra série (...)". A série entra
+  na chave do ato no registro de publicações ("2011 PEAP Renovacao"), nas republicações e no nome em pendentes;
+- dois editais do mesmo número no mesmo lote, nenhum na base: o primeiro gravado fica com o nome padrão e o segundo,
+  com a série (também na simulação). No caderno, os dois vão para pendentes com a série no nome intermediário
+  ("... p15 PRODEAUTO.pdf");
+- errata (decisão de 04/12/2026): sem colisão, o nome de sempre ("Edital 041-2011 Errata.pdf", "... Errata 2.pdf").
+  Com o número em mais de uma série, TODA errata leva a série do edital que corrige, também a do edital sem sufixo:
+  "Edital 016-2011 PEAP Errata.pdf", "Edital 016-2011 PEAP Errata 2.pdf", "Edital 016-2011 PRODEAUTO Errata.pdf".
+  O edital é o da série que a errata cita no título ou o único cujo texto traz o trecho do "onde se lê" ou o CACEPE
+  dela. A errata que a base já tem, com qualquer desses nomes (também sem a série), é descartada como duplicata;
+- errata antiga sem a série no nome numa colisão ("Edital 016-2011 Errata.pdf", gravada antes da colisão ou à mão):
+  é a única exceção ao "nada da base é renomeado". Quando o lote grava uma errata do número, ou o edital que cria a
+  colisão, ela é renomeada para o nome com a série do edital que corrige (achado pelo texto dela, como o de uma
+  errata nova), na ordem dos nomes antigos e depois das que já têm a série; o registro acompanha. Assim a segunda
+  errata do PEAP sai "PEAP Errata 2" e a primeira vira "PEAP Errata". Na simulação, só aparece no log ("renomeado
+  na DBF: ..."). Se não der para saber de qual edital é uma errata antiga, a errata nova vai para revisão manual
+  (renomeie a antiga à mão com a série);
+- revisão manual: colisão com a série deste edital não reconhecida, colisão com um arquivo sem sufixo sem texto legível
+  (imagem) e errata de um número que a base tem em mais de uma série quando nada nela aponta um edital só. No
+  `--separar --gravar` o edital fica como `REVISÃO MANUAL (...; não gravado)` e o `lote_historico` para no mês.
 
 **Limitações:**
 
@@ -315,6 +350,15 @@ codificação do Windows (cp1252) são convertidos na limpeza do texto (`limpar_
 gravado como 0x80 e sem desenho na fonte (o Diário mostra um espaço); o PDF gerado não conseguia reproduzir o código e o
 `--separar --gravar` falhava. Em 609 cadernos (2010 a 2026), é o único decreto com um desses códigos.
 
+*Decisões de 03/12/2026:* "Reduz" também é verbo de norma, e "concedidos a estabelecimentos" (genérico) não conta como
+incentivo concedido a uma empresa: o Decreto 37.653/2011 ("Reduz o prazo de utilização dos incentivos fiscais do PRODEPE
+concedidos a estabelecimentos importadores de pescado") passa a ser **alteração de norma** e não para mais o lote por
+`DBF sem tipo`. E o decreto de alteração de norma que a base não tem **não vai para pendentes**: a base guarda só atos
+de empresa (nenhum dos decretos de norma de 2010 está nela). O `--separar --gravar` mostra `NORMA SEM EMPRESA (a base não
+guarda decreto de norma de programa; não gravado)`, com o aviso "decreto de norma do programa, sem empresa: não gravado;
+confira se a base deveria tê-lo", e o `lote_historico` mostra a contagem no resumo do mês, sem parar. Se a base já tiver
+o número, o decreto segue o caminho normal (comparação com a base).
+
 *Decisões de 13/11/2026:* "Introduz modificações nos Decretos ..., que dispõem sobre incentivos do PRODEPE concedidos
 à empresa" (35.947/2010) é **alteração**. A **alteração de norma** passa a valer também, de forma geral, para a ementa
 que altera, regulamenta ou dispõe sobre um programa sem nomear empresa nem incentivo concedido (`_NORMA_DE_PROGRAMA`, em
@@ -346,6 +390,10 @@ Critério (um decreto só passa se cumprir tudo):
   (`Especie.fechos_anteriores`), senão `sem fecho`; duas ou mais vezes, `fecho repetido`;
 - a abertura do corpo vem nos primeiros 1.800 caracteres;
 - não há outro cabeçalho da espécie no início de uma linha do texto (`outro cabeçalho`);
+- o fim do cabeçalho ("DECRETA:" ou "DECRETA.") aparece no máximo uma vez; duas ou mais, `corpo de outro ato` (o
+  texto levou o corpo de outro ato no lugar do próprio: Decreto 37.174/2011, com o final do 37.176). Se for de programa
+  da DBF, aparece pelo menos uma vez; sem ele, `sem DECRETA` (o texto juntou o começo do decreto ao final de outro:
+  Decretos 37.491 e 37.496/2011);
 - não sobra trecho do expediente do Diário (`expediente`: linhas inteiras em maiúsculas do quadro, como "COMPANHIA
   EDITORA DE PERNAMBUCO" ou "SECRETÁRIOS DE ESTADO"; "Secretários de Estado" no corpo do ato não conta);
 - se for de programa da DBF, o tipo é reconhecido (`DBF sem tipo`).
@@ -362,7 +410,18 @@ reprovou (...); confira o texto". O reprovado em todos os níveis **não** vai p
 mostra `REVISÃO MANUAL (reprovado no critério de leitura: ...; não gravado)`, e o `lote_historico` para no mês.
 
 Os níveis 2 e 3 releem o caderno inteiro (uma vez por caderno, com cache) e separam de novo só a espécie do decreto
-reprovado; o decreto de mesmo número mais perto da página original é o escolhido.
+reprovado; o ato de mesmo número mais perto da página original é o escolhido e, na mesma página, o de início mais
+parecido (03/12/2026: em 2011 cada série de editais da DBM tinha numeração própria, e o caderno de 14/06/2011 traz na
+página 15 um edital de renovação do PEAP e um de credenciamento do PRODEAUTO, ambos 007/2011).
+
+**Leituras divergentes (03/12/2026).** O decreto da DBF aprovado no nível 1 ou 2 também é comparado com a leitura por
+coluna. Se a leitura por coluna também passar no critério e as duas tiverem menos de 95% de palavras iguais
+(`similaridade_entre_leituras`), uma delas misturou o texto com o de outro ato, e o critério não tem como saber qual: o
+ato vai para revisão manual com o motivo `leituras divergentes`. Casos que motivaram: os Decretos 37.359, 37.487 e
+37.489/2011 e os editais de novembro de 2011, aprovados com o texto de outro ato. Na medição (setembro a dezembro de
+2011 e a amostra de 2010 a 2026), todos os casos inspecionados tinham de fato a leitura aprovada errada; de janeiro a
+agosto de 2011, mais dois: 36.810 (a leitura do nível 2 levou os incisos "Coordenador Técnico, símbolo CAS-1" de outro
+decreto) e 37.015 (a leitura do nível 2 perdeu cerca de 1.400 palavras do anexo).
 
 **Leitura por coluna (nível 3):** em cada página, um bloco de texto mais largo que 60% da página (título, quadro largo)
 divide a página em trechos; dentro de cada trecho, as colunas são as faixas horizontais ocupadas pelos blocos, e os
