@@ -930,3 +930,23 @@ def test_alteracao_do_decreto_de_uma_empresa_do_proind_continua_alteracao():
         "DECRETA:\nArt. 1º Fica alterado.\n"
     )
     assert identificar_tipo(texto).tipo.nome == "ALTERACAO"
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        # CEHAB, 19/10/2011, p. 17: virava "Edital 016-2011 Errata" e colidia com os editais 016 da DBF.
+        "ERRATA DE EDITAL\nPROCESSO LICITATÓRIO Nº 016/2011\nCONCORRÊNCIA Nº 006/2011.\nComunicamos aos interessados",
+        "ERRATA DE LICITAÇÃO\nNo Edital da CONCORRÊNCIA Nº 001/2011 – CEL/DER, item 4.4,",
+        "ERRATA\nRef. ao Edital e seus anexos do Processo licitatório Nº 012/2011,\nConvite Nº 001/2011, onde se lê",
+        "ERRATA DE EDITAL PREGÃO Nº 005/2011\nPROCESSO Nº 036/2011",
+    ],
+)
+def test_errata_de_licitacao_nao_e_do_edital_com_aquele_numero(texto):
+    ref = ra.ato_referido_da_errata(texto)
+    assert (ref.especie, ref.numero) == ("Edital", None)
+
+
+def test_errata_de_edital_da_dbf_continua_com_o_numero():
+    ref = ra.ato_referido_da_errata("ERRATA\nNo EDITAL DE CREDENCIAMENTO PEAP DBM Nº 016/2011, onde se lê")
+    assert (ref.numero, ref.ano, ref.orgao) == ("016", "2011", "DBM")

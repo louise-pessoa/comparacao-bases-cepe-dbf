@@ -870,6 +870,14 @@ class AtoReferido:
         return f"{self.especie} {self.numero_texto.rstrip('.,;-')}"
 
 
+# Entre a espécie e o "nº", um destes diz que o número é de outro ato (o processo, a licitação).
+_NUMERO_DE_OUTRO_ATO = re.compile(
+    r"\b(?:PROCESSOS?|PROC\.|LICITAT[ÓO]RIO|LICITA[ÇC][ÃA]O|CONCORR[ÊE]NCIA|PREG[ÃA]O|TOMADA\s+DE\s+PRE[ÇC]OS"
+    r"|CONVITE|CONTRATO|LEIL[ÃA]O)\b",
+    re.IGNORECASE,
+)
+
+
 def ato_referido_da_errata(trecho: str) -> AtoReferido:
     """Lê, do começo da errata, qual ato ela corrige: espécie, número e ano."""
     resto = re.sub(r"^\s*errata\b", "", juntar_linhas(trecho), flags=re.IGNORECASE)
@@ -883,6 +891,10 @@ def ato_referido_da_errata(trecho: str) -> AtoReferido:
         meio = re.sub(rf"{_ORDINAL}\s*$", "", resto[achado.end(1) : achado.start(2)].rstrip())
         orgao = _sigla_no_fim(meio)
     numero_texto = achado.group(2).rstrip(".,;-") if achado.group(2) else None
+    if numero_texto and _NUMERO_DE_OUTRO_ATO.search(resto[achado.end(1) : achado.start(2)]):
+        # "ERRATA DE EDITAL / PROCESSO LICITATÓRIO Nº 016/2011": o número é o da licitação, não o
+        # do edital (a errata da CEHAB de 19/10/2011 virava "Edital 016-2011 Errata").
+        numero_texto = None
     numero = ano = None
     if numero_texto:
         pedacos = numero_texto.split("/")
