@@ -23,11 +23,11 @@ LEI_PEAP = "nos termos da Lei nº 13.942, de 04/12/2009 e do Decreto nº 34.560,
 LEI_PRODEAUTO = "nos termos da Lei nº 13.484, de 29/06/2008,"
 
 
-def _edital(titulo: str, numero: str, lei: str, empresa: str, efeito: str) -> str:
+def _edital(titulo: str, numero: str, lei: str, empresa: str, efeito: str, cacepe: str = "0288717-74") -> str:
     return (
         f"{titulo}\nDBM Nº {numero}/2011\n"
         f"A Diretoria de Benefícios Fiscais e Relações com os Municípios – DBM, {lei} dá ciência que o "
-        f"credenciamento do contribuinte {empresa}, CACEPE nº 0288717-74, {efeito}.\n"
+        f"credenciamento do contribuinte {empresa}, CACEPE nº {cacepe}, {efeito}.\n"
         "Recife, 30 de setembro de 2011\nCosme Maranhão Pessoa da Costa\nDiretor\n"
     )
 
@@ -39,7 +39,7 @@ REN_041 = _edital("EDITAL DE RENOVAÇÃO DO CREDENCIAMENTO DE ESTÍMULO À ATIVI
 REN_007 = _edital("EDITAL DE RENOVAÇÂO DO CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA", "007", LEI_PEAP,
                   "INTERNATIONAL COMMERCE RECIFE LTDA.", "fica renovado pelo período de 01 (um) ano")
 PRODEAUTO_007 = _edital("EDITAL DE CREDENCIAMENTO PRODEAUTO", "007", LEI_PRODEAUTO,
-                        "TIMBRO COMERCIO EXTERIOR LTDA.", "fica credenciado")
+                        "TIMBRO COMERCIO EXTERIOR LTDA.", "fica credenciado", cacepe="0454092-18")
 
 
 # ----------------------------------------------------------------------------
@@ -315,3 +315,125 @@ def test_separar_gravar_sem_como_decidir_a_serie_nao_grava_e_para_o_lote(cfg, ca
     assert _nomes(cfg.pasta_temp) == []
     assert len(resumo.series_a_conferir) == 1 and "sem texto legível" in resumo.series_a_conferir[0]
     assert any("REVISÃO MANUAL (o número colide na base" in r.getMessage() for r in caplog.records)
+
+
+
+# ----------------------------------------------------------------------------
+# Errata: o nome segue o do edital que ela corrige (decisão de 04/12/2026)
+# ----------------------------------------------------------------------------
+
+PEAP_016 = CRED_041.replace("041", "016")
+PRODEAUTO_016 = PRODEAUTO_007.replace("007", "016")
+BASE_016 = {"Edital 016-2011 PEAP.pdf": PEAP_016, "Edital 016-2011 PRODEAUTO.pdf": PRODEAUTO_016}
+
+
+def _errata(corpo: str) -> str:
+    return f"ERRATA\n{corpo}\nRecife, 19 de outubro de 2011\nFulano\nDiretor\n"
+
+
+def _alvo(texto, base=BASE_016, numero="016"):
+    from dbf_cepe.pipeline.serie import alvo_da_errata
+
+    return alvo_da_errata(EDITAL, numero, "2011", texto, set(base) | {"Decreto 1.pdf"},
+                          lambda n: serie_do_texto(base[n], EDITAL), base.get)
+
+
+@pytest.mark.parametrize(
+    ("corpo", "ano"),
+    [
+        # A errata diz a série no título.
+        ("No EDITAL DE CREDENCIAMENTO PRODEAUTO DBM Nº 016/2011, onde se lê: 11/10/2011, leia-se: 12/10/2011.",
+         "2011 PRODEAUTO"),
+        # Só o trecho corrigido aponta o edital: está no texto de um deles só.
+        ("No EDITAL DBM Nº 016/2011, onde se lê: NORDESTE MÁQUINAS LTDA., leia-se: NORDESTE MÁQUINAS S.A.",
+         "2011 PEAP"),
+        # Só o CACEPE aponta o edital.
+        ("No EDITAL DBM Nº 016/2011, referente ao CACEPE nº 0454092-18, onde se lê: 2011, leia-se: 2012.",
+         "2011 PRODEAUTO"),
+    ],
+)
+def test_errata_vai_para_o_edital_que_ela_corrige(corpo, ano):
+    alvo = _alvo(_errata(corpo))
+    assert (alvo.ano, alvo.erro) == (ano, None)
+    assert EDITAL.nome_da_errata("016", alvo.ano) == f"Edital 016-{ano} Errata.pdf"
+
+
+def test_errata_sem_pista_de_qual_edital_vai_para_revisao():
+    alvo = _alvo(_errata("No EDITAL DBM Nº 016/2011, onde se lê: 2011, leia-se: 2012."))  # "2011" está nos dois
+    assert alvo.erro is not None and "não diz de qual é" in alvo.erro
+
+
+def test_errata_do_edital_sem_sufixo_fica_com_o_nome_padrao():
+    base = {"Edital 041-2011.pdf": CRED_041, "Edital 041-2011 PEAP Renovacao.pdf": REN_041}
+    alvo = _alvo(_errata("No EDITAL DBM Nº 041/2011, onde se lê: NORDESTE, leia-se: NORTE."), base, "041")
+    assert (alvo.ano, alvo.erro) == ("2011", None)  # "Edital 041-2011 Errata.pdf"
+    alvo = _alvo(_errata("No EDITAL DBM Nº 041/2011, onde se lê: ANTUNES PALMEIRA, leia-se: ANTUNES."), base, "041")
+    assert alvo.ano == "2011 PEAP Renovacao"
+
+
+def test_errata_com_um_edital_so_segue_o_nome_dele():
+    corpo = "No EDITAL DBM Nº 016/2011, onde se lê: 2011, leia-se: 2012."
+    assert _alvo(_errata(corpo), {"Edital 016-2011 PEAP.pdf": PEAP_016}).ano == "2011 PEAP"
+    assert _alvo(_errata(corpo), {"Edital 016-2011.pdf": PEAP_016}).ano == "2011"
+    assert _alvo(_errata(corpo), {}).ano == "2011"
+
+
+def test_erratas_do_numero():
+    from dbf_cepe.pipeline.serie import erratas_do_numero
+
+    nomes = ["Edital 016-2011 Errata.pdf", "Edital 016-2011 PEAP Errata 2.pdf", "Edital 016-2011 PRODEAUTO Errata.pdf",
+             "Edital 016-2011 PEAP.pdf", "Edital 016-2011.pdf", "Edital 017-2011 Errata.pdf"]
+    assert erratas_do_numero(EDITAL, "016", "2011", nomes) == [
+        "Edital 016-2011 Errata.pdf", "Edital 016-2011 PEAP Errata 2.pdf", "Edital 016-2011 PRODEAUTO Errata.pdf",
+    ]
+
+
+def _errata_em_pendentes(cfg, corpo: str, dia=date(2011, 10, 20), pagina=10) -> Path:
+    caderno = f"{dia:%Y%m%d}_PoderExecutivo.pdf"
+    errata = ErrataSeparada(EDITAL, "016", "2011", "DBM", _errata(corpo), pagina, pagina, 2,
+                            data_publicacao=dia, caderno=caderno)
+    return gravar_pdf_do_ato(errata, cfg.pasta_temp / f"{errata.rotulo} - {caderno[:-4]} p{pagina}.pdf")
+
+
+def test_lote_grava_a_errata_de_cada_edital_016_com_o_programa_no_nome(cfg, caplog):
+    caplog.set_level(logging.INFO, logger="pipeline")
+    for nome, texto in BASE_016.items():
+        criar_pdf_texto(cfg.pasta_dbf / nome, texto)
+    _errata_em_pendentes(cfg, "No EDITAL DBM Nº 016/2011, referente ao CACEPE nº 0454092-18, onde se lê: A, leia-se: B.")
+    _errata_em_pendentes(cfg, "No EDITAL DBM Nº 016/2011, onde se lê: NORDESTE MÁQUINAS LTDA., leia-se: NORDESTE S.A.",
+                         pagina=11)
+    assert executar(cfg) == {Destino.CONCLUIDO: 2}
+    assert "Edital 016-2011 PRODEAUTO Errata.pdf" in _nomes(cfg.pasta_dbf)
+    assert "Edital 016-2011 PEAP Errata.pdf" in _nomes(cfg.pasta_dbf)
+    anos = sorted(e.ano for e in Registro.carregar(cfg.registro).entradas)
+    assert anos == ["2011 PEAP", "2011 PRODEAUTO"]
+    # A mesma errata de novo: já registrada.
+    _errata_em_pendentes(cfg, "No EDITAL DBM Nº 016/2011, referente ao CACEPE nº 0454092-18, onde se lê: A, leia-se: B.")
+    assert executar(cfg) == {Destino.DESCARTADO_DUPLICADO: 1}
+
+
+def test_lote_errata_ja_na_base_com_o_nome_sem_programa_e_descartada(cfg):
+    """A base tem "Edital 016-2011 Errata.pdf", posto à mão, sem dizer de qual 016 é."""
+    for nome, texto in BASE_016.items():
+        criar_pdf_texto(cfg.pasta_dbf / nome, texto)
+    corpo = "No EDITAL DBM Nº 016/2011, onde se lê: 2011, leia-se: 2012."  # não diz de qual é
+    criar_pdf_texto(cfg.pasta_dbf / "Edital 016-2011 Errata.pdf", _errata(corpo))
+    _errata_em_pendentes(cfg, corpo)
+    assert executar(cfg) == {Destino.DESCARTADO_DUPLICADO: 1}
+
+
+def test_separar_reconhece_a_errata_ja_na_base_com_o_programa_no_nome(cfg, caplog):
+    from dbf_cepe.leitura.separador import separar_caderno
+    from dbf_cepe.pipeline.relatorio import relatorio_dos_cadernos
+
+    caplog.set_level(logging.INFO, logger="pipeline")
+    for nome, texto in BASE_016.items():
+        criar_pdf_texto(cfg.pasta_dbf / nome, texto)
+    corpo = "No EDITAL DBM Nº 016/2011, referente ao CACEPE nº 0454092-18, onde se lê: A, leia-se: B."
+    pdf = _caderno(cfg.pasta_cadernos, _errata(corpo), data="20111020")
+    (errata,) = separar_caderno(pdf).erratas
+    gravar_pdf_do_ato(errata, cfg.pasta_dbf / "Edital 016-2011 PRODEAUTO Errata.pdf")
+    relatorio_dos_cadernos(cfg, pdf, gravar=True)
+    assert any("já existe na DBF (Edital 016-2011 PRODEAUTO Errata.pdf traz esta errata)" in r.getMessage()
+               for r in caplog.records)
+    assert _nomes(cfg.pasta_temp) == []

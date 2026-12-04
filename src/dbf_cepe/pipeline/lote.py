@@ -45,7 +45,7 @@ from dbf_cepe.pipeline.registro import (
 )
 from dbf_cepe.pipeline.republicacao import Acao, Plano, planejar
 from dbf_cepe.pipeline.serie import (
-    LeitorDeSeries, Resolucao, ano_sem_serie, resolver, serie_do_texto, serie_no_nome,
+    LeitorDeSeries, Resolucao, alvo_da_errata, ano_sem_serie, erratas_do_numero, resolver, serie_do_texto,
 )
 from dbf_cepe import saida
 
@@ -213,14 +213,22 @@ def _processar_errata(
 
     if nome is None:
         return revisao("a errata não traz o ano do ato referido")
-    com_serie = sorted(
-        n for n in estado.nomes_na_base
-        if especie.usa_ano and ano and especie.e_da_familia(n, numero, ano) and serie_no_nome(n, especie, numero, ano)
-    )
-    if com_serie:
-        # Editais de séries diferentes com este número (pipeline/serie.py): a errata não diz de qual é.
-        return revisao(f"a base tem editais deste número em mais de uma série ({', '.join(com_serie)}); "
-                       "confira de qual é a errata e grave à mão")
+    # Edital de número com mais de uma série na base (pipeline/serie.py): a errata segue o nome do
+    # edital que ela corrige ("Edital 016-2011 PEAP Errata.pdf"). Já na base, ela pode estar com o
+    # nome de qualquer edital do número ("Edital 016-2011 Errata.pdf", posto à mão).
+    erratas_existentes = modulo_errata.erratas_na_base(especie, numero, ano, estado.nomes_na_base)
+    erro_do_alvo = None
+    if estado.series is not None and especie.usa_ano and ano:
+        leitor = estado.series
+        alvo = alvo_da_errata(
+            especie, numero, ano, texto, estado.nomes_na_base,
+            lambda n: leitor.serie_do_arquivo(especie, n), leitor.texto_do_arquivo,
+        )
+        erratas_existentes = erratas_do_numero(especie, numero, ano, estado.nomes_na_base)
+        erro_do_alvo = alvo.erro
+        if alvo.aviso is not None:
+            saida.aviso(log, "%s", alvo.aviso)
+        ano = alvo.ano
     if publicacao is None:
         return revisao("errata sem a publicação nos metadados do PDF (posto à mão em pendentes?)")
     especie_registro = modulo_errata.especie_no_registro(especie)
@@ -232,7 +240,7 @@ def _processar_errata(
         return Entrada(especie_registro, numero, ano, publicacao, hash_texto, arquivo, situacao)
 
     # Erratas do ato já na base: a mesma (descarta) ou outras (esta vira a próxima: "Errata 2").
-    for existente in modulo_errata.erratas_na_base(especie, numero, ano, estado.nomes_na_base):
+    for existente in erratas_existentes:
         leitura = ler_pdf(cfg.pasta_dbf / existente)
         if leitura.status is not StatusLeitura.OK:
             return revisao(f"{existente} da base não tem texto legível; confira se é esta errata")
@@ -240,6 +248,8 @@ def _processar_errata(
             estado.registro.adicionar(entrada(DUPLICATA, None))
             _salvar(estado.registro, simular)
             return _descartar(pdf, Destino.DESCARTADO_DUPLICADO, f"{existente} já traz esta errata", simular)
+    if erro_do_alvo is not None:
+        return revisao(erro_do_alvo)  # não está na base e não dá para saber de qual edital é
     nome = modulo_errata.proxima_errata(especie, numero, ano, estado.nomes_na_base)
 
     texto_do_original, nota = None, ""

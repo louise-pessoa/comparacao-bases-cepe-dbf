@@ -21,6 +21,8 @@ Regra (escolha da DBF, 03/12/2026: sufixo só na colisão, nada da base é renom
     republicações ("Edital 041-2011 PEAP Renovacao (republicação).pdf") e na errata;
   - colisão com a série deste edital desconhecida, ou com um arquivo sem sufixo que não deu para
     ler (imagem): revisão manual, porque o nome poderia duplicar o edital.
+  - a errata segue o nome do edital que corrige ("Edital 016-2011 PEAP Errata.pdf"; ver
+    `alvo_da_errata`).
 
 O arquivo que já está na base nunca é renomeado: o primeiro a chegar fica com o nome padrão.
 """
@@ -161,24 +163,117 @@ def resolver(
     return Resolucao(ano_com_serie, (nomes - set(familia)) | com_o_sufixo, aviso=aviso)
 
 
+# ----------------------------------------------------------------------------
+# Errata de edital de número com mais de uma série
+# ----------------------------------------------------------------------------
+
+# Na errata, o trecho corrigido ("onde se lê: ... leia-se") e o CACEPE da empresa apontam o edital.
+_ONDE_SE_LE = re.compile(r"onde\s+se\s+l[êe]\s*:?\s*(?P<trecho>.+?)\s*,?\s*leia[\s-]*se", re.IGNORECASE | re.DOTALL)
+_CACEPE = re.compile(r"\b\d{7}-\d{2}\b")
+
+
+def _palavras(texto: str) -> str:
+    return " " + " ".join(re.findall(r"\w+", _sem_acento(texto).casefold())) + " "
+
+
+def erratas_do_numero(especie: Especie, numero: str, ano: str, nomes: Iterable[str]) -> list[str]:
+    """As erratas da base de qualquer edital deste número: 'Edital 016-2011 Errata.pdf' e
+    'Edital 016-2011 PEAP Errata 2.pdf'."""
+    def e_errata(nome: str) -> bool:
+        if especie.e_errata(nome, numero, ano):
+            return True
+        serie = serie_no_nome(nome, especie, numero, ano)
+        return serie is not None and especie.e_errata(nome, numero, f"{ano} {serie}")
+    return sorted(n for n in nomes if e_errata(n))
+
+
+def alvo_da_errata(
+    especie: Especie,
+    numero: str,
+    ano: str | None,
+    texto_errata: str,
+    nomes_na_base: Iterable[str],
+    serie_do_arquivo: Callable[[str], str | None],
+    texto_do_arquivo: Callable[[str], str | None],
+) -> Resolucao:
+    """A chave do edital que a errata corrige: o nome da errata segue o do edital ("Edital 016-2011
+    PEAP Errata.pdf" corrige o "Edital 016-2011 PEAP.pdf"; decisão de 04/12/2026). Com um edital
+    só deste número (ou nenhum), vale o nome de sempre. Com mais de uma série, o edital é o da
+    série que a errata cita ou o único cujo texto traz o trecho corrigido ou o CACEPE dela; sem
+    um só, revisão manual."""
+    nomes = set(nomes_na_base)
+    if not especie.usa_ano or not ano:
+        return Resolucao(ano, nomes)
+    originais = [
+        n for n in nomes
+        if especie.e_da_familia(n, numero, ano) and n not in erratas_do_numero(especie, numero, ano, [n])
+    ]
+    no_nome = {n: serie_no_nome(n, especie, numero, ano) for n in originais}
+    series = {n: no_nome[n] or serie_do_arquivo(n) for n in originais}
+    distintas = {s for s in series.values()}
+    if len(distintas) <= 1:
+        # Um edital só (ou nenhum): o nome dele, com a série se ela estiver no nome.
+        com_sufixo = {s for s in no_nome.values() if s}
+        return Resolucao(f"{ano} {com_sufixo.pop()}" if len(com_sufixo) == 1 else ano, nomes)
+    if None in distintas:
+        sem = sorted(n for n, s in series.items() if s is None)
+        return Resolucao(ano, nomes, erro=(
+            f"a base tem editais deste número em mais de uma série e não deu para saber a série de "
+            f"{', '.join(sem)}; confira de qual é a errata e grave à mão"
+        ))
+    citada = serie_do_texto(texto_errata, especie)
+    escolhida = citada if citada in distintas else None
+    if escolhida is None:
+        pistas = [_palavras(m["trecho"]) for m in _ONDE_SE_LE.finditer(texto_errata) if _palavras(m["trecho"]).strip()]
+        pistas += [_palavras(c) for c in _CACEPE.findall(texto_errata)]
+        if pistas:
+            # Vale a pista que está no texto de uma série só (um "2011" corrigido está em todos);
+            # as que apontam uma série só têm de concordar.
+            textos = {n: _palavras(texto_do_arquivo(n) or "") for n in originais}
+            apontadas = set()
+            for pista in pistas:
+                com_a_pista = {series[n] for n, t in textos.items() if pista in t}
+                if len(com_a_pista) == 1:
+                    apontadas |= com_a_pista
+            escolhida = apontadas.pop() if len(apontadas) == 1 else None
+    if escolhida is None:
+        return Resolucao(ano, nomes, erro=(
+            f"a base tem editais deste número em mais de uma série ({', '.join(sorted(originais))}) e a "
+            "errata não diz de qual é (nem a série, nem um trecho ou CACEPE que só um deles tenha); "
+            "confira e grave à mão"
+        ))
+    da_serie = [n for n in originais if series[n] == escolhida]
+    com_o_sufixo = any(no_nome[n] for n in da_serie)
+    ano_alvo = f"{ano} {escolhida}" if com_o_sufixo else ano
+    return Resolucao(ano_alvo, nomes, aviso=(
+        f"errata de {especie.nome} {numero}/{ano}: a base tem o número em mais de uma série; ela corrige "
+        f"{', '.join(sorted(da_serie))} ({escolhida})"
+    ))
+
+
 @dataclass
 class LeitorDeSeries:
-    """Lê (uma vez por arquivo) a série dos arquivos da base. `gravadas`: série dos arquivos
-    gravados nesta execução (na simulação, o arquivo não existe para ser lido)."""
+    """Lê (uma vez por arquivo) o texto e a série dos arquivos da base. `gravadas`: série dos
+    arquivos gravados nesta execução (na simulação, o arquivo não existe para ser lido)."""
 
     pasta_dbf: Path
     gravadas: dict[str, str | None] = field(default_factory=dict)
-    _cache: dict[str, str | None] = field(default_factory=dict)
+    _textos: dict[str, str | None] = field(default_factory=dict)
+
+    def texto_do_arquivo(self, nome: str) -> str | None:
+        chave = unicodedata.normalize("NFC", nome).casefold()
+        if chave not in self._textos:
+            leitura = ler_pdf(self.pasta_dbf / nome)
+            legivel = leitura.status is StatusLeitura.OK
+            self._textos[chave] = sem_moldura_da_base(leitura.texto) if legivel else None
+        return self._textos[chave]
 
     def serie_do_arquivo(self, especie: Especie, nome: str) -> str | None:
         chave = unicodedata.normalize("NFC", nome).casefold()
         if chave in self.gravadas:
             return self.gravadas[chave]
-        if chave not in self._cache:
-            leitura = ler_pdf(self.pasta_dbf / nome)
-            legivel = leitura.status is StatusLeitura.OK
-            self._cache[chave] = serie_do_texto(sem_moldura_da_base(leitura.texto), especie) if legivel else None
-        return self._cache[chave]
+        texto = self.texto_do_arquivo(nome)
+        return serie_do_texto(texto, especie) if texto is not None else None
 
     def anotar_gravado(self, nome: str, serie: str | None) -> None:
         self.gravadas[unicodedata.normalize("NFC", nome).casefold()] = serie

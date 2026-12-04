@@ -18,7 +18,7 @@ from dbf_cepe.pipeline.duplicidade import PastaDbfIndisponivel, carregar_indice,
 from dbf_cepe.pipeline.publicacao import Publicacao, hash_do_texto
 from dbf_cepe.pipeline.registro import Registro
 from dbf_cepe.pipeline.republicacao import Acao, planejar
-from dbf_cepe.pipeline.serie import LeitorDeSeries, resolver, serie_do_texto
+from dbf_cepe.pipeline.serie import LeitorDeSeries, erratas_do_numero, resolver, serie_do_texto
 from dbf_cepe.pipeline.exportador import ErroExportacao, gravar_pdf_do_ato
 from dbf_cepe.leitura.cascata import aplicar_cascata
 from dbf_cepe.leitura.identificador import identificar
@@ -297,7 +297,12 @@ def _errata_arquivada(cfg: Configuracao, errata: ErrataSeparada, nomes: set[str]
     errata do mesmo ato não impede a gravação: esta vira a próxima ("Errata 2"; o lote decide)."""
     if cfg.pasta_dbf is None:
         return None
-    for existente in modulo_errata.erratas_na_base(errata.especie, errata.numero, errata.ano, nomes):
+    especie, ano = errata.especie, errata.chave_ano
+    existentes = (
+        erratas_do_numero(especie, errata.numero, ano, nomes) if especie.usa_ano and ano  # com a série no nome
+        else modulo_errata.erratas_na_base(especie, errata.numero, errata.ano, nomes)
+    )
+    for existente in existentes:
         leitura = ler_pdf(cfg.pasta_dbf / existente)
         if leitura.status is StatusLeitura.OK and modulo_errata.contem_a_errata(leitura.texto, errata.texto):
             return existente
