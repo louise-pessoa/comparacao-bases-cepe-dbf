@@ -45,7 +45,8 @@ from dbf_cepe.pipeline.registro import (
 )
 from dbf_cepe.pipeline.republicacao import Acao, Plano, planejar
 from dbf_cepe.pipeline.serie import (
-    LeitorDeSeries, Resolucao, alvo_da_errata, ano_sem_serie, erratas_do_numero, resolver, serie_do_texto,
+    LeitorDeSeries, Resolucao, alvo_da_errata, ano_sem_serie, erratas_a_renomear, erratas_do_numero, resolver,
+    serie_do_texto,
 )
 from dbf_cepe import saida
 
@@ -82,6 +83,11 @@ class EstadoDoLote:
     # Série dos editais de mesmo número (pipeline/serie.py); None: não confere (testes antigos).
     series: LeitorDeSeries | None = None
     ultimo_gravado: str | None = None  # o nome que a última gravação usou na base
+    # Na simulação, o nome antigo de cada arquivo "renomeado" (só em memória): é por ele que se lê.
+    nome_real: dict[str, str] = field(default_factory=dict)
+
+    def caminho(self, pasta_dbf: Path, nome: str) -> Path:
+        return pasta_dbf / self.nome_real.get(nome, nome)
 
     @property
     def indice(self) -> set[str]:
@@ -160,7 +166,46 @@ def processar_arquivo(
         destino = _sem_publicacao(pdf, cfg, estado, simular, ident)
     if destino is Destino.CONCLUIDO and estado.series is not None and ident.especie is not None:
         estado.series.anotar_gravado(estado.ultimo_gravado or "", serie_do_texto(leitura.texto, ident.especie))
+        if ident.numero is not None and ident.especie.usa_ano and ident.chave_ano:
+            # O edital gravado pode ter criado a colisão: as erratas do número ganham a série.
+            renomeacoes = _erratas_a_renomear(estado, ident.especie, ident.numero, ano_sem_serie(ident.chave_ano))
+            for problema in renomeacoes.problemas:
+                saida.aviso(log, "errata sem a série no nome, a conferir: %s", problema)
+            falha = _renomear_erratas(cfg, estado, simular, renomeacoes.pares)
+            if falha is not None:
+                log.error("%s", falha)
     return destino
+
+
+def _erratas_a_renomear(estado: EstadoDoLote, especie, numero: str, ano: str | None):
+    leitor = estado.series
+    assert leitor is not None
+    return erratas_a_renomear(especie, numero, ano, estado.nomes_na_base,
+                              lambda n: leitor.serie_do_arquivo(especie, n), leitor.texto_do_arquivo)
+
+
+def _renomear_erratas(
+    cfg: Configuracao, estado: EstadoDoLote, simular: bool, pares: list[tuple[str, str, str]]
+) -> str | None:
+    """Dá a série às erratas antigas do número (pipeline/serie.py, `erratas_a_renomear`). Cada
+    renomeação vale sozinha (os dois nomes são certos para a base): se uma falha, as anteriores
+    ficam e a próxima execução tenta de novo as que faltaram. Devolve a falha, ou None."""
+    assert cfg.pasta_dbf is not None
+    for de, para, chave in pares:
+        if estado.series is not None:
+            estado.series.renomeado(de, para)
+        if not simular:
+            try:
+                armazenamento.renomear_na_base(cfg.pasta_dbf, de, para)
+            except ErroArmazenamento as erro:
+                return f"não foi possível dar a série à errata {de} ({para}): {erro}"
+        else:
+            estado.nome_real[para] = estado.nome_real.pop(de, de)
+        estado.renomear(de, para)
+        estado.registro.renomear_errata(de, para, chave)
+        _salvar(estado.registro, simular)
+        saida.detalhe(log, "renomeado na DBF: %s -> %s (o número tem editais em mais de uma série)", de, para)
+    return None
 
 
 def _resolver_serie(estado: EstadoDoLote, ident: Identificacao, texto: str) -> Resolucao | None:
@@ -241,7 +286,7 @@ def _processar_errata(
 
     # Erratas do ato já na base: a mesma (descarta) ou outras (esta vira a próxima: "Errata 2").
     for existente in erratas_existentes:
-        leitura = ler_pdf(cfg.pasta_dbf / existente)
+        leitura = ler_pdf(estado.caminho(cfg.pasta_dbf, existente))
         if leitura.status is not StatusLeitura.OK:
             return revisao(f"{existente} da base não tem texto legível; confira se é esta errata")
         if modulo_errata.contem_a_errata(leitura.texto, texto):
@@ -250,6 +295,19 @@ def _processar_errata(
             return _descartar(pdf, Destino.DESCARTADO_DUPLICADO, f"{existente} já traz esta errata", simular)
     if erro_do_alvo is not None:
         return revisao(erro_do_alvo)  # não está na base e não dá para saber de qual edital é
+    if estado.series is not None and especie.usa_ano and ano:
+        # As erratas antigas do número sem a série no nome ganham a série antes: é com elas que
+        # esta é contada ("Edital 016-2011 PEAP Errata 2.pdf" depois da "PEAP Errata").
+        renomeacoes = _erratas_a_renomear(estado, especie, numero, ano_sem_serie(ano))
+        if renomeacoes.problemas:
+            return revisao(
+                "a base tem erratas deste número sem a série no nome e não deu para saber de qual edital "
+                f"são ({'; '.join(renomeacoes.problemas)}); renomeie-as à mão com a série"
+            )
+        falha = _renomear_erratas(cfg, estado, simular, renomeacoes.pares)
+        if falha is not None:
+            log.error("%s | %s | %s", pdf.name, Destino.FALHA_AO_GRAVAR.value, falha)
+            return Destino.FALHA_AO_GRAVAR
     nome = modulo_errata.proxima_errata(especie, numero, ano, estado.nomes_na_base)
 
     texto_do_original, nota = None, ""

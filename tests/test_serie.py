@@ -363,10 +363,10 @@ def test_errata_sem_pista_de_qual_edital_vai_para_revisao():
     assert alvo.erro is not None and "não diz de qual é" in alvo.erro
 
 
-def test_errata_do_edital_sem_sufixo_fica_com_o_nome_padrao():
+def test_errata_do_edital_sem_sufixo_tambem_leva_a_serie_na_colisao():
     base = {"Edital 041-2011.pdf": CRED_041, "Edital 041-2011 PEAP Renovacao.pdf": REN_041}
     alvo = _alvo(_errata("No EDITAL DBM Nº 041/2011, onde se lê: NORDESTE, leia-se: NORTE."), base, "041")
-    assert (alvo.ano, alvo.erro) == ("2011", None)  # "Edital 041-2011 Errata.pdf"
+    assert (alvo.ano, alvo.erro) == ("2011 PEAP", None)  # "Edital 041-2011 PEAP Errata.pdf"
     alvo = _alvo(_errata("No EDITAL DBM Nº 041/2011, onde se lê: ANTUNES PALMEIRA, leia-se: ANTUNES."), base, "041")
     assert alvo.ano == "2011 PEAP Renovacao"
 
@@ -437,3 +437,103 @@ def test_separar_reconhece_a_errata_ja_na_base_com_o_programa_no_nome(cfg, caplo
     assert any("já existe na DBF (Edital 016-2011 PRODEAUTO Errata.pdf traz esta errata)" in r.getMessage()
                for r in caplog.records)
     assert _nomes(cfg.pasta_temp) == []
+
+
+# ----------------------------------------------------------------------------
+# Erratas antigas sem a série no nome: renomeadas na colisão (decisão de 04/12/2026)
+# ----------------------------------------------------------------------------
+
+CORPO_PEAP_1 = "No EDITAL DBM Nº 016/2011, onde se lê: NORDESTE MÁQUINAS LTDA., leia-se: NORDESTE S.A."
+CORPO_PEAP_2 = "No EDITAL DE CREDENCIAMENTO PEAP DBM Nº 016/2011, onde se lê: 11/10/2011, leia-se: 12/10/2011."
+CORPO_PRODEAUTO = "No EDITAL DBM Nº 016/2011, referente ao CACEPE nº 0454092-18, onde se lê: A, leia-se: B."
+
+
+def _renomear(base: dict[str, str]):
+    from dbf_cepe.pipeline.serie import erratas_a_renomear
+
+    textos = {n: t for n, t in base.items()}
+    return erratas_a_renomear(EDITAL, "016", "2011", set(base),
+                              lambda n: serie_do_texto(textos[n], EDITAL), textos.get)
+
+
+def test_erratas_a_renomear():
+    base = {**BASE_016, "Edital 016-2011 Errata.pdf": _errata(CORPO_PEAP_1),
+            "Edital 016-2011 Errata 2.pdf": _errata(CORPO_PRODEAUTO),
+            "Edital 016-2011 Errata 3.pdf": _errata(CORPO_PEAP_2)}
+    r = _renomear(base)
+    assert r.problemas == []
+    assert r.pares == [
+        ("Edital 016-2011 Errata.pdf", "Edital 016-2011 PEAP Errata.pdf", "2011 PEAP"),
+        ("Edital 016-2011 Errata 3.pdf", "Edital 016-2011 PEAP Errata 2.pdf", "2011 PEAP"),
+        ("Edital 016-2011 Errata 2.pdf", "Edital 016-2011 PRODEAUTO Errata.pdf", "2011 PRODEAUTO"),
+    ]
+    # Depois de uma que já tem a série: vem em seguida.
+    base = {**BASE_016, "Edital 016-2011 PEAP Errata.pdf": _errata(CORPO_PEAP_2),
+            "Edital 016-2011 Errata.pdf": _errata(CORPO_PEAP_1)}
+    assert _renomear(base).pares == [("Edital 016-2011 Errata.pdf", "Edital 016-2011 PEAP Errata 2.pdf", "2011 PEAP")]
+
+
+def test_erratas_a_renomear_sem_colisao_ou_sem_pista():
+    so_um = {"Edital 016-2011.pdf": PEAP_016, "Edital 016-2011 Errata.pdf": _errata(CORPO_PEAP_1)}
+    assert _renomear(so_um).pares == [] and _renomear(so_um).problemas == []
+    sem_pista = {**BASE_016, "Edital 016-2011 Errata.pdf": _errata("No EDITAL DBM Nº 016/2011, onde se lê: 2011, leia-se: 2012.")}
+    r = _renomear(sem_pista)
+    assert r.pares == [] and "Edital 016-2011 Errata.pdf" in r.problemas[0]
+
+
+def _base(cfg, base: dict[str, str]) -> None:
+    for nome, texto in base.items():
+        criar_pdf_texto(cfg.pasta_dbf / nome, texto)
+
+
+def test_lote_segunda_errata_do_peap_renomeia_a_primeira_e_vira_errata_2(cfg, caplog):
+    caplog.set_level(logging.INFO, logger="pipeline")
+    _base(cfg, {"Edital 016-2011.pdf": PEAP_016, "Edital 016-2011 PRODEAUTO.pdf": PRODEAUTO_016,
+                "Edital 016-2011 Errata.pdf": _errata(CORPO_PEAP_1)})
+    _errata_em_pendentes(cfg, CORPO_PEAP_2)
+    assert executar(cfg, simular=True) == {Destino.CONCLUIDO: 1}
+    assert "Edital 016-2011 Errata.pdf" in _nomes(cfg.pasta_dbf)  # a simulação não mexe na base
+    assert any("Edital 016-2011 Errata.pdf -> Edital 016-2011 PEAP Errata.pdf" in r.getMessage()
+               for r in caplog.records)
+    assert any("Edital 016-2011 PEAP Errata 2.pdf" in r.getMessage() for r in caplog.records)
+
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    assert _nomes(cfg.pasta_dbf) == [
+        "Edital 016-2011 PEAP Errata 2.pdf", "Edital 016-2011 PEAP Errata.pdf", "Edital 016-2011 PRODEAUTO.pdf",
+        "Edital 016-2011.pdf",
+    ]
+    (entrada,) = Registro.carregar(cfg.registro).entradas
+    assert (entrada.ano, entrada.arquivo) == ("2011 PEAP", "Edital 016-2011 PEAP Errata 2.pdf")
+    # A primeira errata de novo: reconhecida pelo nome novo.
+    _errata_em_pendentes(cfg, CORPO_PEAP_1, pagina=12)
+    assert executar(cfg) == {Destino.DESCARTADO_DUPLICADO: 1}
+
+
+def test_lote_errata_gravada_pelo_lote_e_renomeada_no_registro(cfg):
+    _base(cfg, {"Edital 016-2011.pdf": PEAP_016})
+    _errata_em_pendentes(cfg, CORPO_PEAP_1)
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    assert "Edital 016-2011 Errata.pdf" in _nomes(cfg.pasta_dbf)  # sem colisão: sem a série
+    _base(cfg, {"Edital 016-2011 PRODEAUTO.pdf": PRODEAUTO_016})
+    _errata_em_pendentes(cfg, CORPO_PEAP_2, pagina=11)
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    entradas = {e.arquivo: e.ano for e in Registro.carregar(cfg.registro).entradas}
+    assert entradas == {"Edital 016-2011 PEAP Errata.pdf": "2011 PEAP", "Edital 016-2011 PEAP Errata 2.pdf": "2011 PEAP"}
+
+
+def test_lote_edital_que_cria_a_colisao_da_a_serie_a_errata_antiga(cfg, caplog):
+    caplog.set_level(logging.INFO, logger="pipeline")
+    _base(cfg, {"Edital 041-2011.pdf": CRED_041,
+                "Edital 041-2011 Errata.pdf": _errata("No EDITAL DBM Nº 041/2011, onde se lê: NORDESTE, leia-se: NORTE.")})
+    _em_pendentes(cfg, REN_041, "041")
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    assert _nomes(cfg.pasta_dbf) == ["Edital 041-2011 PEAP Errata.pdf", "Edital 041-2011 PEAP Renovacao.pdf",
+                                     "Edital 041-2011.pdf"]
+
+
+def test_lote_errata_antiga_sem_pista_manda_a_nova_para_revisao(cfg, caplog):
+    _base(cfg, {**BASE_016, "Edital 016-2011 Errata.pdf": _errata("No EDITAL DBM Nº 016/2011, onde se lê: 2011, leia-se: 2012.")})
+    _errata_em_pendentes(cfg, CORPO_PEAP_2)
+    assert executar(cfg) == {Destino.ENVIADO_ERROS: 1}
+    assert any("renomeie-as à mão" in r.getMessage() for r in caplog.records)
+    assert "Edital 016-2011 Errata.pdf" in _nomes(cfg.pasta_dbf)

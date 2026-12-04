@@ -21,10 +21,13 @@ Regra (escolha da DBF, 03/12/2026: sufixo só na colisão, nada da base é renom
     republicações ("Edital 041-2011 PEAP Renovacao (republicação).pdf") e na errata;
   - colisão com a série deste edital desconhecida, ou com um arquivo sem sufixo que não deu para
     ler (imagem): revisão manual, porque o nome poderia duplicar o edital.
-  - a errata segue o nome do edital que corrige ("Edital 016-2011 PEAP Errata.pdf"; ver
+  - a errata segue o nome do edital que corrige; com o número em mais de uma série, sempre com a
+    série ("Edital 016-2011 PEAP Errata.pdf", também a do edital sem sufixo; ver
     `alvo_da_errata`).
 
-O arquivo que já está na base nunca é renomeado: o primeiro a chegar fica com o nome padrão.
+O edital que já está na base nunca é renomeado: o primeiro a chegar fica com o nome padrão. A
+errata sem a série no nome, de um número que passou a ter mais de uma série, é renomeada para o
+nome com a série (decisão de 04/12/2026; ver `erratas_a_renomear`).
 """
 
 from __future__ import annotations
@@ -187,6 +190,20 @@ def erratas_do_numero(especie: Especie, numero: str, ano: str, nomes: Iterable[s
     return sorted(n for n in nomes if e_errata(n))
 
 
+def _editais_do_numero(
+    especie: Especie, numero: str, ano: str, nomes: set[str], serie_do_arquivo: Callable[[str], str | None]
+) -> tuple[list[str], dict[str, str | None], dict[str, str | None]]:
+    """Os editais (não as erratas) do número na base, a série no nome de cada um e a série de
+    cada um (pelo nome ou, sem sufixo, pelo texto)."""
+    originais = sorted(
+        n for n in nomes
+        if especie.e_da_familia(n, numero, ano) and n not in erratas_do_numero(especie, numero, ano, [n])
+    )
+    no_nome = {n: serie_no_nome(n, especie, numero, ano) for n in originais}
+    series = {n: no_nome[n] or serie_do_arquivo(n) for n in originais}
+    return originais, no_nome, series
+
+
 def alvo_da_errata(
     especie: Especie,
     numero: str,
@@ -196,20 +213,15 @@ def alvo_da_errata(
     serie_do_arquivo: Callable[[str], str | None],
     texto_do_arquivo: Callable[[str], str | None],
 ) -> Resolucao:
-    """A chave do edital que a errata corrige: o nome da errata segue o do edital ("Edital 016-2011
-    PEAP Errata.pdf" corrige o "Edital 016-2011 PEAP.pdf"; decisão de 04/12/2026). Com um edital
-    só deste número (ou nenhum), vale o nome de sempre. Com mais de uma série, o edital é o da
-    série que a errata cita ou o único cujo texto traz o trecho corrigido ou o CACEPE dela; sem
-    um só, revisão manual."""
+    """A chave do edital que a errata corrige (decisão de 04/12/2026). Com um edital só deste
+    número (ou nenhum), vale o nome dele ("Edital 016-2011 Errata.pdf"). Com mais de uma série, a
+    chave tem a série ("Edital 016-2011 PEAP Errata.pdf"), mesmo que o edital esteja sem sufixo na
+    base; o edital é o da série que a errata cita ou o único cujo texto traz o trecho corrigido
+    ou o CACEPE dela; sem um só, revisão manual."""
     nomes = set(nomes_na_base)
     if not especie.usa_ano or not ano:
         return Resolucao(ano, nomes)
-    originais = [
-        n for n in nomes
-        if especie.e_da_familia(n, numero, ano) and n not in erratas_do_numero(especie, numero, ano, [n])
-    ]
-    no_nome = {n: serie_no_nome(n, especie, numero, ano) for n in originais}
-    series = {n: no_nome[n] or serie_do_arquivo(n) for n in originais}
+    originais, no_nome, series = _editais_do_numero(especie, numero, ano, nomes, serie_do_arquivo)
     distintas = {s for s in series.values()}
     if len(distintas) <= 1:
         # Um edital só (ou nenhum): o nome dele, com a série se ela estiver no nome.
@@ -242,13 +254,80 @@ def alvo_da_errata(
             "errata não diz de qual é (nem a série, nem um trecho ou CACEPE que só um deles tenha); "
             "confira e grave à mão"
         ))
+    # Com o número em mais de uma série, a errata leva sempre a série no nome, também a do
+    # edital sem sufixo (decisão de 04/12/2026): "Edital 016-2011 PEAP Errata.pdf".
     da_serie = [n for n in originais if series[n] == escolhida]
-    com_o_sufixo = any(no_nome[n] for n in da_serie)
-    ano_alvo = f"{ano} {escolhida}" if com_o_sufixo else ano
-    return Resolucao(ano_alvo, nomes, aviso=(
+    return Resolucao(f"{ano} {escolhida}", nomes, aviso=(
         f"errata de {especie.nome} {numero}/{ano}: a base tem o número em mais de uma série; ela corrige "
         f"{', '.join(sorted(da_serie))} ({escolhida})"
     ))
+
+
+@dataclass(frozen=True)
+class Renomeacoes:
+    """As erratas sem a série no nome a renomear (`pares`: de, para, chave nova) e as que não
+    deu para saber de qual edital são (`problemas`)."""
+
+    pares: list[tuple[str, str, str]]
+    problemas: list[str]
+
+
+def erratas_a_renomear(
+    especie: Especie,
+    numero: str,
+    ano: str | None,
+    nomes_na_base: Iterable[str],
+    serie_do_arquivo: Callable[[str], str | None],
+    texto_do_arquivo: Callable[[str], str | None],
+) -> Renomeacoes:
+    """Com o número em mais de uma série na base, as erratas sem a série no nome ("Edital
+    016-2011 Errata.pdf", gravada antes da colisão ou à mão) ganham a série do edital que corrigem,
+    como as novas (decisão de 04/12/2026): "Edital 016-2011 PEAP Errata.pdf". O edital é achado
+    pelo texto da errata, como o de uma errata nova (`alvo_da_errata`). A ordem segue a dos nomes
+    antigos, depois das erratas que já têm a série ("PEAP Errata 2" se já há uma "PEAP Errata")."""
+    nomes = set(nomes_na_base)
+    if not especie.usa_ano or not ano:
+        return Renomeacoes([], [])
+    todas = erratas_do_numero(especie, numero, ano, nomes)
+    sem_serie = [n for n in todas if serie_no_nome(n, especie, numero, ano) is None]
+    if not sem_serie:
+        return Renomeacoes([], [])
+    _, _, series = _editais_do_numero(especie, numero, ano, nomes, serie_do_arquivo)
+    if len(set(series.values())) <= 1:
+        return Renomeacoes([], [])  # sem colisão: o nome sem a série é o certo
+    sem_serie.sort(key=lambda n: (especie.ordem_da_errata(n, numero, ano) or 10**6, n.casefold()))
+    problemas: list[str] = []
+    por_serie: dict[str, list[str]] = {}
+    for nome in sem_serie:
+        texto = texto_do_arquivo(nome)
+        if texto is None:
+            problemas.append(f"{nome} não tem texto legível")
+            continue
+        alvo = alvo_da_errata(especie, numero, ano, texto, nomes, serie_do_arquivo, texto_do_arquivo)
+        serie = (alvo.ano or "").partition(" ")[2]
+        if alvo.erro is not None or not serie:
+            problemas.append(f"{nome}: {alvo.erro or 'não deu para saber de qual edital é'}")
+            continue
+        por_serie.setdefault(serie, []).append(nome)
+    ocupados = {_chave(n) for n in nomes}
+    pares = []
+    for serie, antigas in sorted(por_serie.items()):
+        chave = f"{ano} {serie}"
+        ordens = [especie.ordem_da_errata(n, numero, chave) or 1 for n in todas if especie.e_errata(n, numero, chave)]
+        proxima = max(ordens, default=0) + 1
+        for antiga in antigas:
+            novo = especie.nome_da_errata(numero, chave, proxima)
+            proxima += 1
+            if _chave(novo) in ocupados:  # não acontece com os nomes da regra; nunca sobrescreve
+                problemas.append(f"{antiga}: {novo} já existe na base")
+                continue
+            ocupados.add(_chave(novo))
+            pares.append((antiga, novo, chave))
+    return Renomeacoes(pares, problemas)
+
+
+def _chave(nome: str) -> str:
+    return unicodedata.normalize("NFC", nome).casefold()
 
 
 @dataclass
@@ -277,3 +356,11 @@ class LeitorDeSeries:
 
     def anotar_gravado(self, nome: str, serie: str | None) -> None:
         self.gravadas[unicodedata.normalize("NFC", nome).casefold()] = serie
+
+    def renomeado(self, de: str, para: str) -> None:
+        """O arquivo `de` da base vai passar a se chamar `para`: chame ANTES de renomear (o texto
+        é lido pelo nome antigo; na simulação, o arquivo com o nome novo não existe)."""
+        texto = self.texto_do_arquivo(de)
+        self._textos[_chave(para)] = texto
+        if _chave(de) in self.gravadas:
+            self.gravadas[_chave(para)] = self.gravadas[_chave(de)]

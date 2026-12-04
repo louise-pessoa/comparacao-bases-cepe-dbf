@@ -146,12 +146,18 @@ regra, sem renomear nada da base:
 - dois editais do mesmo número no mesmo lote, nenhum na base: o primeiro gravado fica com o nome padrão e o segundo,
   com a série (também na simulação). No caderno, os dois vão para pendentes com a série no nome intermediário
   ("... p15 PRODEAUTO.pdf");
-- errata (decisão de 04/12/2026): o nome segue o do edital que ela corrige, com a série antes de "Errata": "Edital
-  016-2011 PEAP Errata.pdf" e "Edital 016-2011 PRODEAUTO Errata.pdf"; a do edital sem sufixo continua "Edital 041-2011
-  Errata.pdf". Com o número em mais de uma série na base, o edital é o da série que a errata cita no título ou o único
-  cujo texto traz o trecho do "onde se lê" ou o CACEPE dela. A errata que a base já tem, com qualquer desses nomes
-  (também o "Edital 016-2011 Errata.pdf" posto à mão), é descartada como duplicata. A segunda errata do mesmo edital
-  é "... PEAP Errata 2.pdf"; uma errata antiga sem a série no nome não entra nessa conta;
+- errata (decisão de 04/12/2026): sem colisão, o nome de sempre ("Edital 041-2011 Errata.pdf", "... Errata 2.pdf").
+  Com o número em mais de uma série, TODA errata leva a série do edital que corrige, também a do edital sem sufixo:
+  "Edital 016-2011 PEAP Errata.pdf", "Edital 016-2011 PEAP Errata 2.pdf", "Edital 016-2011 PRODEAUTO Errata.pdf".
+  O edital é o da série que a errata cita no título ou o único cujo texto traz o trecho do "onde se lê" ou o CACEPE
+  dela. A errata que a base já tem, com qualquer desses nomes (também sem a série), é descartada como duplicata;
+- errata antiga sem a série no nome numa colisão ("Edital 016-2011 Errata.pdf", gravada antes da colisão ou à mão):
+  é a única exceção ao "nada da base é renomeado". Quando o lote grava uma errata do número, ou o edital que cria a
+  colisão, ela é renomeada para o nome com a série do edital que corrige (achado pelo texto dela, como o de uma
+  errata nova), na ordem dos nomes antigos e depois das que já têm a série; o registro acompanha. Assim a segunda
+  errata do PEAP sai "PEAP Errata 2" e a primeira vira "PEAP Errata". Na simulação, só aparece no log ("renomeado
+  na DBF: ..."). Se não der para saber de qual edital é uma errata antiga, a errata nova vai para revisão manual
+  (renomeie a antiga à mão com a série);
 - revisão manual: colisão com a série deste edital não reconhecida, colisão com um arquivo sem sufixo sem texto legível
   (imagem) e errata de um número que a base tem em mais de uma série quando nada nela aponta um edital só. No
   `--separar --gravar` o edital fica como `REVISÃO MANUAL (...; não gravado)` e o `lote_historico` para no mês.
