@@ -79,10 +79,20 @@ def serie_do_texto(texto: str, especie: Especie) -> str | None:
     return f"{programas[0].sigla} {complemento}".strip()
 
 
+# Séries de editais da DBM fora dos programas da DBF, que a base guarda com o nome no sufixo. Só
+# servem para reconhecer o nome do arquivo da base como outra série (o edital novo destas séries
+# fica fora do escopo). "EDITAL DE CREDENCIAMENTO MÁQUINAS PESADAS DBM Nº 001/2011" (23/07/2011;
+# Decreto nº 33.719/2009 e Portaria SF nº 136/2009): "Edital 001-2011 Máquinas Pesadas.pdf"
+# (base da DBF, 07/12/2026).
+SERIES_FORA_DOS_PROGRAMAS = ("Maquinas Pesadas",)
+
+
 def series_possiveis(especie: Especie) -> list[str]:
     """As séries que um nome de arquivo pode trazer, da mais longa para a mais curta."""
     siglas = [p.sigla for p in especie.programas or ()]
     series = [f"{s} {c}".strip() for s in siglas for c in set(_COMPLEMENTO.values())]
+    if especie.programas:  # só a espécie com séries (o edital)
+        series += SERIES_FORA_DOS_PROGRAMAS
     return sorted(series, key=len, reverse=True)
 
 

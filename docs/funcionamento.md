@@ -160,9 +160,10 @@ regra, sem renomear nada da base:
   (renomeie a antiga à mão com a série);
 - revisão manual: colisão com a série deste edital não reconhecida, colisão com um arquivo sem sufixo sem texto legível
   (imagem) e errata de um número que a base tem em mais de uma série quando nada nela aponta um edital só. Um arquivo
-  da base com sufixo que não é série conhecida ("Edital 001-2011 Máquinas Pesadas.pdf") é tratado como sem sufixo: lido
-  pelo texto e, em imagem, revisão manual (escolha da DBF, 07/12/2026); a mensagem pede para renomeá-lo à mão com a
-  série. No
+  da base com sufixo que não é série conhecida é tratado como sem sufixo: lido pelo texto e, em imagem, revisão manual
+  (escolha da DBF, 07/12/2026); a mensagem pede para renomeá-lo à mão com a série. Além dos programas, o nome reconhece
+  as séries de editais da DBM fora deles (`SERIES_FORA_DOS_PROGRAMAS`): "Maquinas Pesadas", o credenciamento de
+  máquinas pesadas de 2011 (Decreto nº 33.719/2009), que a base guarda como "Edital 001-2011 Máquinas Pesadas.pdf". No
   `--separar --gravar` o edital fica como `REVISÃO MANUAL (...; não gravado)` e o `lote_historico` para no mês.
 
 **Limitações:**
