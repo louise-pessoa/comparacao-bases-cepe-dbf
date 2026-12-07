@@ -152,9 +152,18 @@ def resolver(
         ))
     ilegiveis = [n for n in sem_sufixo if pelo_texto[n] is None]
     if ilegiveis:
+        # Sufixo no nome que não é série conhecida ("Edital 001-2011 Máquinas Pesadas.pdf"): revisão
+        # manual também (escolha da DBF, 07/12/2026), com o que fazer.
+        fora_do_padrao = [n for n in ilegiveis if unicodedata.normalize("NFC", n).casefold() != padrao.casefold()]
+        dica = (
+            f"; o nome de {', '.join(fora_do_padrao)} tem um sufixo que não é série conhecida: confira o "
+            f"arquivo e renomeie-o à mão com a série (sigla do programa e, fora o credenciamento, o tipo: "
+            f"\"{especie.nome_arquivo(numero, f'{ano} PEAP Renovacao')}\"), ou corrija o nome se for este edital"
+            if fora_do_padrao else ""
+        )
         return Resolucao(ano, nomes, erro=(
             f"o número colide na base ({', '.join(sorted(de_outra | com_o_sufixo))}) e não deu para "
-            f"saber a série de {', '.join(ilegiveis)} (sem texto legível); confira se é este edital"
+            f"saber a série de {', '.join(ilegiveis)} (sem texto legível); confira se é este edital{dica}"
         ))
     ano_com_serie = f"{ano} {propria}"
     outras = ", ".join(f"{n} ({no_nome[n] or pelo_texto.get(n)})" for n in sorted(de_outra))

@@ -537,3 +537,15 @@ def test_lote_errata_antiga_sem_pista_manda_a_nova_para_revisao(cfg, caplog):
     assert executar(cfg) == {Destino.ENVIADO_ERROS: 1}
     assert any("renomeie-as à mão" in r.getMessage() for r in caplog.records)
     assert "Edital 016-2011 Errata.pdf" in _nomes(cfg.pasta_dbf)
+
+
+def test_sufixo_desconhecido_sem_texto_vai_para_revisao_com_o_que_fazer():
+    """Base real (07/12/2026): "Edital 001-2011 Máquinas Pesadas.pdf", em imagem; o novo 001 é a
+    revogação do PEAP. Fica a revisão manual (escolha da DBF), com a dica de renomear."""
+    revogacao = ("EDITAL DE REVOGAÇÃO DBM Nº 001/2011 -\nCREDENCIAMENTO DE ESTÍMULO À\nATIVIDADE PORTUÁRIA\n"
+                 f"A Diretoria ..., {LEI_PEAP} dá ciência que ficam revogados ...")
+    nomes = ["Edital 001-2011 Peap.pdf", "Edital 001-2011 Prodeauto.pdf", "Edital 001-2011 Máquinas Pesadas.pdf"]
+    resolucao, _ = _resolver(revogacao, nomes, {"Edital 001-2011 Máquinas Pesadas.pdf": None}, numero="001")
+    assert resolucao.erro is not None
+    assert "Edital 001-2011 Máquinas Pesadas.pdf tem um sufixo que não é série conhecida" in resolucao.erro
+    assert "renomeie-o à mão com a série" in resolucao.erro

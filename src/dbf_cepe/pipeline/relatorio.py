@@ -20,7 +20,7 @@ from dbf_cepe.pipeline.registro import Registro
 from dbf_cepe.pipeline.republicacao import Acao, planejar
 from dbf_cepe.pipeline.serie import LeitorDeSeries, erratas_do_numero, resolver, serie_do_texto
 from dbf_cepe.pipeline.exportador import ErroExportacao, gravar_pdf_do_ato
-from dbf_cepe.leitura.cascata import aplicar_cascata
+from dbf_cepe.leitura.cascata import LEITURAS_DIVERGENTES, aplicar_cascata
 from dbf_cepe.leitura.identificador import identificar
 from dbf_cepe.leitura.reader import StatusLeitura, ler_pdf
 from dbf_cepe.leitura import criterio
@@ -146,6 +146,37 @@ def _relatar_caderno(
         )
 
 
+# A leitura que confere com a base, entre duas divergentes: o mesmo limite do lote histórico
+# para "o arquivo da base é este ato" (ferramentas/lote_historico.py, SIMILARIDADE_MINIMA).
+SIMILARIDADE_PARA_A_BASE_DECIDIR = 0.95
+
+
+def _decidido_pela_base(cfg: Configuracao, ato: AtoSeparado, indice: set[str], resumo: ResumoRelatorio) -> AtoSeparado:
+    """Leituras divergentes (leitura/cascata.py) de um ato que a base já tem: vale a leitura que
+    confere com o arquivo da base (decisão de 07/12/2026: a base decide). Nenhuma, ou as duas:
+    continua reprovado, com a semelhança de cada uma no aviso."""
+    nome = ato.nome_padrao
+    if nome is None or ato.leitura_por_coluna is None or not ja_existe(indice, nome):
+        return ato
+    assert cfg.pasta_dbf is not None
+    leituras = {"leitura normal": ato.texto, "leitura por coluna": ato.leitura_por_coluna}
+    comparadas = {k: comparacao.comparar_com_base(t, cfg.pasta_dbf / nome, cfg) for k, t in leituras.items()}
+    if not all(c.lido for c in comparadas.values()):
+        return ato
+    conferem = [k for k, c in comparadas.items() if c.identico or c.similaridade >= SIMILARIDADE_PARA_A_BASE_DECIDIR]
+    semelhancas = ", ".join(f"{k} {c.similaridade:.0%}" for k, c in comparadas.items())
+    if len(conferem) != 1:
+        aviso = f"leituras divergentes; nenhuma confere com {nome} da base ({semelhancas})"
+        return replace(ato, avisos=(*ato.avisos, aviso))
+    (escolhida,) = conferem
+    saida.aviso(log, "leituras divergentes: vale a %s, que confere com %s da base (%s)", escolhida, nome, semelhancas)
+    resumo.avisos += 1
+    return replace(
+        ato, texto=leituras[escolhida], nivel_de_leitura=1 if escolhida == "leitura normal" else 3, reprovacao=(),
+        avisos=tuple(a for a in ato.avisos if "leitura por coluna aprovam, mas divergem" not in a),
+    )
+
+
 def _relatar_ato(
     cfg: Configuracao,
     caderno: Path,
@@ -173,6 +204,8 @@ def _relatar_ato(
                 resumo.avisos += 1
             if resolucao.erro is None:
                 ato = replace(ato, ano=resolucao.ano)
+    if ato.reprovacao == (LEITURAS_DIVERGENTES,) and indice is not None and cfg.pasta_dbf is not None:
+        ato = _decidido_pela_base(cfg, ato, indice, resumo)
     # Sem o ano que o nome exige (edital), o rótulo só serve ao log: o ato vai para revisão.
     nome = ato.nome_padrao or ato.rotulo
     ident = identificar(ato.texto)

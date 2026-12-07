@@ -228,7 +228,8 @@ def _sem_intruso(ato: AtoSeparado, caminho: Path, e_da_dbf: bool) -> AtoSeparado
 # si e o 37.359 perdeu a sua. Quando a leitura por coluna também aprova e as duas divergem
 # além deste limite (proporção de palavras iguais), nenhuma das duas é escolhida: a leitura por
 # coluna também erra (Decreto 37.144/2011, que ela junta a outro decreto). O ato vai para
-# revisão manual. Decisão de 03/12/2026.
+# revisão manual. Decisão de 03/12/2026. Se a base já tem o decreto, ela decide: vale a leitura
+# que confere com o arquivo da base (pipeline/relatorio.py; decisão de 07/12/2026).
 SIMILARIDADE_MINIMA_ENTRE_LEITURAS = 0.95
 LEITURAS_DIVERGENTES = "leituras divergentes"
 AVISO_DE_DIVERGENCIA = (
@@ -254,7 +255,8 @@ def _conferido_com_a_coluna(ato: AtoSeparado, caminho: Path, e_da_dbf: bool) -> 
     if similaridade >= SIMILARIDADE_MINIMA_ENTRE_LEITURAS:
         return ato
     aviso = AVISO_DE_DIVERGENCIA.format(nivel=ato.nivel_de_leitura, similaridade=similaridade)
-    return replace(ato, nivel_de_leitura=None, reprovacao=(LEITURAS_DIVERGENTES,), avisos=(*ato.avisos, aviso))
+    return replace(ato, nivel_de_leitura=None, reprovacao=(LEITURAS_DIVERGENTES,), avisos=(*ato.avisos, aviso),
+                   leitura_por_coluna=relido.texto)
 
 
 # ----------------------------------------------------------------------------
