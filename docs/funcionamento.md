@@ -233,7 +233,13 @@ vira um ato a mais. Errata de portaria e de outras espécies fica só no catálo
 
 **Escopo (`--separar --gravar`).** A errata vai para `pendentes` se o ato referido é da DBF: o órgão que ela traz não é
 de fora do escopo da espécie (`No EDITAL DPC Nº ...` fica fora) e há ao menos um sinal (o original está na base, o ato
-está no escopo nos cadernos lidos na mesma rodada, ou a errata cita programa da espécie). A linha do log traz a página,
+está no escopo nos cadernos lidos na mesma rodada, ou a errata cita programa da espécie). A errata de edital que não traz
+o órgão junto do número precisa ainda de um sinal da DBF no próprio texto (DBM/DBF, "Diretoria de Benefícios Fiscais",
+um programa ou um CACEPE; decisão de 07/12/2026): sem ele, fica fora mesmo que a base tenha um edital de mesmo número
+("PROCESSO Nº 034/2011 – EDITAL DE SELEÇÃO Nº 003/2011", 11/11/2011). Nos 308 cadernos baixados (2010 a 2022), as 25
+erratas de edital sem órgão eram todas de outros órgãos. O número de um processo, licitação, concorrência, pregão,
+tomada de preços, convite, contrato ou leilão entre "Edital" e o "nº" não é o do edital ("ERRATA DE EDITAL / PROCESSO
+LICITATÓRIO Nº 016/2011", CEHAB). A linha do log traz a página,
 a coluna e o motivo: `Decreto 58509 Errata.pdf | p. 10, coluna 2 | errata de Decreto 58509.pdf | ERRATA (gravada em
 pendentes: Decreto 58509.pdf está na base)`. No manifesto a errata é anotada como espécie `Decreto Errata`.
 

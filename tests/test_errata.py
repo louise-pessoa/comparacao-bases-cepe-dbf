@@ -162,6 +162,17 @@ def _referido(especie=DECRETO, numero="58509", ano="2025", orgao=None):
         (_referido(EDITAL, "014", "2020", "DPC"), {"Edital 014-2020.pdf"}, set(), "ERRATA", False),  # outro órgão
         (_referido(EDITAL, "064", None, "DBF"), set(), set(), "ERRATA", False),  # sem ano
         (_referido(EDITAL, "064", "2025", "DBF"), {"Edital 064-2025.pdf"}, set(), "ERRATA", True),
+        # Sem o órgão junto do número: só com sinal da DBF no texto (decisão de 07/12/2026). A
+        # errata de 11/11/2011 é de uma seleção pública e a base tem editais 003/2011 da DBF.
+        (_referido(EDITAL, "003", "2011"), {"Edital 003-2011 Peap.pdf"}, set(),
+         "ERRATA\nNa publicação do dia 10/11/2011, referente ao PROCESSO Nº 034/2011 – EDITAL DE SELEÇÃO "
+         "Nº 003/2011, onde se lê: Data final para recebimento das propostas", False),
+        (_referido(EDITAL, "003", "2011"), {"Edital 003-2011 Peap.pdf"}, set(),
+         "ERRATA\nNo Edital nº 003/2011 da Diretoria de Benefícios Fiscais, onde se lê", True),
+        (_referido(EDITAL, "003", "2011"), {"Edital 003-2011 Peap.pdf"}, set(),
+         "ERRATA\nNo Edital nº 003/2011, referente ao CACEPE nº 0293387-00, onde se lê", True),
+        (_referido(EDITAL, "003", "2011"), set(), set(),
+         "ERRATA\nNo Edital nº 003/2011 do PRODEAUTO, onde se lê", True),
     ],
 )
 def test_escopo_da_errata(referido, nomes, no_lote, texto, entra):
