@@ -159,7 +159,10 @@ regra, sem renomear nada da base:
   na DBF: ..."). Se não der para saber de qual edital é uma errata antiga, a errata nova vai para revisão manual
   (renomeie a antiga à mão com a série);
 - revisão manual: colisão com a série deste edital não reconhecida, colisão com um arquivo sem sufixo sem texto legível
-  (imagem) e errata de um número que a base tem em mais de uma série quando nada nela aponta um edital só. No
+  (imagem) e errata de um número que a base tem em mais de uma série quando nada nela aponta um edital só. Um arquivo
+  da base com sufixo que não é série conhecida ("Edital 001-2011 Máquinas Pesadas.pdf") é tratado como sem sufixo: lido
+  pelo texto e, em imagem, revisão manual (escolha da DBF, 07/12/2026); a mensagem pede para renomeá-lo à mão com a
+  série. No
   `--separar --gravar` o edital fica como `REVISÃO MANUAL (...; não gravado)` e o `lote_historico` para no mês.
 
 **Limitações:**
@@ -422,6 +425,12 @@ ato vai para revisão manual com o motivo `leituras divergentes`. Casos que moti
 2011 e a amostra de 2010 a 2026), todos os casos inspecionados tinham de fato a leitura aprovada errada; de janeiro a
 agosto de 2011, mais dois: 36.810 (a leitura do nível 2 levou os incisos "Coordenador Técnico, símbolo CAS-1" de outro
 decreto) e 37.015 (a leitura do nível 2 perdeu cerca de 1.400 palavras do anexo).
+
+**A base decide (07/12/2026).** Se a base já tem o decreto com leituras divergentes, as duas leituras são comparadas com
+o arquivo da base. Se só uma tiver 95% ou mais de semelhança com ele (o mesmo limite do `lote_historico`), vale essa
+leitura: o decreto segue como aprovado ("já existe na DBF"), com um aviso que diz qual leitura valeu e a semelhança de
+cada uma. Se nenhuma conferir (ou as duas), continua a revisão manual, e o aviso traz as duas semelhanças. O decreto
+inédito com leituras divergentes continua indo para revisão manual.
 
 **Leitura por coluna (nível 3):** em cada página, um bloco de texto mais largo que 60% da página (título, quadro largo)
 divide a página em trechos; dentro de cada trecho, as colunas são as faixas horizontais ocupadas pelos blocos, e os

@@ -194,6 +194,9 @@ class AtoSeparado:
     # na chave do ato quando a espécie o usa (`chave_ano`); o órgão serve ao escopo.
     ano: str | None = None
     orgao: str | None = None
+    # Leituras divergentes (leitura/cascata.py): o texto da leitura por coluna, que o relatório
+    # compara com o arquivo da base junto com `texto` (a base decide; decisão de 07/12/2026).
+    leitura_por_coluna: str | None = None
 
     @property
     def chave_ano(self) -> str | None:
