@@ -585,6 +585,8 @@ def separar_texto(
                 )
 
             numero, ano, orgao = especie.dados_do_cabecalho(achado)
+            if ano and not achado.groupdict().get("ano") and achado["numero"] == numero + ano:
+                avisos.append(f"número {achado['numero']!r} lido como {numero}/{ano} (ano colado ao número); confira")
             conteudo = texto[inicio:fim].strip("\n")
             conteudo = "\n".join(linha.rstrip() for linha in conteudo.split("\n"))
             encontrados.append((

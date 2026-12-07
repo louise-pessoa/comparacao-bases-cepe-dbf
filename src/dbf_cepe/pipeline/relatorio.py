@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from dbf_cepe.pipeline import comparacao
@@ -18,6 +18,7 @@ from dbf_cepe.pipeline.duplicidade import PastaDbfIndisponivel, carregar_indice,
 from dbf_cepe.pipeline.publicacao import Publicacao, hash_do_texto
 from dbf_cepe.pipeline.registro import Registro
 from dbf_cepe.pipeline.republicacao import Acao, planejar
+from dbf_cepe.pipeline.serie import LeitorDeSeries, erratas_do_numero, resolver, serie_do_texto
 from dbf_cepe.pipeline.exportador import ErroExportacao, gravar_pdf_do_ato
 from dbf_cepe.leitura.cascata import aplicar_cascata
 from dbf_cepe.leitura.identificador import identificar
@@ -35,6 +36,8 @@ from dbf_cepe.pipeline import errata as modulo_errata
 log = logging.getLogger("pipeline")
 
 JA_EXISTE_BASE_IMAGEM = "já existe na DBF (PDF da base é imagem ou ilegível; não comparado)"
+# Decreto de norma do programa (tipo ALTERACAO_NORMA) que a base não tem: não é gravado.
+NORMA_SEM_EMPRESA = "NORMA SEM EMPRESA"
 
 
 @dataclass
@@ -49,6 +52,17 @@ class ResumoRelatorio:
     # Decretos de programa da DBF que nenhum nível da leitura em cascata aprovou (revisão
     # manual): "Decreto N.pdf (caderno, p. X): motivos".
     reprovados_dbf: list[str] = field(default_factory=list)
+    # Editais da DBF de número que colide na base e cuja série não deu para decidir (revisão
+    # manual, pipeline/serie.py): "Edital NNN-AAAA.pdf (caderno, p. X): motivo".
+    series_a_conferir: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SeriesDaBase:
+    """Nomes reais da base e leitor da série dos arquivos (editais de mesmo número)."""
+
+    nomes: set[str]
+    leitor: LeitorDeSeries
 
 
 def _carregar_indice_do_relatorio(
@@ -99,6 +113,7 @@ def _relatar_caderno(
     contexto: ContextoDaGravacao | None = None,
     resultado: ResultadoSeparacao | None = None,
     no_escopo: set[tuple[str, str, str | None]] | None = None,
+    series: SeriesDaBase | None = None,
 ) -> None:
     # Cada ato passa pelo critério da leitura em cascata; o reprovado em todos os níveis
     # sai com um aviso (revisão manual).
@@ -114,7 +129,8 @@ def _relatar_caderno(
     decretos_dbf: list[dict[str, object]] = []  # para a limpeza dos cadernos (manifesto)
     for ato in resultado.atos:
         with saida.item(ato.nome_padrao or ato.rotulo):
-            _relatar_ato(cfg, caderno, ato, indice, gravar, resumo, comparar, contexto, gravados, decretos_dbf)
+            _relatar_ato(cfg, caderno, ato, indice, gravar, resumo, comparar, contexto, gravados, decretos_dbf,
+                         series)
     for errata in resultado.erratas:
         with saida.item(errata.rotulo):
             _relatar_errata(cfg, errata, indice, gravar, resumo, contexto, no_escopo or set(), decretos_dbf)
@@ -146,7 +162,22 @@ def _relatar_ato(
     contexto: ContextoDaGravacao | None,
     gravados: set[str],
     decretos_dbf: list[dict[str, object]],
+    series: SeriesDaBase | None = None,
 ) -> None:
+    # Edital de número que a base já tem em outra série: o nome ganha a série (pipeline/serie.py).
+    chave_no_lote = (ato.especie.nome, ato.numero, ato.chave_ano)
+    erro_de_serie, nomes_da_serie = None, None
+    if series is not None and ato.especie.usa_ano and ato.chave_ano and ato.nivel_de_leitura is not None:
+        if criterio.da_dbf(ato):
+            especie = ato.especie
+            resolucao = resolver(especie, ato.numero, ato.chave_ano, ato.texto, series.nomes,
+                                 lambda n: series.leitor.serie_do_arquivo(especie, n))
+            erro_de_serie, nomes_da_serie = resolucao.erro, resolucao.nomes
+            if resolucao.aviso is not None:
+                saida.aviso(log, "%s", resolucao.aviso)
+                resumo.avisos += 1
+            if resolucao.erro is None:
+                ato = replace(ato, ano=resolucao.ano)
     # Sem o ano que o nome exige (edital), o rótulo só serve ao log: o ato vai para revisão.
     nome = ato.nome_padrao or ato.rotulo
     ident = identificar(ato.texto)
@@ -183,12 +214,21 @@ def _relatar_ato(
             resumo.avisos += 1
     elif ato.nome_padrao is None:
         situacao = "REVISÃO MANUAL (o nome do arquivo exige o ano e o cabeçalho não o traz; não gravado)"
+    elif erro_de_serie is not None:
+        situacao = f"{limpeza.REVISAO_MANUAL} ({erro_de_serie}; não gravado)"
+        resumo.series_a_conferir.append(f"{nome} ({caderno.name}, p. {ato.pagina_inicial}): {erro_de_serie}")
     elif gravar and ato.nivel_de_leitura is None:
         # Nenhum nível da leitura em cascata aprovou o texto (cortado ou misturado):
         # não vai para pendentes, para não chegar à base com texto errado.
         situacao = f"REVISÃO MANUAL (reprovado no critério de leitura: {', '.join(ato.reprovacao)}; não gravado)"
+    elif tipo == "ALTERACAO_NORMA" and not (indice is not None and ja_existe(indice, nome)):
+        # Norma do programa, sem empresa (34.560/2010, 37.653/2011...): a base só guarda atos
+        # de empresa e nenhum destes está nela (decisão de 03/12/2026). Não vai para pendentes.
+        situacao = f"{NORMA_SEM_EMPRESA} (a base não guarda decreto de norma de programa; não gravado)"
+        saida.aviso(log, "decreto de norma do programa, sem empresa: não gravado; confira se a base deveria tê-lo")
+        resumo.avisos += 1
     elif gravar and indice is not None and ato.data_publicacao is not None and ato.caderno:
-        situacao = _gravar_publicacao(cfg, ato, nome, contexto, resumo)
+        situacao = _gravar_publicacao(cfg, ato, nome, contexto, resumo, chave_no_lote, nomes_da_serie)
     elif indice is not None and ja_existe(indice, nome):
         situacao = "já existe na DBF"
         if comparar and cfg.pasta_dbf is not None:
@@ -262,7 +302,12 @@ def _errata_arquivada(cfg: Configuracao, errata: ErrataSeparada, nomes: set[str]
     errata do mesmo ato não impede a gravação: esta vira a próxima ("Errata 2"; o lote decide)."""
     if cfg.pasta_dbf is None:
         return None
-    for existente in modulo_errata.erratas_na_base(errata.especie, errata.numero, errata.ano, nomes):
+    especie, ano = errata.especie, errata.chave_ano
+    existentes = (
+        erratas_do_numero(especie, errata.numero, ano, nomes) if especie.usa_ano and ano  # com a série no nome
+        else modulo_errata.erratas_na_base(especie, errata.numero, errata.ano, nomes)
+    )
+    for existente in existentes:
         leitura = ler_pdf(cfg.pasta_dbf / existente)
         if leitura.status is StatusLeitura.OK and modulo_errata.contem_a_errata(leitura.texto, errata.texto):
             return existente
@@ -343,12 +388,13 @@ def _resumir_comparacoes(resumo: ResumoRelatorio) -> None:
         log.info("  %6.2f%%  %s", comparado.similaridade * 100, nome)
 
 
-def nome_em_pendentes(nome: str, ato: AtoSeparado | ErrataSeparada) -> str:
+def nome_em_pendentes(nome: str, ato: AtoSeparado | ErrataSeparada, serie: str | None = None) -> str:
     """Nome do PDF intermediário com a publicação: 'Decreto 61055 - 20260715_ResumoDiario p3.pdf'.
-    Duas publicações do mesmo número (mesmo caderno ou não) não colidem em pendentes."""
+    Duas publicações do mesmo número (mesmo caderno ou não) não colidem em pendentes; dois
+    editais do mesmo número na mesma página, com a série: '... p15 PRODEAUTO.pdf'."""
     raiz, _, extensao = nome.rpartition(".")
     caderno = (ato.caderno or "").rpartition(".")[0] or (ato.caderno or "")
-    return f"{raiz} - {caderno} p{ato.pagina_inicial}.{extensao}"
+    return f"{raiz} - {caderno} p{ato.pagina_inicial}{' ' + serie if serie else ''}.{extensao}"
 
 
 def _separar(caderno: Path) -> ResultadoSeparacao:
@@ -369,6 +415,8 @@ def _gravar_publicacao(
     nome: str,
     contexto: ContextoDaGravacao | None,
     resumo: ResumoRelatorio,
+    chave_no_lote: tuple[str, str, str | None] | None = None,
+    nomes_na_base: set[str] | None = None,
 ) -> str:
     """`--gravar` de um ato com data de publicação: a regra de republicação decide se ele
     segue para pendentes (o lote decide o nome final de novo, com a base daquele momento)."""
@@ -384,10 +432,11 @@ def _gravar_publicacao(
             lidos_por_ocr.add(nome_base)
         return comparado.identico if comparado.lido else None
 
-    outros_textos = contexto.textos_no_lote.get((ato.especie.nome, ato.numero, ato.chave_ano), set())
+    chave = chave_no_lote or (ato.especie.nome, ato.numero, ato.chave_ano)
+    outros_textos = contexto.textos_no_lote.get(chave, set())
     plano = planejar(
         ato.especie, ato.numero, publicacao, hash_do_texto(ato.texto), contexto.registro,
-        contexto.nomes_na_base, identico, ano=ato.chave_ano, outra_publicacao_no_lote=len(outros_textos) > 1,
+        contexto.nomes_na_base if nomes_na_base is None else nomes_na_base, identico, ano=ato.chave_ano, outra_publicacao_no_lote=len(outros_textos) > 1,
     )
     for aviso in plano.avisos:
         saida.aviso(log, "%s", aviso)
@@ -405,7 +454,10 @@ def _gravar_publicacao(
         else "ANTERIOR À DA BASE" if plano.renomeacoes
         else "INÉDITO"
     )
-    destino = cfg.pasta_temp / nome_em_pendentes(nome, ato)
+    # Dois editais do mesmo número no lote (séries de 2011): a série no nome intermediário evita
+    # que o segundo pareça "já está em pendentes". O lote decide o nome final pelo texto.
+    serie = serie_do_texto(ato.texto, ato.especie) if ato.especie.usa_ano and len(outros_textos) > 1 else None
+    destino = cfg.pasta_temp / nome_em_pendentes(nome, ato, serie)
     if destino.exists():
         return f"{rotulo} (já está em pendentes)"
     try:
@@ -497,8 +549,12 @@ def _relatorio(
         modulo_errata.chave_no_lote(a.especie, a.numero, a.chave_ano)
         for r in resultados for a in r.atos if criterio.da_dbf(a)
     }
+    series = None
+    if cfg.pasta_dbf is not None and indice is not None:
+        nomes = contexto.nomes_na_base if contexto is not None else listar_nomes(cfg.pasta_dbf, permitir_pasta_vazia)
+        series = SeriesDaBase(nomes, LeitorDeSeries(cfg.pasta_dbf))
     for caderno, resultado in zip(cadernos, resultados):
-        _relatar_caderno(cfg, caderno, indice, gravar, resumo, comparar, contexto, resultado, no_escopo)
+        _relatar_caderno(cfg, caderno, indice, gravar, resumo, comparar, contexto, resultado, no_escopo, series)
     _resumir_comparacoes(resumo)
     saida.fechar(log)
     log.info("Total: %d caderno(s), %d ato(s).", resumo.cadernos, resumo.atos)

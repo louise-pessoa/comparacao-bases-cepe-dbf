@@ -39,6 +39,7 @@ CASOS = [
     ("ALTERACAO_NORMA", "Altera o Decreto nº 34.560, de 2010, que institui o Programa de Estímulo à Atividade Portuária."),
     ("ALTERACAO_NORMA", "Introduz modiﬁ cações no Decreto nº 21.959, de 27 de dezembro de 1999."),  # ligadura do Diário
     ("ALTERACAO_NORMA", "Modiﬁ ca o Decreto nº 44.650, de 30 de junho de 2017, relativamente ao PROIND."),  # ligadura do Diário
+    ("ALTERACAO_NORMA", "Reduz o prazo de utilização dos incentivos fiscais do PRODEPE concedidos a estabelecimentos importadores de pescado."),  # 37.653/2011
     # --- Prorrogação e renovação (amostra: 60950, 60945) ---
     ("PRORROGACAO", "Dispõe sobre a prorrogação do prazo de fruição de estímulo do PRODEPE concedido pelo Decreto nº 30.722, de 2007, à empresa X."),
     ("PRORROGACAO", "Dispõe sobre as prorrogações dos prazos de fruição de estímulos do PRODEPE concedidos pelos Decretos nº 40.909 e nº 44.231, à empresa X."),  # plural (58.817/2025)
@@ -65,6 +66,8 @@ CASOS = [
     ("REVOGACAO", "Revoga os Decretos nº 39.617 e nº 39.618, que prorrogaram o prazo de fruição do PRODEPE."),  # cita "prorrogação": segue revogação
     ("REVOGACAO", "Torna sem efeito o Decreto nº 39.617, de 22 de julho de 2013."),  # presumido
     # --- Terceirização (amostra: 60233) ---
+    ("MIGRACAO", "Dispõe sobre a migração de estímulo do PRODEPE concedido à empresa NORDESTE TINTAS INDÚSTRIA E "
+     "COMÉRCIO LTDA., pelo Decreto nº 33.877, de 8 de setembro de 2009."),  # publicado: 37.240/2011
     ("TERCEIRIZACAO", "Autoriza a terceirização da industrialização dos produtos incentivados pelo Decreto nº 22.478, de 21 de julho de 2000."),
 ]
 

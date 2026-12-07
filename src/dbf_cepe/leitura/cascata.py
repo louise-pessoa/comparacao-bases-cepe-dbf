@@ -11,7 +11,9 @@
 O ato aprovado no nível 1 sai exatamente como o separador o entrega, com uma exceção: o
 decreto da DBF aprovado no nível 1 ou 2 com um trecho de outro ato no meio (bloco contínuo
 que a leitura por coluna põe fora dele; ver `trecho_intruso`) sai com o texto da leitura
-por coluna e um aviso. Um ato aprovado num nível de recuperação sai com o texto desse
+por coluna e um aviso; e o decreto da DBF aprovado no nível 1 ou 2 cuja leitura por coluna também
+aprova, mas diverge dele, vai para revisão manual (`_conferido_com_a_coluna`). Um ato aprovado num
+nível de recuperação sai com o texto desse
 nível e um aviso. O ato que nenhum nível aprova continua na lista, com
 `nivel_de_leitura=None`, os motivos em `reprovacao` e um aviso: ele vai para revisão
 manual, não para pendentes.
@@ -87,13 +89,26 @@ def com_fechos_anteriores(especie: Especie) -> Especie:
     return replace(especie, fecho=fecho)
 
 
+# Palavras do início do ato comparadas para escolher entre atos de mesmo número.
+PALAVRAS_DA_ABERTURA = 15
+
+
 def _mesmo_ato(atos: list[AtoSeparado], original: AtoSeparado) -> AtoSeparado | None:
     """O ato de mesmo número na releitura; havendo mais de um (número repetido no caderno),
-    o que começa na página mais próxima da original."""
+    o que começa na página mais próxima da original e, na mesma página, o de início mais
+    parecido (em 2011 a DBM numerava cada série de editais à parte: no caderno de
+    14/06/2011, página 15, há um "EDITAL DE RENOVAÇÃO" e um "EDITAL DE CREDENCIAMENTO
+    PRODEAUTO", ambos 007/2011)."""
     candidatos = [a for a in atos if a.especie.nome == original.especie.nome and a.numero == original.numero]
     if not candidatos:
         return None
-    return min(candidatos, key=lambda a: abs(a.pagina_inicial - original.pagina_inicial))
+    abertura = _PALAVRA.findall(original.texto.casefold())[:PALAVRAS_DA_ABERTURA]
+
+    def distancia(a: AtoSeparado) -> tuple[int, float]:
+        inicio = _PALAVRA.findall(a.texto.casefold())[:PALAVRAS_DA_ABERTURA]
+        return abs(a.pagina_inicial - original.pagina_inicial), -SequenceMatcher(None, abertura, inicio).ratio()
+
+    return min(candidatos, key=distancia)
 
 
 def _reler(caminho: Path, ato: AtoSeparado, por_coluna: bool) -> AtoSeparado | None:
@@ -204,6 +219,45 @@ def _sem_intruso(ato: AtoSeparado, caminho: Path, e_da_dbf: bool) -> AtoSeparado
 
 
 # ----------------------------------------------------------------------------
+# Leituras divergentes
+# ----------------------------------------------------------------------------
+
+# O ato da DBF aprovado no nível 1 ou 2 ainda pode ter o texto misturado com o de um ato
+# vizinho da mesma página sem que o critério perceba (um fecho só, um "DECRETA:", nenhum outro
+# cabeçalho): em novembro de 2011, os Decretos 37.487 e 37.489 trocaram listas de produtos entre
+# si e o 37.359 perdeu a sua. Quando a leitura por coluna também aprova e as duas divergem
+# além deste limite (proporção de palavras iguais), nenhuma das duas é escolhida: a leitura por
+# coluna também erra (Decreto 37.144/2011, que ela junta a outro decreto). O ato vai para
+# revisão manual. Decisão de 03/12/2026.
+SIMILARIDADE_MINIMA_ENTRE_LEITURAS = 0.95
+LEITURAS_DIVERGENTES = "leituras divergentes"
+AVISO_DE_DIVERGENCIA = (
+    "a leitura do nível {nivel} e a leitura por coluna aprovam, mas divergem ({similaridade:.0%} de palavras "
+    "iguais): uma delas misturou o texto com o de outro ato; revisão manual"
+)
+
+
+def similaridade_entre_leituras(a: str, b: str) -> float:
+    """Proporção de palavras iguais entre dois textos (0 a 1)."""
+    return SequenceMatcher(None, _PALAVRA.findall(a.casefold()), _PALAVRA.findall(b.casefold()), autojunk=False).ratio()
+
+
+def _conferido_com_a_coluna(ato: AtoSeparado, caminho: Path, e_da_dbf: bool) -> AtoSeparado:
+    """O ato da DBF aprovado no nível 1 ou 2, ou o mesmo ato marcado para revisão manual se a
+    leitura por coluna também aprova e diverge dele (`SIMILARIDADE_MINIMA_ENTRE_LEITURAS`)."""
+    if ato.nivel_de_leitura not in (1, 2):
+        return ato
+    relido = _reler_por_coluna(caminho, ato)
+    if relido is None or motivos_de_reprovacao(relido, e_da_dbf, True):
+        return ato
+    similaridade = similaridade_entre_leituras(ato.texto, relido.texto)
+    if similaridade >= SIMILARIDADE_MINIMA_ENTRE_LEITURAS:
+        return ato
+    aviso = AVISO_DE_DIVERGENCIA.format(nivel=ato.nivel_de_leitura, similaridade=similaridade)
+    return replace(ato, nivel_de_leitura=None, reprovacao=(LEITURAS_DIVERGENTES,), avisos=(*ato.avisos, aviso))
+
+
+# ----------------------------------------------------------------------------
 # Cascata
 # ----------------------------------------------------------------------------
 
@@ -211,11 +265,12 @@ def _sem_intruso(ato: AtoSeparado, caminho: Path, e_da_dbf: bool) -> AtoSeparado
 def avaliar(ato: AtoSeparado, niveis: tuple[Nivel, ...], caminho: Path) -> AtoSeparado:
     """O ato aprovado no primeiro nível que o aceitar, ou o ato do nível 1 marcado como
     reprovado (com os motivos do nível 1). O decreto da DBF aprovado no nível 1 ou 2 ainda
-    passa pela conferência do trecho intruso (`_sem_intruso`)."""
+    passa pela conferência do trecho intruso (`_sem_intruso`) e pela das leituras divergentes
+    (`_conferido_com_a_coluna`)."""
     e_da_dbf = da_dbf(ato)
     motivos = motivos_de_reprovacao(ato, e_da_dbf)
     if not motivos:
-        return _sem_intruso(ato, caminho, e_da_dbf) if e_da_dbf else ato
+        return _conferido_com_a_coluna(_sem_intruso(ato, caminho, e_da_dbf), caminho, e_da_dbf) if e_da_dbf else ato
     for nivel in niveis:
         relido = nivel.reler(caminho, ato)
         if (
@@ -227,7 +282,9 @@ def avaliar(ato: AtoSeparado, niveis: tuple[Nivel, ...], caminho: Path) -> AtoSe
                 numero=nivel.numero, descricao=nivel.descricao, motivos=", ".join(motivos)
             )
             aprovado = replace(relido, nivel_de_leitura=nivel.numero, avisos=(*relido.avisos, aviso))
-            return _sem_intruso(aprovado, caminho, e_da_dbf) if e_da_dbf else aprovado
+            if not e_da_dbf:
+                return aprovado
+            return _conferido_com_a_coluna(_sem_intruso(aprovado, caminho, e_da_dbf), caminho, e_da_dbf)
     aviso = AVISO_DE_REPROVACAO.format(motivos=", ".join(motivos))
     return replace(ato, nivel_de_leitura=None, reprovacao=tuple(motivos), avisos=(*ato.avisos, aviso))
 

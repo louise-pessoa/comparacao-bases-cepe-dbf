@@ -123,6 +123,8 @@ def _mes_iso(texto: str) -> date:
 
 def motivos_de_parada_na_separacao(resumo: ResumoRelatorio) -> list[str]:
     motivos = [f"decreto da DBF reprovado no critério de leitura: {r}" for r in resumo.reprovados_dbf]
+    motivos += [f"edital da DBF com número repetido na base em outra série, a conferir: {r}"
+                for r in resumo.series_a_conferir]
     for nome, comparado in resumo.comparacoes:
         if comparado.lido and not comparado.identico and comparado.similaridade < SIMILARIDADE_MINIMA:
             motivos.append(f"{nome}: similaridade {comparado.similaridade:.2%} com o arquivo da base")
@@ -379,6 +381,7 @@ def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
         f"inéditos {situacoes['INÉDITO'] + situacoes['REPUBLICAÇÃO'] + situacoes['ANTERIOR À DA BASE']}",
         f"já existem {situacoes['já existe na DBF'] + situacoes['já registrado']}",
         f"conferir {situacoes['CONFERIR DUPLICATA']}",
+        *([f"norma sem empresa (não gravada) {n}"] if (n := situacoes["NORMA SEM EMPRESA"]) else []),
         f"{'gravados na base' if executado else 'iriam para a base'} {mes.lote[Destino.CONCLUIDO]}",
     ]
     if mes.limpeza is not None:
