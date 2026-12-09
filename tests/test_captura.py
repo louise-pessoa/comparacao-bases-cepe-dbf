@@ -8,7 +8,7 @@ import logging
 import threading
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 
 import pymupdf
 import pytest
@@ -810,3 +810,99 @@ def test_manifesto_preso_o_tempo_todo_levanta_o_erro(tmp_path, monkeypatch):
     monkeypatch.setattr(captura.time, "sleep", lambda _: None)
     with pytest.raises(PermissionError):
         captura.gravar_manifesto(tmp_path, {})
+
+
+# ----------------------------------------------------------------------------
+# Aviso de possível bloqueio: dias com edição (terça a sábado) que só dão 403
+# ----------------------------------------------------------------------------
+
+TERCA = date(2026, 6, 2)
+
+
+def servidor_por_dia(respostas_403: set[date], respostas_404: frozenset[date] = frozenset()):
+    """Abridor que responde 403/404 nos dias indicados e um PDF válido nos demais."""
+    conteudo = pdf_valido()
+
+    def abrir(url):
+        dia = next(
+            d for d in (date.fromordinal(n) for n in range(TERCA.toordinal() - 7, TERCA.toordinal() + 60))
+            if f"({d:%Y%m%d})" in url
+        )
+        if dia in respostas_403:
+            raise http_erro(url, 403)
+        if dia in respostas_404:
+            raise http_erro(url, 404)
+        return RespostaFalsa(conteudo)
+
+    return abrir
+
+
+def baixar_periodo(tmp_path, abrir, inicio, fim):
+    return baixar_cadernos(
+        inicio, fim, tmp_path / "cadernos", abrir=abrir, esperar=lambda s: None, pausa=0,
+        cadernos=(captura.PODER_EXECUTIVO,),
+    )
+
+
+def test_tres_dias_com_edicao_seguidos_so_com_403_avisam_bloqueio(tmp_path, caplog):
+    bloqueados = {TERCA + timedelta(days=i) for i in range(3)}  # terça a quinta
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        baixar_periodo(tmp_path, servidor_por_dia(bloqueados), TERCA, TERCA + timedelta(days=4))
+    assert "3 dias com edição seguidos (até 2026-06-04) responderam só 403" in caplog.text
+    assert "POSSÍVEL BLOQUEIO: 3 de 5 dias com edição" in caplog.text
+    assert "02/06/2026, 03/06/2026, 04/06/2026" in caplog.text
+
+
+def test_feriado_de_dois_dias_com_403_nao_avisa(tmp_path, caplog):
+    feriados = {TERCA, TERCA + timedelta(days=1)}
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        baixar_periodo(tmp_path, servidor_por_dia(feriados), TERCA, TERCA + timedelta(days=13))
+    assert "403" not in caplog.text
+
+
+def test_segunda_e_domingo_com_403_nao_contam(tmp_path, caplog):
+    # Sem edição às segundas e domingos: 403 nesses dias é o normal.
+    inicio = TERCA - timedelta(days=2)  # domingo
+    dias = [inicio + timedelta(days=i) for i in range(28)]
+    sem_edicao = {d for d in dias if d.weekday() in (0, 6)}
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        resultados = baixar_periodo(tmp_path, servidor_por_dia(sem_edicao), dias[0], dias[-1])
+    assert captura.dias_com_edicao_so_403(resultados) == ([], 20, 0)
+    assert "403" not in caplog.text
+
+
+def test_404_nao_e_lido_como_bloqueio(tmp_path, caplog):
+    ausentes = frozenset(TERCA + timedelta(days=i) for i in range(5))
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        baixar_periodo(tmp_path, servidor_por_dia(set(), ausentes), TERCA, TERCA + timedelta(days=11))
+    assert "BLOQUEIO" not in caplog.text and "403" not in caplog.text
+
+
+def test_403_intermitente_em_proporcao_alta_avisa(tmp_path, caplog):
+    # Um dia sim, outro não: nunca 3 seguidos, mas metade dos dias com edição.
+    dias = [TERCA + timedelta(days=i) for i in range(26)]
+    com_edicao = [d for d in dias if d.weekday() in captura.DIAS_COM_EDICAO]
+    bloqueados = set(com_edicao[::2])
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        resultados = baixar_periodo(tmp_path, servidor_por_dia(bloqueados), dias[0], dias[-1])
+    so_403, consultados, maior = captura.dias_com_edicao_so_403(resultados)
+    assert len(so_403) == len(bloqueados) >= captura.MINIMO_DIAS_403
+    assert maior < captura.LIMITE_403_SEGUIDOS
+    assert f"POSSÍVEL BLOQUEIO: {len(bloqueados)} de {consultados} dias com edição" in caplog.text
+    assert "seguidos (até" not in caplog.text
+
+
+def test_dia_com_algum_caderno_encontrado_nao_conta_como_403(tmp_path, caplog):
+    # S3: Executivo encontrado e Extra/Legislativo 403 é um dia normal.
+    def abrir(url):
+        if "1-PoderExecutivo/" in url:
+            return RespostaFalsa(pdf_valido())
+        raise http_erro(url, 403)
+
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        resultados = baixar_cadernos(
+            TERCA, TERCA + timedelta(days=4), tmp_path / "cadernos", abrir=abrir,
+            esperar=lambda s: None, pausa=0, cadernos=S3,
+        )
+    assert captura.dias_com_edicao_so_403(resultados)[0] == []
+    assert "BLOQUEIO" not in caplog.text
