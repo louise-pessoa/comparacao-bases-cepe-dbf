@@ -271,8 +271,15 @@ lote compara a errata com cada arquivo de errata do ato na base: se um deles já
 ela é descartada como duplicata; senão, ganha a ordem seguinte à maior que existe. No `--separar`, "já existe na DBF"
 só quando uma errata da base traz o mesmo texto.
 
-**Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou não tem texto legível
-(imagem); a coluna não foi achada; um arquivo de errata do ato na base não tem texto legível (não dá para saber se é a
+**Original em imagem (decisão de 09/12/2026):** quando o decreto da base é imagem (escaneado, sem texto para
+reescrever, como o Decreto 32.020/2008, corrigido nas erratas de 19 e 21/02/2009), o arquivo da errata copia as páginas
+do PDF da base e acrescenta depois delas as páginas da errata (`ERRATA`, a nota da publicação e o texto), sem a nota
+`(Vide errata no final do texto.)`, que não dá para escrever na imagem. Para comparar com a errata seguinte e na
+conferência da gravação, um arquivo de errata que começa por páginas-imagem e termina em páginas de texto é lido pelas
+páginas de texto. Na simulação, a errata "gravada" fica na memória do lote: a seguinte do mesmo ato é comparada com ela
+(antes, ia para revisão porque o arquivo não existia).
+
+**Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou está corrompido; a coluna não foi achada; um arquivo de errata do ato na base não tem texto legível (não dá para saber se é a
 mesma errata); a errata não traz o ano do edital.
 
 ## Republicação

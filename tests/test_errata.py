@@ -291,7 +291,7 @@ def test_lote_grava_a_errata_de_edital_sem_precisar_do_original(cfg):
     ("preparar", "motivo"),
     [
         (lambda cfg: (cfg.pasta_dbf / "Decreto 1.pdf").write_bytes(b"x"), "não está na base"),
-        (lambda cfg: criar_pdf_imagem(cfg.pasta_dbf / "Decreto 58509.pdf"), "não tem texto legível"),
+        (lambda cfg: (cfg.pasta_dbf / "Decreto 58509.pdf").write_bytes(b"%PDF-1.4 quebrado"), "não tem texto legível"),
     ],
 )
 def test_lote_manda_para_revisao_sem_o_original_legivel(cfg, caplog, preparar, motivo):
@@ -299,6 +299,52 @@ def test_lote_manda_para_revisao_sem_o_original_legivel(cfg, caplog, preparar, m
     _errata_em_pendentes(cfg)
     assert executar(cfg) == {Destino.ENVIADO_ERROS: 1}
     assert any(motivo in r.getMessage() for r in caplog.records)
+
+
+def test_original_em_imagem_a_errata_vem_depois_das_paginas_do_original(cfg):
+    # Decisão de 09/12/2026 (Decreto 32.020/2008, cuja base é imagem): o arquivo da errata copia
+    # as páginas do original e acrescenta as da errata, sem a nota "vide errata".
+    criar_pdf_imagem(cfg.pasta_dbf / "Decreto 58509.pdf")
+    _errata_em_pendentes(cfg)
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    gravado = cfg.pasta_dbf / "Decreto 58509 Errata.pdf"
+    with pymupdf.open(gravado) as doc:
+        assert doc.page_count >= 2
+        assert not doc[0].get_text().strip() and doc[0].get_images()  # a página do original
+        final = " ".join(doc[1].get_text().split())
+    assert final.startswith("ERRATA") and "pág. 10, coluna 2" in final and "0002-30" in final
+    assert NOTA_VIDE_ERRATA not in ler_pdf(gravado).texto
+    # A mesma errata noutra publicação: o arquivo juntado é lido pelas páginas da errata.
+    _errata_em_pendentes(cfg, dia=date(2025, 5, 16))
+    assert executar(cfg) == {Destino.DESCARTADO_DUPLICADO: 1}
+    # Outra errata: "Errata 2", também depois das páginas do original.
+    _errata_em_pendentes(cfg, ERRATA_58509.replace("0002-30", "0003-30"), dia=date(2025, 6, 2))
+    assert executar(cfg) == {Destino.CONCLUIDO: 1}
+    texto = " ".join(ler_pdf(cfg.pasta_dbf / "Decreto 58509 Errata 2.pdf").texto.split())
+    assert "0003-30" in texto and "0002-30" not in texto
+
+
+@pytest.mark.parametrize("original_em_imagem", [False, True])
+def test_simulacao_compara_a_segunda_errata_com_a_simulada(cfg, original_em_imagem):
+    # Na simulação a primeira errata não é escrita; a segunda do mesmo decreto é comparada com
+    # o texto dela (antes ia para revisão: "não tem texto legível").
+    if original_em_imagem:
+        criar_pdf_imagem(cfg.pasta_dbf / "Decreto 58509.pdf")
+    else:
+        _base_com_o_decreto(cfg)
+    _errata_em_pendentes(cfg)
+    _errata_em_pendentes(cfg, dia=date(2025, 5, 16))
+    _errata_em_pendentes(cfg, ERRATA_58509.replace("0002-30", "0003-30"), dia=date(2025, 6, 2))
+    assert executar(cfg, simular=True) == {Destino.CONCLUIDO: 2, Destino.DESCARTADO_DUPLICADO: 1}
+    assert not (cfg.pasta_dbf / "Decreto 58509 Errata.pdf").exists()
+
+
+def test_errata_da_base_so_em_imagem_continua_em_revisao(cfg, caplog):
+    _base_com_o_decreto(cfg)
+    criar_pdf_imagem(cfg.pasta_dbf / "Decreto 58509 Errata.pdf")
+    _errata_em_pendentes(cfg)
+    assert executar(cfg) == {Destino.ENVIADO_ERROS: 1}
+    assert any("confira se é esta errata" in r.getMessage() for r in caplog.records)
 
 
 def test_lote_sem_a_coluna_manda_para_revisao(cfg, caplog):
