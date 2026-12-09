@@ -229,7 +229,14 @@ def test_decreto_sem_abertura_do_corpo_avisa():
         ("Dispõe sobre as concessões do PRODEPE", None),
         ("Dispõe sobre a transferência do PRODEPE", "TRANSFERENCIA"),
         ("Dispõe sobre a fruição dos benefícios do PRODEPE", None),
-        ("Estabelece regras do Programa de Desenvolvimento.", None),
+        ("Fixa regras do Programa de Desenvolvimento.", None),
+        # 32.994/2009: norma do programa, sem empresa (decisão de 09/12/2026).
+        ("Estabelece termo final para apresentação de projeto relativo a fruição de incentivo do PRODEPE, "
+         "concedido pelos Decretos nº 30.686, de 09 de agosto de 2007", "ALTERACAO_NORMA"),
+        ("Dispõe sobre a fruição do estímulo previsto na Lei nº 11.675, que trata do PRODEPE, concedido à "
+         "empresa NORVIDRO LTDA., pelo Decreto nº 32.021", "CONCESSAO"),
+        ("Introduz modificações no Decreto nº 19.891, de 10 de julho de 1997, que dispõe sobre a fruição do "
+         "incentivo do PRODEPE à empresa SUAPE PORCELANATO S/A.", "ALTERACAO"),
         ("Introduz modificações no Decreto nº 27.772, de 30 de março de 2005, e alterações, que dispõe sobre a "
          "sistemática de parcelamento de débitos do ICMS.", None),
         ("Altera o Decreto nº 21.959, de 27 de dezembro de 1999", "ALTERACAO_NORMA"),

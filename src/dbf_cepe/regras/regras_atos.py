@@ -140,7 +140,7 @@ _DECRETOS_DE_PROGRAMA = rf"{_DECRETO_N}(?:21\.?959|34\.?560|44\.?650|44\.?766)\b
 # Segurança"), o tipo é só informativo (catálogo): o escopo vem de regras/programas.py.
 _NORMA_DE_PROGRAMA = (
     rf"(?:Introduz\s+(?:altera[çc][õo]es|modi{_FI}ca[çc][õo]es)|Altera|Modi{_FI}ca|D[áa]\s+nova\s+reda[çc][ãa]o"
-    r"|Regulamenta|Reduz|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
+    r"|Regulamenta|Reduz|Estabelece|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
     r"(?:prorroga|renova|concess|transfer|revoga|frui|migra)))\b"
     r"(?!.*\b(?:[àa]s?|pela|pelas|da|das|na|nas)\s+empresas?\b(?!\s+benefici[áa]ri))"
     r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa](?!\s+estabelecimentos\b))\b)"
@@ -212,10 +212,11 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "CONCESSAO",
         # "Dispõe sobre a fruição de estímulo ... PRODEPE" (2010, Decreto 34.733: o art. 1º
-        # concede o estímulo) também é concessão. Decisão de 06/11/2026.
+        # concede o estímulo) também é concessão. Decisão de 06/11/2026. Também "fruição do
+        # estímulo" (32.997/2009).
         _inicio(
             r"(?:Concede\b|Disp[õo]e\s+sobre\s+a\s+concess[ãa]o\b"
-            r"|Disp[õo]e\s+sobre\s+a\s+frui[çc][ãa]o\s+de\s+est[íi]mulo\b)"
+            r"|Disp[õo]e\s+sobre\s+a\s+frui[çc][ãa]o\s+d[eo]\s+est[íi]mulo\b)"
         ),
         EVIDENCIA_AMOSTRA,
     ),
@@ -229,6 +230,8 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
     # 35.092 ("Dispõe sobre a taxa de administração devida por empresa beneficiária do
     # Programa [...] Automotivo") e 36.043 (modifica o Decreto nº 28.800, sobre as "empresas
     # beneficiárias do PRODEPE").
+    # "Estabelece termo final para apresentação de projeto relativo a fruição de incentivo do PRODEPE,
+    # concedido pelos Decretos nº 30.686 [...]" (32.994/2009): norma sem empresa (decisão de 09/12/2026).
     (
         "ALTERACAO_NORMA",
         _inicio(
@@ -243,13 +246,15 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
     # "Introduz modificações no Decreto nº 30.159 [...], que concede incentivo do PRODEPE
     # à empresa ..." (2010) também é alteração de empresa. Decisão de 06/11/2026. E também
     # "Introduz modificações nos Decretos nº 29.674 [...] e nº 35.334 [...], que dispõem sobre
-    # incentivos do PRODEPE concedidos à empresa ..." (35.947/2010). Decisão de 13/11/2026.
+    # incentivos do PRODEPE concedidos à empresa ..." (35.947/2010). Decisão de 13/11/2026. E
+    # "Introduz modificações no Decreto nº 19.891 [...], que dispõe sobre a fruição do incentivo
+    # do PRODEPE à empresa ..." (32.999/2009).
     (
         "ALTERACAO",
         _inicio(
             rf"Introduz\s+(?:altera[çc][õo]es\b"
             rf"|modi{_FI}ca[çc][õo]es\b(?=.{{0,300}}?\b(?:que\s+conced(?:e|eu)\s+(?:o\s+)?(?:incentivo|est[íi]mulo)"
-            rf"|concedid[oa]s?\s+[àa]\s+empresa\b)))"
+            rf"|concedid[oa]s?\s+[àa]\s+empresa\b|que\s+disp[õo]e\s+sobre\s+a\s+frui[çc][ãa]o\b)))"
         ),
         EVIDENCIA_AMOSTRA,
     ),

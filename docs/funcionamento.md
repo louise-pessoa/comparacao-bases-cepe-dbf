@@ -67,6 +67,13 @@ terminam no meio delas.
   DEFESA SOCIAL") alinhados à lista de secretários, que às vezes desce além da última marca. Antes, quando ele dividia a página com um decreto, entrava no
   meio do texto (ex.: Decreto 57.317/2024, da DBF). Nos cadernos de referência de 2026, isso só muda os decretos 61.563
   e 61.566, fora da DBF. *Decisão de 09/11/2026.*
+  Nos cadernos de 2009 o quadro é diferente: o nome da CEPE vem em caixa mista (a marca não diferencia maiúsculas), a
+  lista de secretários tem blocos de cargo **ao lado** do quadro (o quadro cresce também para os lados, com blocos de até
+  40 pt de altura que começam dentro da altura dele e encostam nele) e o título "Governo do Estado" fica numa linha
+  isolada, que sai quando a linha vizinha dela foi removida. Isso liberou os decretos 32.991, 33.024 e 33.046 (fev/2009).
+  Nos 311 cadernos medidos, a única outra mudança é a saída dessa linha "Governo do Estado" solta no fim de ~36 decretos
+  de 2010 e 2011 (mesmo nível, mesmo tipo); em 36.207, 36.405 e 36.446 (2011) o anexo do decreto, antes cortado, passa a
+  entrar no texto. *Decisão de 09/12/2026.*
 - Cada decreto leva a **data de publicação**, que é a data do caderno tirada do nome do arquivo (`AAAAMMDD_...`), e o
   nome do caderno. Com `--gravar`, os dois vão nos metadados do PDF de pendentes (campo Keywords) e acompanham o decreto
   até a etapa 5. O `manifesto.json` não é usado para isso.
@@ -376,6 +383,10 @@ que altera, regulamenta ou dispõe sobre um programa sem nomear empresa nem ince
 de 604 cadernos: só esses 7 decretos da DBF (6 números) mudaram de tipo e nenhum decreto mudou de escopo; 28 decretos fora
 da DBF (PJES, PETE etc.) ganharam o tipo, que para eles só aparece no catálogo. Com isso, 2010 inteiro (S3, 214
 cadernos do Executivo) fica com 246 decretos da DBF, nenhum reprovado.
+
+*Decisões de 09/12/2026 (decretos de 2009):* "Estabelece ..." sobre um programa sem empresa também é **alteração de
+norma** (`_NORMA_DE_PROGRAMA` aceita Regulamenta, Reduz, Estabelece, Dispõe): 32.994 ("Estabelece termo final..."). A
+**concessão** reconhece "fruição do estímulo" (32.997) e a **alteração** reconhece "que dispõe sobre a fruição" (32.999).
 
 *Decisão de 12/11/2026:* o decreto que cita o programa só nos considerandos (não na ementa) e cuja ementa não tem
 tipo reconhecido fica **fora do escopo da DBF**, com o aviso "cita um programa da DBF só nos considerandos e a ementa
