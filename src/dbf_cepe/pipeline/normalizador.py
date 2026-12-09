@@ -58,6 +58,7 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 
+import pymupdf
 from fpdf import FPDF
 
 from dbf_cepe import saida
@@ -602,11 +603,16 @@ def _paragrafos_da_errata(linhas: list[str]) -> list[Bloco]:
 
 
 def estruturar_errata(
-    texto_errata: str, especie: Especie, nota: str, texto_do_original: str | None = None
+    texto_errata: str,
+    especie: Especie,
+    nota: str,
+    texto_do_original: str | None = None,
+    so_a_errata: bool = False,
 ) -> Documento:
     """Blocos do arquivo da errata. `texto_errata` começa pela linha "ERRATA"; `nota` é a da
     publicação (`nota_da_publicacao`); `texto_do_original` (só no decreto) é o texto do decreto
-    da base, que abre o arquivo."""
+    da base, que abre o arquivo. `so_a_errata` (decreto cujo original na base é imagem): só os
+    blocos da errata, que vão depois das páginas do original (`gerar_pdf_da_errata`)."""
     texto = unicodedata.normalize("NFC", limpar_ligaduras(texto_errata)).replace("\r", "")
     linhas = [l for l in texto.split("\n") if l.strip()]
     if not linhas:
@@ -617,6 +623,9 @@ def estruturar_errata(
         corpo = _corpo_e_assinatura_do_edital("\n".join(resto), especie, avisos, _INICIO_NA_ERRATA)
         blocos = [Bloco(Estilo.TITULO, titulo), *corpo]
         return Documento(tuple(blocos), tuple(avisos))
+    if so_a_errata:
+        blocos = [Bloco(Estilo.TITULO, titulo), Bloco(Estilo.ASSINATURA, nota), *_paragrafos_da_errata(resto)]
+        return Documento(tuple(blocos), ())
     if texto_do_original is None:
         raise ErroNormalizacao(f"a errata de {especie.nome.lower()} precisa do texto do original")
     original = estruturar(texto_do_original, especie)
@@ -625,6 +634,28 @@ def estruturar_errata(
     blocos.insert(depois_do_titulo, Bloco(Estilo.CORPO, NOTA_VIDE_ERRATA))
     blocos += [Bloco(Estilo.TITULO, titulo), Bloco(Estilo.ASSINATURA, nota), *_paragrafos_da_errata(resto)]
     return Documento(tuple(blocos), original.avisos)
+
+
+def _antes_das_paginas_da_errata(original: Path, errata: Path, esperado: str) -> None:
+    """Põe as páginas de `original` antes das de `errata` (no próprio arquivo `errata`) e confere
+    que as páginas finais trazem o texto esperado da errata."""
+    with pymupdf.open(original) as doc_original, pymupdf.open(errata) as doc_errata:
+        n_original, n_errata = doc_original.page_count, doc_errata.page_count
+        if n_original == 0:
+            raise ErroNormalizacao(f"{original.name} sem páginas")
+        juntado = pymupdf.open()
+        juntado.insert_pdf(doc_original)
+        juntado.insert_pdf(doc_errata)
+        juntado.set_metadata(doc_errata.metadata)
+        dados = juntado.tobytes(garbage=3, deflate=True)
+        juntado.close()
+    errata.write_bytes(dados)
+    with pymupdf.open(errata) as relido:
+        if relido.page_count != n_original + n_errata:
+            raise ErroNormalizacao("o PDF da errata juntado com o original não tem todas as páginas")
+        final = "\n".join(relido[i].get_text("text") for i in range(n_original, relido.page_count))
+    if _para_conferencia(final) != esperado:
+        raise ErroNormalizacao("as páginas da errata juntadas ao original não trazem o texto esperado")
 
 
 def gerar_pdf_da_errata(
@@ -636,10 +667,16 @@ def gerar_pdf_da_errata(
     texto_do_original: str | None = None,
     simular: bool = False,
     pasta_fontes: Path = PASTA_FONTES,
+    original_em_imagem: Path | None = None,
 ) -> Path:
     """Gera o PDF da errata em `pasta_saida / nome` e confere o texto relido (o mesmo dos blocos,
-    só com outros espaços). Em `simular`, gera numa pasta temporária que é apagada."""
-    documento = estruturar_errata(texto_errata, especie, nota, texto_do_original)
+    só com outros espaços). Em `simular`, gera numa pasta temporária que é apagada.
+
+    `original_em_imagem` (decreto cujo PDF da base é imagem, sem texto para reescrever): o arquivo
+    é a cópia das páginas desse PDF seguida das páginas da errata (título, nota e texto), sem a
+    nota "vide errata" depois do título do original (decisão de 09/12/2026)."""
+    so_a_errata = original_em_imagem is not None
+    documento = estruturar_errata(texto_errata, especie, nota, texto_do_original, so_a_errata)
     medidas = LAYOUT_EDITAL if especie.layout == "edital" else LAYOUT_ERRATA_DE_DECRETO
     esperado = _para_conferencia("\n".join(b.texto for b in documento.blocos))
 
@@ -651,6 +688,8 @@ def gerar_pdf_da_errata(
             relido = ler_pdf(parcial)
             if relido.status is not StatusLeitura.OK or _para_conferencia(relido.texto) != esperado:
                 raise ErroNormalizacao("o texto do PDF da errata difere do esperado (caractere sem glifo na fonte?)")
+            if original_em_imagem is not None:
+                _antes_das_paginas_da_errata(original_em_imagem, parcial, esperado)
             parcial.replace(destino)
         except ErroNormalizacao:
             _remover(parcial)

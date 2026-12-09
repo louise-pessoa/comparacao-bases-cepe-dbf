@@ -99,7 +99,8 @@ MARCAS_DO_EXPEDIENTE: dict[str, re.Pattern[str]] = {
     "governador": re.compile(r"^\s*GOVERNADORA?\s*$"),
     "vice": re.compile(r"^\s*VICE[- ]?GOVERNADORA?\s*$"),
     "secretarios": re.compile(r"^\s*SECRET\S{1,2}RIOS\s+DE\s+ESTADO\s*$"),
-    "cepe": re.compile(r"^\s*COMPANHIA\s+EDITORA\s+DE\s+PERNAMBUCO\s*$"),
+    # Em maiúsculas; em 2009, "Companhia Editora de Pernambuco" (caderno de 28/02/2009, p. 3).
+    "cepe": re.compile(r"^\s*COMPANHIA\s+EDITORA\s+DE\s+PERNAMBUCO\s*$", re.IGNORECASE),
     "contato": re.compile(r"(?:ouvidoria|cepecom|comercial)@cepe\.com\.br", re.IGNORECASE),
     "diretoria": re.compile(r"^\s*DIRETORA?\s+PRESIDENTE\s*$"),
     # Título do quadro, em maiúsculas (o cabeçalho de página é "Diário Oficial do Estado de
@@ -118,6 +119,10 @@ _CARGO_DO_QUADRO = re.compile(
     r"\b[^a-zà-ú]*$"
 )
 _FOLGA_DO_QUADRO = 30.0
+# Bloco de cargo ao lado do quadro: cargo e nome, 3 a 4 linhas (em 2009, de 15 a 22 pontos). Um
+# bloco mais alto pode ser um ato que começa por um título em maiúsculas ("SECRETARIA DA ...").
+_ALTURA_DO_BLOCO_DE_CARGO = 40.0
+_TITULO_DO_QUADRO = re.compile(r"^\s*Governo\s+do\s+Estado\s*$")
 _ALINHAMENTO_DA_LISTA = 15.0
 # Trechos que só existem no expediente: se algum sobrar no texto de um ato (quadro não
 # removido), o critério da leitura em cascata reprova o ato (leitura/criterio.py). São
@@ -310,16 +315,32 @@ def _quadro_do_expediente(itens: list[_Linha]) -> tuple[float, float, float, flo
     x0, y0 = min(c[0] for c in caixas), min(c[1] for c in caixas)
     x1, y1 = max(c[2] for c in caixas), max(c[3] for c in caixas)
     margens = {itens[i][2][0] for i in marcadas["secretarios"]}
-    cargos = [
-        bloco for texto, _, bloco, _ in itens
-        if _CARGO_DO_QUADRO.match(texto) and any(abs(bloco[0] - m) <= _ALINHAMENTO_DA_LISTA for m in margens)
-    ]
+    # Blocos de cargo (cargo e nome) da lista de secretários. O quadro cresce com eles:
+    #   - para BAIXO (o par governador/vice é sempre o alto do quadro): o bloco colado à borda
+    #     de baixo (até `_FOLGA_DO_QUADRO` pontos) e alinhado a uma coluna da lista (margem
+    #     esquerda a até `_ALINHAMENTO_DA_LISTA` pontos), como em 2022;
+    #   - para os LADOS: o bloco que começa na altura do quadro e encosta nele; a coluna dele
+    #     passa a ser uma coluna da lista. Em 2009 a lista fica em colunas à esquerda das marcas
+    #     e desce além delas (caderno de 28/02/2009, p. 3).
+    cargos = [bloco for texto, _, bloco, _ in itens if _CARGO_DO_QUADRO.match(texto)]
     cresceu = True
     while cresceu:
         cresceu = False
         for b in cargos:
-            if y1 < b[3] and y0 <= b[1] <= y1 + _FOLGA_DO_QUADRO and x0 <= (b[0] + b[2]) / 2 <= x1:
-                y1 = b[3]
+            dentro = x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1
+            if dentro:
+                continue
+            alinhado = any(abs(b[0] - m) <= _ALINHAMENTO_DA_LISTA for m in margens)
+            abaixo = y1 < b[3] and y0 <= b[1] <= y1 + _FOLGA_DO_QUADRO and x0 <= (b[0] + b[2]) / 2 <= x1
+            ao_lado = (
+                y0 <= b[1] <= y1
+                and b[3] - b[1] <= _ALTURA_DO_BLOCO_DE_CARGO
+                and b[0] <= x1 + _FOLGA_DO_QUADRO and b[2] >= x0 - _FOLGA_DO_QUADRO
+                and (b[0] < x0 or b[2] > x1)
+            )
+            if (abaixo and alinhado) or ao_lado:
+                x0, x1, y1 = min(x0, b[0]), max(x1, b[2]), max(y1, b[3])
+                margens.add(b[0])
                 cresceu = True
     return x0, y0, x1, y1
 
@@ -341,7 +362,14 @@ def _sem_expediente(pagina: pymupdf.Page, linhas: list[str]) -> list[str]:
     quadro = _quadro_do_expediente(itens)
     if quadro is None:
         return linhas
-    return [texto for texto, caixa, _, _ in itens if not _dentro(caixa, quadro)]
+    fora = [not _dentro(caixa, quadro) for _, caixa, _, _ in itens]
+    # O título do quadro de 2009, "Governo do Estado", fica no alto da página, longe do quadro,
+    # mas vem colado ao texto dele: sai junto quando a linha antes ou depois saiu.
+    for i, (texto, _, _, _) in enumerate(itens):
+        vizinhas = [fora[j] for j in (i - 1, i + 1) if 0 <= j < len(itens)]
+        if _TITULO_DO_QUADRO.match(texto) and not all(vizinhas):
+            fora[i] = False
+    return [texto for (texto, _, _, _), fica in zip(itens, fora) if fica]
 
 
 # O cabeçalho da página no MEIO do texto da página (o PDF pode guardá-lo depois de parte do

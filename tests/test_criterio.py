@@ -50,7 +50,7 @@ def test_decreto_completo_e_aprovado():
          criterio.CORPO_DE_OUTRO_ATO),
         ((CORPO, CORPO + "\nSECRETÁRIOS DE ESTADO\nSECRETÁRIA DE ADMINISTRAÇÃO\nFulana"), criterio.EXPEDIENTE),
         ((CORPO, CORPO + "\nCOMPANHIA EDITORA DE PERNAMBUCO\nCNPJ 10.921.252/0001-07"), criterio.EXPEDIENTE),
-        ((EMENTA, "Estabelece condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."), criterio.DBF_SEM_TIPO),
+        ((EMENTA, "Fixa condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."), criterio.DBF_SEM_TIPO),
     ],
 )
 def test_cada_motivo_de_reprovacao(ajuste, motivo):
@@ -102,7 +102,7 @@ def test_varios_motivos_juntos():
 def test_motivo_dbf_calculado_quando_nao_informado():
     assert criterio.da_dbf(bom()) is True
     assert criterio.motivos_de_reprovacao(bom()) == []
-    sem_tipo = bom((EMENTA, "Estabelece condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."))
+    sem_tipo = bom((EMENTA, "Fixa condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."))
     assert criterio.motivos_de_reprovacao(sem_tipo) == [criterio.DBF_SEM_TIPO]
 
 
@@ -160,7 +160,7 @@ def test_programa_so_nos_considerandos_com_tipo_continua_da_dbf():
 
 
 def test_programa_na_ementa_sem_tipo_continua_da_dbf_e_reprova():
-    a = bom((EMENTA, "Estabelece condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."))
+    a = bom((EMENTA, "Fixa condições para o estímulo previsto na Lei nº 11.675, que dispõe sobre o PRODEPE."))
     assert criterio.da_dbf(a) and criterio.motivos_de_reprovacao(a) == [criterio.DBF_SEM_TIPO]
 
 

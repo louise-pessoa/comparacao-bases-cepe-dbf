@@ -5,6 +5,10 @@ lido do começo do texto pela mesma regra do catálogo (`regras_atos.ato_referid
 
 Escopo (`--separar --gravar`): a errata entra se o ato referido é da DBF:
   - o órgão que a errata traz não é de fora do escopo da espécie ("No EDITAL DPC Nº ..." fica fora);
+  - a errata de edital sem o órgão junto do número precisa de um sinal da DBF no próprio texto
+    (`_sinal_da_dbf`: DBM/DBF, "Diretoria de Benefícios Fiscais", um programa ou um CACEPE). Sem ele,
+    fica fora mesmo com um edital de mesmo número na base: "PROCESSO Nº 034/2011 – EDITAL DE SELEÇÃO
+    Nº 003/2011" (11/11/2011) não é da DBF (decisão de 07/12/2026);
   - e há ao menos um sinal de que o ato é da DBF: o original está na base, o ato está no escopo nos
     cadernos lidos na mesma rodada, ou a própria errata cita programa da espécie.
 
@@ -24,6 +28,7 @@ e o ano do ato referido.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from dbf_cepe.pipeline.duplicidade import chave_nome
@@ -78,6 +83,19 @@ def arquivos_do_original(especie: Especie, numero: str, ano: str | None, nomes: 
     return sorted(familia, key=lambda n: (chave_nome(n) != padrao, n.casefold()))
 
 
+_SINAL_DA_DBF = re.compile(
+    r"\b(?:DBM|DBF)\b|Diretoria\s+de\s+Benef[íi]cios\s+Fiscais|\bCACEPE\b", re.IGNORECASE
+)
+
+
+def _sinal_da_dbf(texto: str, especie: Especie) -> bool:
+    """A errata diz, no texto, que é da DBF: a sigla ou o nome da diretoria, um CACEPE (empresa
+    credenciada) ou um programa da espécie (em qualquer parte do texto)."""
+    if _SINAL_DA_DBF.search(texto):
+        return True
+    return any(p.padrao.search(texto) for p in especie.programas or ())
+
+
 def escopo(
     referido: AtoReferido,
     texto: str,
@@ -91,6 +109,8 @@ def escopo(
     orgao = (referido.orgao or "").upper()
     if orgao and especie.orgaos_do_escopo is not None and orgao not in especie.orgaos_do_escopo:
         return False, f"errata de ato do órgão {orgao}"
+    if not orgao and especie.layout == "edital" and not _sinal_da_dbf(texto, especie):
+        return False, "errata sem o órgão do ato e sem sinal da DBF no texto (DBM/DBF, programa ou CACEPE)"
     if nomes_na_base is not None:
         originais = arquivos_do_original(especie, referido.numero, referido.ano, nomes_na_base)
         if originais:
