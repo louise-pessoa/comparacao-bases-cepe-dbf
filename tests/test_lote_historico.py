@@ -386,7 +386,7 @@ class AcervoFalso:
                 raise lh.acervo_sdoe.ErroAcervo(erro)
             return lh.acervo_sdoe.ResultadoDoMes(
                 dias=list(dias), paginas=32 * len(dias), baixadas=32 * len(dias),
-                decretos={d: ["21.878", "21.879"] for d in dias})
+                decretos={d: ["21.878", "21.879"] for d in dias}, conferidos=8, corrigidos=2, a_revisar=1)
 
         monkeypatch.setattr(lh.acervo_sdoe, "processar_mes", processar_mes)
         monkeypatch.setattr(lh.acervo_sdoe, "abrir_acervo", lambda cfg: object())
@@ -400,6 +400,7 @@ def test_mes_do_acervo_so_baixa_e_faz_ocr(cfg, monkeypatch):
     assert r.chamadas == []  # nada de captura do S3, separação, lote ou limpeza
     resumo = lh.resumo_do_mes(mes)
     assert "acervo digitalizado, 1 dia(s), 32 página(s)" in resumo and "2 decreto(s)" in resumo
+    assert "CNPJ/CACEPE 8 confere(m) e 2 corrigido(s), 1 a revisar" in resumo
     assert "nada vai para a base | ok" in resumo
 
 

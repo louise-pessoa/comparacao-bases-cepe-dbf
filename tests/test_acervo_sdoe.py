@@ -4,12 +4,13 @@ são das respostas reais de novembro de 1999 (teste de 10/12/2026)."""
 from __future__ import annotations
 
 import argparse
+import re
 
 import pytest
 
 from acervo_sdoe import (
     Acervo, Caderno, ErroAcervo, _mes, cadernos_do_dia, campos_do_formulario, decretos_no_texto, dias_do_mes,
-    imagem_da_resposta,
+    imagem_confere, imagem_da_resposta, processar_mes,
 )
 
 ARVORE = """
@@ -100,3 +101,187 @@ def test_mes_fora_do_periodo_do_acervo(mes):
 @pytest.mark.parametrize("mes", ["1916-01", "1990-06", "2003-12"])
 def test_mes_do_acervo(mes):
     assert _mes(mes) == mes
+
+
+def test_imagem_confere_pagina_e_tamanho_original():
+    caminho = "cache/1/I0001990-2-0-002013-001651-002013-001651.JPG"
+    assert imagem_confere(caminho, 1990, (1651, 2013))
+    assert not imagem_confere(caminho, 1991, (1651, 2013))  # o acervo devolveu outra página
+    assert not imagem_confere("cache/1/I0001990-2-0-001517-001244-002013-001651.JPG", 1990, (1651, 2013))
+
+
+# ----------------------------------------------------------------------------
+# Download com o formulário do dia (rede falsa)
+# ----------------------------------------------------------------------------
+
+
+class AcervoDeRede(Acervo):
+    """Imita o visualizador: o GET traz o formulário da página da URL; o POST do Timer1 devolve a
+    imagem no tamanho de HiddenSize (reduzida no da janela). `trocar_pagina`: a resposta do
+    formulário reaproveitado traz a página errada."""
+
+    ORIGINAL = "1651x2013"
+
+    def __init__(self, trocar_pagina: bool = False) -> None:
+        super().__init__(pausa=0)
+        self.gets: list[str] = []
+        self.trocar_pagina = trocar_pagina
+
+    def _texto(self, url, dados=None):
+        if dados is None:
+            self.gets.append(url)
+            pagina = re.search(r"pagfis=(\d+)", url).group(1)
+            return (f'<input type="hidden" name="__VIEWSTATE" value="v" />'
+                    f'<input type="hidden" name="hPagFis" id="hPagFis" value="{pagina}" />')
+        pagina = int(dados["hPagFis"])
+        if self.trocar_pagina and str(pagina) not in url:
+            pagina += 1
+        tamanho = "002013-001651" if dados["HiddenSize"] == self.ORIGINAL else "000620-000508"
+        return f"|cache/7/I{pagina:07d}-2-0-{tamanho}-002013-001651.JPG|"
+
+    def _abrir(self, url, dados=None):
+        assert "/docreader/cache/7/" in url
+        return b"\xff\xd8" + url.encode()
+
+
+def test_baixar_o_dia_com_um_formulario(tmp_path):
+    acervo = AcervoDeRede()
+    for pagina in (1969, 1970, 1971):
+        acervo.baixar_pagina("1999-11", 30, pagina, tmp_path / f"p{pagina}.jpg")
+        assert b"I%07d-2-0-002013-001651" % pagina in (tmp_path / f"p{pagina}.jpg").read_bytes()
+    # A primeira página abre o formulário duas vezes (janela e original); as outras, nenhuma.
+    assert len(acervo.gets) == 2 and all("pagfis=1969" in g for g in acervo.gets)
+    acervo.baixar_pagina("1999-11", 26, 1729, tmp_path / "p1729.jpg")  # outro dia: formulário novo
+    assert len(acervo.gets) == 4
+
+
+def test_formulario_que_devolve_outra_pagina_e_trocado(tmp_path):
+    acervo = AcervoDeRede(trocar_pagina=True)
+    acervo.baixar_pagina("1999-11", 30, 1969, tmp_path / "p1969.jpg")
+    acervo.baixar_pagina("1999-11", 30, 1970, tmp_path / "p1970.jpg")
+    assert b"I0001970-" in (tmp_path / "p1970.jpg").read_bytes()  # não gravou a 1971 no lugar
+    assert len(acervo.gets) == 4  # a 1970 foi aberta do zero
+
+
+# ----------------------------------------------------------------------------
+# Um mês com OCR (acervo e OCR falsos)
+# ----------------------------------------------------------------------------
+
+
+def _pdf(texto: str) -> bytes:
+    import pymupdf
+
+    documento = pymupdf.open()
+    documento.new_page(width=200, height=240).insert_text((10, 20), texto, render_mode=3)  # invisível, como o do Tesseract
+    return documento.tobytes()
+
+
+def _jpeg() -> bytes:
+    import io
+
+    from PIL import Image
+
+    saida = io.BytesIO()
+    Image.new("L", (40, 48), 230).save(saida, "JPEG")
+    return saida.getvalue()
+
+
+class AcervoDoMes(Acervo):
+    """Dois dias (29 e 30), três páginas cada; `falhar_em`: página cujo download falha."""
+
+    PRIMEIRA = {29: 1900, 30: 1969}
+
+    def __init__(self, falhar_em: int | None = None) -> None:
+        super().__init__(pausa=0)
+        self.falhar_em = falhar_em
+        self.baixadas: list[int] = []
+
+    def dias(self, mes):
+        return [29, 30]
+
+    def cadernos(self, mes, dia):
+        p = self.PRIMEIRA[dia]
+        return f"1999/11/{dia}", [Caderno("PODER EXECUTIVO", "LXXVI", p, p + 2), Caderno("PODER LEGISLATIVO", "LXXVI", p + 3, None)]
+
+    def baixar_pagina(self, mes, dia, pagina, destino):
+        if pagina == self.falhar_em:
+            raise ErroAcervo(f"página {pagina}: a resposta não traz a imagem da página")
+        self.baixadas.append(pagina)
+        destino.write_bytes(_jpeg())
+
+
+class LeitorFalso:
+    """A página do meio de cada dia tem um decreto com um CNPJ que o OCR da página lê errado."""
+
+    def __init__(self) -> None:
+        self.fase_1_lidas: list[int] = []
+        self.fase_2_lidas: list[int] = []
+
+    def fase_1(self, caminho, pagina):
+        from ferramentas.acervo_ocr import LeituraDaPagina, Linha
+
+        self.fase_1_lidas.append(pagina)
+        textos = ["texto corrido"]
+        if pagina in (1901, 1970):
+            textos = [f"DECRETO Nº {pagina + 20000}, DE 29 DE NOVEMBRO DE 1999.",
+                      "Art. 1º Fica concedido à empresa X, CNPJ nº 03.095.118/0001-38, o estímulo"]
+        linhas = tuple(Linha(i, 100, 100 + 30 * i, 900, 120 + 30 * i, t) for i, t in enumerate(textos))
+        texto = "\n".join(textos)
+        return LeituraDaPagina(pagina, _pdf(texto), texto, linhas, 2000, caminho)
+
+    def fase_2(self, caminho, linhas):
+        self.fase_2_lidas.append(int(caminho.stem[1:]))
+        return {linha.ordem: ["CNPJ nº 03.095.118/0001-39"] * 6 for linha in linhas}
+
+
+def test_mes_com_ocr_em_paralelo_e_reaproveitado(tmp_path):
+    from ferramentas.acervo_ocr import gravar_csv_do_mes
+
+    acervo, leitor = AcervoDoMes(), LeitorFalso()
+    resultado = processar_mes(acervo, "1999-11", tmp_path, leitor=leitor)
+    assert resultado.dias == ["1999/11/29", "1999/11/30"] and (resultado.paginas, resultado.baixadas) == (6, 6)
+    assert sorted(leitor.fase_1_lidas) == [1900, 1901, 1902, 1969, 1970, 1971]
+    assert sorted(leitor.fase_2_lidas) == [1901, 1970]  # a seguinte não tem número para reler
+    assert resultado.decretos == {"1999/11/29": ["21901"], "1999/11/30": ["21970"]}
+    assert (resultado.conferidos, resultado.corrigidos, resultado.a_revisar) == (0, 2, 0)
+    for nome in ("19991129_PoderExecutivo", "19991130_PoderExecutivo"):
+        assert {(tmp_path / f"{nome}{fim}").exists() for fim in (".pdf", ".txt", ".conferencia.json")} == {True}
+    csv = (tmp_path / "conferencia.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert resultado.conferencia == tmp_path / "conferencia.csv" and len(csv) == 3
+    assert csv[1].startswith("1999/11/29;1901;21901;CNPJ;03.095.118/0001-38;03.095.118/0001-39;corrigido")
+    import pymupdf
+
+    with pymupdf.open(tmp_path / "19991130_PoderExecutivo.pdf") as pdf:
+        assert pdf.page_count == 3 and "DECRETO" in pdf[1].get_text()  # as páginas na ordem
+        assert [img[-1] for img in pdf[1].get_images()] == ["DCTDecode"]  # o JPEG original, sem recomprimir
+
+    # De novo: nada a baixar nem a ler; o resultado é o mesmo.
+    leitor2 = LeitorFalso()
+    de_novo = processar_mes(acervo, "1999-11", tmp_path, leitor=leitor2)
+    assert (de_novo.baixadas, leitor2.fase_1_lidas, de_novo.corrigidos) == (0, [], 2)
+    assert gravar_csv_do_mes(tmp_path, tmp_path / "outro.csv") == 0
+
+
+def test_pagina_ja_baixada_no_meio_do_dia_fica_na_ordem(tmp_path):
+    pasta = tmp_path / "19991130_PoderExecutivo"
+    pasta.mkdir()
+    (pasta / "p1970.jpg").write_bytes(_jpeg())  # a do meio já estava lá
+    leitor = LeitorFalso()
+    processar_mes(AcervoDoMes(), "1999-11", tmp_path, dias=[30], leitor=leitor)
+    import pymupdf
+
+    with pymupdf.open(tmp_path / "19991130_PoderExecutivo.pdf") as pdf:
+        assert "DECRETO" in pdf[1].get_text() and "DECRETO" not in pdf[0].get_text()
+
+
+def test_erro_no_meio_do_mes_termina_o_ocr_dos_dias_ja_baixados(tmp_path):
+    leitor = LeitorFalso()
+    with pytest.raises(ErroAcervo, match="1970"):
+        processar_mes(AcervoDoMes(falhar_em=1970), "1999-11", tmp_path, leitor=leitor)
+    assert (tmp_path / "19991129_PoderExecutivo.conferencia.json").exists()
+    assert not (tmp_path / "19991130_PoderExecutivo.pdf").exists()
+
+
+def test_mes_sem_ocr_nao_le_nada(tmp_path):
+    resultado = processar_mes(AcervoDoMes(), "1999-11", tmp_path, ocr=False, leitor=LeitorFalso())
+    assert resultado.baixadas == 6 and resultado.conferencia is None and not list(tmp_path.glob("*.pdf"))

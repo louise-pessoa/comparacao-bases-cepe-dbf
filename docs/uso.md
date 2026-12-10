@@ -203,8 +203,9 @@ Também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O 
 para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de 10/12/2026): o
 acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do acervo (sem
 PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
-"Ferramentas"): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia, o resumo mostra os
-decretos achados e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês
+"Ferramentas"): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv`
+(os CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos
+números estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês
 ou se o Tesseract não estiver instalado. Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
@@ -536,11 +537,22 @@ python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Pod
   faz todos os dias que o acervo tem no mês, que podem não ser todos os do mês (novembro de 1999 tem 18). Cada página
   é um JPEG de cerca de 140 dpi, gravado em `dados/acervo_sdoe/AAAA-MM/AAAAMMDD_PoderExecutivo/` (`--saida` muda);
   página já baixada não é baixada de novo, e há uma pausa entre páginas (`--pausa`, padrão 2 s). Com `--ocr`, gera
-  `AAAAMMDD_PoderExecutivo.pdf` (a imagem com o texto do Tesseract por cima, pesquisável) e o `.txt`, e mostra os
-  números dos títulos de decreto achados. Usa o proxy, o SSL e o Tesseract do `.env`. Um dia de 32 páginas leva uns
-  2 minutos para baixar e 1 minuto de OCR (4 núcleos).
-  **Não grava nada na base e não serve ao lote.** No teste com 30/11/1999, o texto corrido saiu quase todo certo (a
-  imagem é ampliada 2x antes do OCR), mas os números não: no decreto do PRODEPE da DESTAK, o CNPJ, os códigos NBM e as
-  quantidades saíram com dígitos trocados. Use o resultado para achar os decretos (o PDF pesquisável e a lista de
-  números) e confira tudo na imagem antes de levar qualquer coisa para a base. O layout desses anos (jornal em
+  `AAAAMMDD_PoderExecutivo.pdf` (a imagem com o texto do Tesseract por cima, pesquisável) e o `.txt`, mostra os
+  números dos títulos de decreto achados e confere os CNPJs e CACEPEs dos decretos (abaixo). Usa o proxy, o SSL e o
+  Tesseract do `.env`. O OCR de cada página roda enquanto as seguintes são baixadas, e cada dia usa um só formulário
+  do visualizador (as páginas depois da primeira saem com um pedido a menos): um dia de 32 páginas leva uns
+  2 minutos, download e OCR juntos (4 núcleos; antes eram uns 3). Rodar de novo reaproveita o OCR do dia. O PDF
+  do dia leva o JPEG original de cada página com o texto por cima: uns 25 MB por dia de 32 páginas (antes, com a
+  imagem ampliada embutida, eram uns 130 MB). Dia feito com a versão anterior é refeito uma vez (falta a conferência).
+  **Conferência dos números (decisão de 10/12/2026):** nas páginas com título de decreto e na seguinte, cada linha com
+  CNPJ ou CACEPE é recortada e relida 6 vezes (ampliações e tratamentos diferentes), e cada número é decidido pelo
+  dígito verificador: `confere` (o OCR da página leu certo), `corrigido` (só uma das leituras passa no verificador; a
+  linha diz o que o OCR da página tinha lido) ou `revisar` (nenhuma passa, ou passam duas diferentes, ou o CACEPE —
+  que tem um só dígito verificador — passa numa leitura só). O decreto cujo texto chega ao pé da página também vai
+  para `revisar`: o carimbo de autenticação da CEPE (2005) foi impresso por cima das últimas linhas. Tudo fica no
+  `conferencia.csv` da pasta (abre no Excel; filtre a coluna `situacao`). Em 30/11/1999, os 10 números dos decretos
+  do PRODEPE saíram certos (8 confere e 2 corrigidos, conferidos na imagem) e 1 decreto foi para revisar pelo carimbo.
+  **Não grava nada na base e não serve ao lote.** O texto corrido sai quase todo certo (a imagem é ampliada 2x antes
+  do OCR), mas os outros números (códigos NBM, quantidades) continuam saindo com dígitos trocados e não têm
+  verificador: confira-os na imagem antes de levar qualquer coisa para a base. O layout desses anos (jornal em
   colunas, capa com notícias) também não passa pelo separador do lote.

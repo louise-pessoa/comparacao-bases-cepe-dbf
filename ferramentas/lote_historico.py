@@ -386,7 +386,8 @@ def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bo
 
 def rodar_mes_do_acervo(cfg: Configuracao, mes: Mes, pasta: Path) -> Mes:
     """Mês antes de 2004: baixa do acervo digitalizado as páginas do Poder Executivo de cada dia
-    e faz o OCR (PDF pesquisável e .txt por dia, em `pasta`). Nada vai para a base, com ou sem
+    e faz o OCR (PDF pesquisável, .txt e conferência dos CNPJs/CACEPEs por dia e o conferencia.csv,
+    em `pasta`). Nada vai para a base, com ou sem
     --executar: o OCR dessas páginas troca dígitos (CNPJ, NBM, quantidades) e o layout não passa
     pelo separador. O resumo mostra os decretos achados, para conferência na imagem."""
     log.info("Mês sem PDF no site: páginas escaneadas do acervo digitalizado, com OCR. Nada deste mês "
@@ -410,6 +411,7 @@ def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
         estado = f"PAROU: {mes.parada}" if mes.parada else "ok"
         return (f"{mes.nome}: acervo digitalizado, {len(a.dias)} dia(s), {a.paginas} página(s) "
                 f"({a.baixadas} baixada(s) agora), {a.total_de_decretos} decreto(s) achados pelo OCR, "
+                f"CNPJ/CACEPE {a.conferidos} confere(m) e {a.corrigidos} corrigido(s), {a.a_revisar} a revisar, "
                 f"nada vai para a base | {estado}")
     s = mes.resumo_gravacao or mes.resumo_separacao
     situacoes = s.situacoes if s else Counter()
@@ -522,8 +524,10 @@ def _resumo_final(feitos: list[Mes], executado: bool, manter_cadernos: bool) -> 
     if do_acervo:
         saida.linha_em_branco(log)
         log.info("Meses do acervo digitalizado (%s): o PDF pesquisável e o .txt de cada dia estão em "
-                 "dados\\historico\\AAAA\\AAAA-MM. Os números do OCR (CNPJ, NBM, quantidades) erram: "
-                 "confira na imagem antes de levar um decreto para a base.", ", ".join(m.nome for m in do_acervo))
+                 "dados\\historico\\AAAA\\AAAA-MM. Os CNPJs e CACEPEs dos decretos foram conferidos pelo dígito "
+                 "verificador: veja o conferencia.csv da pasta (coluna situacao = revisar). Os outros números do "
+                 "OCR (NBM, quantidades) não têm como ser conferidos assim: confira na imagem antes de levar um "
+                 "decreto para a base.", ", ".join(m.nome for m in do_acervo))
     if feitos and feitos[-1].parada:
         saida.linha_em_branco(log)
         log.error("Parou em %s. Resolva e rode de novo a partir de --de %s.", feitos[-1].nome, feitos[-1].nome)
