@@ -168,14 +168,6 @@ def test_formulario_que_devolve_outra_pagina_e_trocado(tmp_path):
 # ----------------------------------------------------------------------------
 
 
-def _pdf(texto: str) -> bytes:
-    import pymupdf
-
-    documento = pymupdf.open()
-    documento.new_page(width=200, height=240).insert_text((10, 20), texto, render_mode=3)  # invisível, como o do Tesseract
-    return documento.tobytes()
-
-
 def _jpeg() -> bytes:
     import io
 
@@ -218,7 +210,7 @@ class LeitorFalso:
         self.fase_2_lidas: list[int] = []
 
     def fase_1(self, caminho, pagina):
-        from ferramentas.acervo_ocr import LeituraDaPagina, Linha
+        from ferramentas.acervo_ocr import LeituraDaPagina, Linha, Palavra
 
         self.fase_1_lidas.append(pagina)
         textos = ["texto corrido"]
@@ -227,7 +219,8 @@ class LeitorFalso:
                       "Art. 1º Fica concedido à empresa X, CNPJ nº 03.095.118/0001-38, o estímulo"]
         linhas = tuple(Linha(i, 100, 100 + 30 * i, 900, 120 + 30 * i, t) for i, t in enumerate(textos))
         texto = "\n".join(textos)
-        return LeituraDaPagina(pagina, _pdf(texto), texto, linhas, 2000, caminho)
+        palavras = tuple(Palavra(lin.x0, lin.y0, lin.x1, lin.y1, lin.texto) for lin in linhas)
+        return LeituraDaPagina(pagina, texto, linhas, 2000, 1600, caminho, palavras)
 
     def fase_2(self, caminho, linhas):
         self.fase_2_lidas.append(int(caminho.stem[1:]))

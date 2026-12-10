@@ -1,11 +1,14 @@
 """OCR das páginas do acervo digitalizado (ferramentas/acervo_sdoe.py) em duas fases e conferência
 dos números que trazem dígito verificador (CNPJ e CACEPE).
 
-Fase 1 (toda página, uma chamada do Tesseract): a página ampliada 2x vira a camada de texto
-invisível (PDF só com o texto) e o TSV com o texto e a posição de cada linha. O PDF do dia é o
-JPEG original de cada página com essa camada por cima: ~0,75 MB por página (embutir a imagem
-ampliada, como antes, dava ~4 MB). O PyMuPDF não pode rodar em várias threads ao mesmo tempo:
-as threads do OCR só chamam o Tesseract, e o PDF é montado sob `TRAVA_DO_PYMUPDF`.
+Fase 1 (toda página, uma chamada do Tesseract): a página ampliada 2x vira o TSV, com o texto e
+a posição de cada palavra. O PDF do dia é o JPEG original de cada página com o texto invisível
+por cima, palavra por palavra na posição do TSV (pesquisável): ~0,75 MB por página (embutir a
+imagem ampliada, como antes, dava ~4 MB). O PDF não vem do Tesseract: a saída em PDF dele
+precisa de arquivos (configs/pdf, pdf.ttf) que a pasta de idiomas própria (OCR_TESSDATA, só com
+o por.traineddata) não tem, e sem eles ele não grava o PDF e não dá erro (visto no Windows em
+11/12/2026). O PyMuPDF não pode rodar em várias threads ao mesmo tempo: as threads do OCR só
+chamam o Tesseract, e o PDF é montado sob `TRAVA_DO_PYMUPDF`.
 
 Fase 2 (só nas páginas com título de decreto e na página seguinte): cada linha que traz um CNPJ
 ou um CACEPE (ou o rótulo deles) é recortada da imagem e relida em `VARIANTES` (ampliações e
@@ -209,16 +212,28 @@ class Linha:
 
 
 @dataclass(frozen=True)
+class Palavra:
+    """Uma palavra do OCR com a caixa em pixels da imagem original."""
+
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    texto: str
+
+
+@dataclass(frozen=True)
 class LeituraDaPagina:
-    """Fase 1 de uma página: a camada de texto (PDF de uma página, sem a imagem), o texto, as
-    linhas e a imagem original (o JPEG e a altura dele em pixels)."""
+    """Fase 1 de uma página: o texto, as linhas, as palavras e a imagem original (o JPEG e o
+    tamanho dele em pixels)."""
 
     pagina: int
-    pdf: bytes
     texto: str
     linhas: tuple[Linha, ...]
     altura: int
+    largura: int = 0
     imagem: Path | None = None
+    palavras: tuple[Palavra, ...] = ()
 
 
 def texto_do_tsv(tsv: str) -> str:
@@ -233,6 +248,20 @@ def texto_do_tsv(tsv: str) -> str:
             for coluna in colunas:
                 dados[coluna].append(registro[coluna] or "")
     return ocr.montar_texto(dados)[0]
+
+
+def palavras_do_tsv(tsv: str, escala: float = 1.0) -> tuple[Palavra, ...]:
+    """As palavras do TSV do Tesseract, na ordem dele, com a caixa dividida por `escala`."""
+    palavras = []
+    for registro in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
+        texto = (registro.get("text") or "").strip()
+        if registro.get("level") != "5" or not texto:
+            continue
+        x, y = int(registro["left"]), int(registro["top"])
+        largura, altura = int(registro["width"]), int(registro["height"])
+        palavras.append(Palavra(round(x / escala), round(y / escala), round((x + largura) / escala),
+                                round((y + altura) / escala), texto))
+    return tuple(palavras)
 
 
 def linhas_do_tsv(tsv: str, escala: float = 1.0) -> tuple[Linha, ...]:
@@ -306,15 +335,16 @@ class LeitorDoAcervo:
             entrada, base = Path(pasta) / "pagina.png", Path(pasta) / "saida"
             ampliada.save(entrada)
             try:
+                # Como o image_to_data do pytesseract: só o TSV, sem arquivo de configuração.
                 self._pytesseract.pytesseract.run_tesseract(
-                    str(entrada), str(base), "pdf", self.idioma,
-                    config=f"--dpi {DPI_DO_ACERVO * AMPLIACAO} -c textonly_pdf=1 -c tessedit_create_tsv=1",
+                    str(entrada), str(base), "tsv", self.idioma,
+                    config=f"--dpi {DPI_DO_ACERVO * AMPLIACAO} -c tessedit_create_tsv=1",
                     timeout=TIMEOUT_POR_CHAMADA)
-                pdf = base.with_suffix(".pdf").read_bytes()
                 tsv = base.with_suffix(".tsv").read_text(encoding="utf-8")
             except (OSError, RuntimeError, self._pytesseract.TesseractError) as erro:
                 raise ErroOcrDoAcervo(f"página {pagina}: o Tesseract falhou ({erro})") from erro
-        return LeituraDaPagina(pagina, pdf, texto_do_tsv(tsv), linhas_do_tsv(tsv, AMPLIACAO), cinza.height, caminho)
+        return LeituraDaPagina(pagina, texto_do_tsv(tsv), linhas_do_tsv(tsv, AMPLIACAO), cinza.height, cinza.width,
+                               caminho, palavras_do_tsv(tsv, AMPLIACAO))
 
     def fase_2(self, caminho: Path, linhas: list[Linha]) -> dict[int, list[str]]:
         """Ordem da linha -> o texto de cada releitura dela (uma por variante)."""
@@ -571,18 +601,28 @@ def conferir_dia(data: str, leituras: list[LeituraDaPagina],
 
 
 def montar_pdf(leituras: list[LeituraDaPagina], destino_pdf: Path, destino_txt: Path) -> str:
-    """O PDF pesquisável do dia (cada página: o JPEG original, sem recomprimir, e a camada de
-    texto da fase 1 por cima) e o .txt; devolve o texto."""
+    """O PDF pesquisável do dia (cada página: o JPEG original, sem recomprimir, e as palavras da
+    fase 1 em texto invisível por cima, cada uma do tamanho da caixa dela) e o .txt; devolve o
+    texto."""
     import pymupdf
 
+    escala = 72 / DPI_DO_ACERVO  # pixel -> ponto
     parcial = destino_pdf.with_name(destino_pdf.name + ".part")
     with TRAVA_DO_PYMUPDF, pymupdf.open() as documento:
+        fonte = pymupdf.Font("helv")
         for leitura in leituras:
-            with pymupdf.open(stream=leitura.pdf, filetype="pdf") as camada:
-                pagina = documento.new_page(width=camada[0].rect.width, height=camada[0].rect.height)
-                if leitura.imagem is not None:
-                    pagina.insert_image(pagina.rect, filename=str(leitura.imagem))
-                pagina.show_pdf_page(pagina.rect, camada, 0)
+            pagina = documento.new_page(width=leitura.largura * escala, height=leitura.altura * escala)
+            if leitura.imagem is not None:
+                pagina.insert_image(pagina.rect, filename=str(leitura.imagem))
+            escrita = pymupdf.TextWriter(pagina.rect)
+            for palavra in leitura.palavras:
+                largura_unitaria = fonte.text_length(palavra.texto, fontsize=1)
+                if largura_unitaria <= 0:
+                    continue
+                # Tamanho que ocupa a largura da caixa: a busca marca a palavra no lugar certo.
+                tamanho = (palavra.x1 - palavra.x0) * escala / largura_unitaria
+                escrita.append((palavra.x0 * escala, palavra.y1 * escala), palavra.texto, font=fonte, fontsize=tamanho)
+            escrita.write_text(pagina, render_mode=3)  # 3: invisível
         documento.save(parcial, garbage=3, deflate=True)
     parcial.replace(destino_pdf)
     texto = "\n\f".join(leitura.texto for leitura in leituras)

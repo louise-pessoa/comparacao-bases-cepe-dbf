@@ -102,7 +102,7 @@ def pagina(numero: int, textos: list[str], carimbo: bool = True, ate_o_pe: bool 
     if carimbo:
         linhas += [Linha(len(linhas) + k, 100, 1910 + 40 * k, 1600, 1945 + 40 * k, t)
                    for k, t in enumerate(CARIMBO_DA_CEPE)]
-    return LeituraDaPagina(numero, b"", "\n".join(linha.texto for linha in linhas), tuple(linhas), ALTURA)
+    return LeituraDaPagina(numero, "\n".join(linha.texto for linha in linhas), tuple(linhas), ALTURA)
 
 
 DECRETO = [
@@ -238,3 +238,29 @@ def test_sem_tesseract_diz_o_que_fazer(monkeypatch, ativo):
             ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)):
         pass
     assert "--verificar-ocr" in str(erro.value) and "OCR_ATIVO=auto" in str(erro.value)
+
+
+def test_pdf_do_dia_com_o_jpeg_original_e_o_texto_pesquisavel(tmp_path):
+    import pymupdf
+    from PIL import Image
+
+    jpeg = tmp_path / "p1990.jpg"
+    Image.new("L", (1651, 2013), 235).save(jpeg, "JPEG")
+    palavras = (ao.Palavra(100, 200, 300, 230, "DECRETO"), ao.Palavra(320, 200, 380, 230, "Nº"),
+                ao.Palavra(400, 200, 560, 230, "21.884,"))
+    leitura = LeituraDaPagina(1990, "DECRETO Nº 21.884,\n", (), 2013, 1651, jpeg, palavras)
+    texto = ao.montar_pdf([leitura, leitura], tmp_path / "dia.pdf", tmp_path / "dia.txt")
+    assert texto == "DECRETO Nº 21.884,\n\n\fDECRETO Nº 21.884,\n" == (tmp_path / "dia.txt").read_text(encoding="utf-8")
+    with pymupdf.open(tmp_path / "dia.pdf") as pdf:
+        pagina = pdf[0]
+        assert pdf.page_count == 2 and round(pagina.rect.width) == 849  # 1651 px a 140 dpi
+        assert [img[-1] for img in pagina.get_images()] == ["DCTDecode"]  # o JPEG, sem recomprimir
+        assert "DECRETO Nº 21.884," in pagina.get_text()
+        [achado] = pagina.search_for("21.884")
+        assert abs(achado.x0 - 400 * 72 / 140) < 3  # no lugar da palavra na imagem
+
+
+def test_palavras_do_tsv():
+    cabecalho = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+    tsv = cabecalho + "4\t1\t1\t1\t1\t0\t0\t0\t9\t9\t-1\t\n5\t1\t1\t1\t1\t1\t200\t400\t160\t60\t96\tDECRETO\n"
+    assert ao.palavras_do_tsv(tsv, escala=2) == (ao.Palavra(100, 200, 180, 230, "DECRETO"),)
