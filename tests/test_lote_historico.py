@@ -367,3 +367,57 @@ def test_conflito_de_manifesto_mostra_os_campos_diferentes(tmp_path):
     texto = "\n".join(juncao.conflitos)
     assert "baixado_em (1)" in texto and "url (1)" in texto
     assert "baixado_em: pasta solta 2026-11-17 | pasta do ano 2026-11-10" in texto
+
+
+# Antes de 2004 a fonte é o acervo digitalizado (decisão de 10/12/2026: a fonte sai do mês).
+def test_fonte_pelo_mes():
+    assert lh.Mes(date(2003, 12, 1)).fonte == "acervo"
+    assert lh.Mes(date(1999, 1, 1)).fonte == "acervo"
+    assert lh.Mes(date(2004, 1, 1)).fonte == "s3"
+
+
+class AcervoFalso:
+    def __init__(self, monkeypatch, dias=("1999/11/30",), erro=None):
+        self.chamadas: list[str] = []
+
+        def processar_mes(acervo, mes, saida, *, cfg_ocr=None, registro=None, **_):
+            self.chamadas.append(f"acervo {mes} em {saida.as_posix()}")
+            if erro:
+                raise lh.acervo_sdoe.ErroAcervo(erro)
+            return lh.acervo_sdoe.ResultadoDoMes(
+                dias=list(dias), paginas=32 * len(dias), baixadas=32 * len(dias),
+                decretos={d: ["21.878", "21.879"] for d in dias})
+
+        monkeypatch.setattr(lh.acervo_sdoe, "processar_mes", processar_mes)
+        monkeypatch.setattr(lh.acervo_sdoe, "abrir_acervo", lambda cfg: object())
+
+
+def test_mes_do_acervo_so_baixa_e_faz_ocr(cfg, monkeypatch):
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    mes = lh.rodar_mes(cfg, lh.Mes(date(1999, 11, 1)), executar_de_verdade=True)
+    assert not mes.parada
+    assert a.chamadas == ["acervo 1999-11 em dados/historico/1999/1999-11"]
+    assert r.chamadas == []  # nada de captura do S3, separação, lote ou limpeza
+    resumo = lh.resumo_do_mes(mes)
+    assert "acervo digitalizado, 1 dia(s), 32 página(s)" in resumo and "2 decreto(s)" in resumo
+    assert "nada vai para a base | ok" in resumo
+
+
+@pytest.mark.parametrize(("ajustes", "trecho"), [
+    ({"dias": ()}, "não tem o Poder Executivo"),
+    ({"erro": "Tesseract não encontrado"}, "acervo digitalizado: Tesseract não encontrado"),
+])
+def test_mes_do_acervo_com_problema_para(cfg, monkeypatch, ajustes, trecho):
+    AcervoFalso(monkeypatch, **ajustes)
+    mes = lh.rodar_mes(cfg, lh.Mes(date(1999, 11, 1)), executar_de_verdade=False)
+    assert trecho in mes.parada and "PAROU" in lh.resumo_do_mes(mes)
+
+
+def test_main_do_acervo_ao_s3_sem_escolher_a_fonte(cfg, monkeypatch, capsys):
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2003-12", "--ate", "2004-01"]) == 0
+    assert a.chamadas == ["acervo 2003-12 em dados/historico/2003/2003-12"]
+    assert [c for c in r.chamadas if c.startswith("baixar")] == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
+    saida = capsys.readouterr().out
+    assert "MÊS 2003-12 (fonte acervo)" in saida and "Meses do acervo digitalizado (2003-12)" in saida

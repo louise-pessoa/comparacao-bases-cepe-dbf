@@ -108,8 +108,8 @@ nenhum decreto chega duas vezes.
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
   manifesto). Antes de 2020 há problemas de leitura: [`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite).
 - **Antes de 2004 não há PDF:** o S3 só tem cadernos a partir de 01/01/2004 (conferido em 10/12/2026: nenhum dia de
-  1999 a 2003). O `lote_historico` para nesses meses com "nenhum caderno no mês". As edições antigas estão só no acervo
-  digitalizado (páginas escaneadas, sem texto): ver `ferramentas.acervo_sdoe` em "Ferramentas".
+  1999 a 2003). As edições antigas estão só no acervo digitalizado (páginas escaneadas, sem texto), que o
+  `lote_historico` usa sozinho nesses meses: ver `ferramentas.acervo_sdoe` em "Ferramentas".
 - **Caderno republicado no mesmo endereço** não é baixado de novo, porque o manifesto só guarda o que já veio. Para
   rebaixar, apague a entrada dele no manifesto.
 
@@ -196,8 +196,12 @@ Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 
 Também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir duplicata" não
-para a sequência: fica para o `--conferir`, no fim. A fonte é escolhida sozinha (`s3` até maio de 2026, o site atual
-depois). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
+para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de 10/12/2026): o
+acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do acervo (sem
+PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
+"Ferramentas"): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia, o resumo mostra os
+decretos achados e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês
+ou se o Tesseract não estiver instalado. Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
 Sem `--executar`, cada mês é baixado, separado e simulado, e `dados\pendentes` é esvaziado no fim do mês. Como nada é
@@ -522,7 +526,8 @@ python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Pod
   conferir à mão se é OCR ou texto diferente. `--max-pares N` para antes; sem `--parte`, faz as duas. O OCR fica no cache, então
   rodar de novo é rápido. Leva alguns segundos por página lida. Não apague os cadernos de 2010 e 2020 antes de rodar:
   são o material da calibração.
-- `acervo_sdoe` (experimental, decisão de 10/12/2026) baixa do acervo digitalizado da CEPE (`acervo.sdoe.com.br`) as
+- `acervo_sdoe` (experimental, decisão de 10/12/2026; o `lote_historico` o chama sozinho nos meses antes de 2004, com
+  OCR e em `dados\historico`) baixa do acervo digitalizado da CEPE (`acervo.sdoe.com.br`) as
   páginas de um caderno (padrão: Poder Executivo; `--caderno` muda) dos meses sem PDF no site (até 2003). Sem `--dia`,
   faz todos os dias que o acervo tem no mês, que podem não ser todos os do mês (novembro de 1999 tem 18). Cada página
   é um JPEG de cerca de 140 dpi, gravado em `dados/acervo_sdoe/AAAA-MM/AAAAMMDD_PoderExecutivo/` (`--saida` muda);

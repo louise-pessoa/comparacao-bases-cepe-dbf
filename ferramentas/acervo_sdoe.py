@@ -47,7 +47,7 @@ import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -313,6 +313,96 @@ def pdf_pesquisavel(paginas: list[Path], destino_pdf: Path, destino_txt: Path, c
 
 
 # ----------------------------------------------------------------------------
+# Um mês
+# ----------------------------------------------------------------------------
+
+
+@dataclass
+class ResultadoDoMes:
+    """O que se fez num mês do acervo (usado também pelo lote_historico)."""
+
+    dias: list[str] = field(default_factory=list)  # as datas processadas ("1999/11/30")
+    paginas: int = 0
+    baixadas: int = 0
+    decretos: dict[str, list[str]] = field(default_factory=dict)  # data -> números no OCR
+    avisos: list[str] = field(default_factory=list)
+
+    @property
+    def total_de_decretos(self) -> int:
+        return sum(len(n) for n in self.decretos.values())
+
+
+def _ocr_em_dia(pdf: Path, txt: Path, paginas: list[Path]) -> bool:
+    """O PDF pesquisável do dia já existe, com todas as páginas e mais novo que elas."""
+    import pymupdf
+
+    if not (pdf.exists() and txt.exists()):
+        return False
+    if pdf.stat().st_mtime < max(p.stat().st_mtime for p in paginas):
+        return False
+    try:
+        with pymupdf.open(pdf) as documento:
+            return documento.page_count == len(paginas)
+    except Exception:  # PDF quebrado: refaz
+        return False
+
+
+def processar_mes(
+    acervo: Acervo,
+    mes: str,
+    saida: Path,
+    *,
+    dias: list[int] | None = None,
+    caderno: str = CADERNO_PADRAO,
+    ocr: bool = True,
+    cfg_ocr=None,
+    registro: logging.Logger = log,
+) -> ResultadoDoMes:
+    """Baixa as páginas do `caderno` de cada dia do mês (ou só de `dias`) em `saida` e, com
+    `ocr`, gera o PDF pesquisável e o .txt de cada dia. Página já baixada não é baixada de
+    novo, e o OCR de um dia já feito é reaproveitado. Levanta ErroAcervo/OSError."""
+    resultado = ResultadoDoMes()
+    for dia in dias or acervo.dias(mes):
+        data, cadernos = acervo.cadernos(mes, dia)
+        escolhido = next((c for c in cadernos if c.nome.casefold() == caderno.casefold()), None)
+        if escolhido is None:
+            resultado.avisos.append(f"{data}: sem o caderno {caderno} (tem {', '.join(c.nome for c in cadernos)})")
+            registro.warning("%s", resultado.avisos[-1])
+            continue
+        if escolhido.ultima is None:
+            resultado.avisos.append(f"{data}: {escolhido.nome} é o último caderno do dia; o fim dele não aparece "
+                                    "no acervo, pulado")
+            registro.warning("%s", resultado.avisos[-1])
+            continue
+        nome = f"{data.replace('/', '')}_{escolhido.nome_de_arquivo}"
+        pasta = saida / nome
+        pasta.mkdir(parents=True, exist_ok=True)
+        paginas = [pasta / f"p{n:04d}.jpg" for n in range(escolhido.primeira, escolhido.ultima + 1)]
+        faltam = [p for p in paginas if not p.exists()]
+        registro.info("%s: %s, páginas %d a %d (%d a baixar)", data, escolhido.nome, escolhido.primeira,
+                      escolhido.ultima, len(faltam))
+        for caminho in faltam:
+            acervo.baixar_pagina(mes, dia, int(caminho.stem[1:]), caminho)
+            resultado.baixadas += 1
+            time.sleep(acervo.pausa)
+        resultado.dias.append(data)
+        resultado.paginas += len(paginas)
+        if ocr:
+            pdf, txt = saida / f"{nome}.pdf", saida / f"{nome}.txt"
+            if _ocr_em_dia(pdf, txt, paginas):
+                texto = txt.read_text(encoding="utf-8")
+            else:
+                if cfg_ocr is None:
+                    from dbf_cepe.config import ConfiguracaoOcr
+
+                    cfg_ocr = ConfiguracaoOcr()
+                texto = pdf_pesquisavel(paginas, pdf, txt, cfg_ocr)
+            resultado.decretos[data] = decretos_no_texto(texto)
+            registro.info("  OCR: %s.pdf; decretos no texto: %s", nome, ", ".join(resultado.decretos[data]) or "nenhum")
+    return resultado
+
+
+# ----------------------------------------------------------------------------
 # Linha de comando
 # ----------------------------------------------------------------------------
 
@@ -322,6 +412,16 @@ def _mes(texto: str) -> str:
         raise argparse.ArgumentTypeError(
             f"mês inválido: {texto!r} (use AAAA-MM até 2003-12; de 2004 em diante, o lote baixa os PDFs)")
     return texto
+
+
+def abrir_acervo(cfg, pausa: float = PAUSA_PADRAO) -> Acervo:
+    """Sessão com o acervo usando o proxy (HTTPS_PROXY, também "auto") e o SSL de `cfg`."""
+    from dbf_cepe import proxy
+
+    endereco = cfg.proxy_https
+    if endereco == proxy.VALOR_AUTOMATICO:
+        endereco = proxy.resolver_proxy(endereco, URL_DO_LEITOR)
+    return Acervo(endereco, cfg.ssl_estrito, max(pausa, 0.5))
 
 
 def _configuracao():
@@ -356,35 +456,13 @@ def main(argv: list[str] | None = None) -> int:
     acervo = Acervo(endereco_proxy, ssl_estrito, max(args.pausa, 0.5))
     saida = args.saida or Path("dados") / "acervo_sdoe" / args.mes
     try:
-        dias = args.dia or acervo.dias(args.mes)
-        for dia in dias:
-            data, cadernos = acervo.cadernos(args.mes, dia)
-            if args.listar:
+        if args.listar:
+            for dia in args.dia or acervo.dias(args.mes):
+                data, cadernos = acervo.cadernos(args.mes, dia)
                 log.info("%s: %s", data, "; ".join(
                     f"{c.nome} ({c.edicao}) p. {c.primeira}-{c.ultima or '?'}" for c in cadernos))
-                continue
-            caderno = next((c for c in cadernos if c.nome.casefold() == args.caderno.casefold()), None)
-            if caderno is None:
-                log.warning("%s: sem o caderno %s (tem %s)", data, args.caderno, ", ".join(c.nome for c in cadernos))
-                continue
-            if caderno.ultima is None:
-                log.warning("%s: %s é o último caderno do dia; o fim dele não aparece no acervo, pulado",
-                            data, caderno.nome)
-                continue
-            nome = f"{data.replace('/', '')}_{caderno.nome_de_arquivo}"
-            pasta = saida / nome
-            pasta.mkdir(parents=True, exist_ok=True)
-            paginas = [pasta / f"p{n:04d}.jpg" for n in range(caderno.primeira, caderno.ultima + 1)]
-            faltam = [p for p in paginas if not p.exists()]
-            log.info("%s: %s, páginas %d a %d (%d a baixar)", data, caderno.nome, caderno.primeira,
-                     caderno.ultima, len(faltam))
-            for caminho in faltam:
-                acervo.baixar_pagina(args.mes, dia, int(caminho.stem[1:]), caminho)
-                time.sleep(acervo.pausa)
-            if args.ocr:
-                texto = pdf_pesquisavel(paginas, saida / f"{nome}.pdf", saida / f"{nome}.txt", cfg_ocr)
-                decretos = decretos_no_texto(texto)
-                log.info("  OCR: %s.pdf; decretos no texto: %s", nome, ", ".join(decretos) or "nenhum")
+            return 0
+        processar_mes(acervo, args.mes, saida, dias=args.dia, caderno=args.caderno, ocr=args.ocr, cfg_ocr=cfg_ocr)
     except (ErroAcervo, OSError) as erro:
         log.error("ERRO: %s", erro)
         return 1

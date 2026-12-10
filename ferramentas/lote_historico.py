@@ -4,7 +4,10 @@ e para no primeiro sinal de problema.
 Para cada mês, em ordem cronológica, faz o mesmo que o passo a passo de docs/uso.md
 ("Lote histórico"):
 
-    1. baixa os cadernos em dados/historico/AAAA/AAAA-MM (--fonte s3 até 05/2026, resumo depois);
+    1. baixa os cadernos em dados/historico/AAAA/AAAA-MM. A fonte sai do mês, sem opção: os PDFs
+       do S3 de 01/2004 a 05/2026, o site atual depois. Antes de 2004 não há PDF: o mês vem do
+       acervo digitalizado (páginas escaneadas + OCR, ferramentas/acervo_sdoe.py) e fica só
+       nisso, sem gravar nada na base (os passos 2 a 6 não valem para ele);
     2. --separar --comparar (só lê);
     3. --separar --gravar (grava em dados/pendentes);
     4. lote simulado;
@@ -60,6 +63,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from dbf_cepe import captura, saida
+from ferramentas import acervo_sdoe
 from dbf_cepe.cli import _configurar_log, capturar
 from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
@@ -71,8 +75,14 @@ log = logging.getLogger("pipeline")
 
 PASTA_HISTORICO = Path("dados/historico")
 _MES_NO_FORMATO_ANTIGO = re.compile(r"^\d{4}-\d{2}$")
-# Até este mês (inclusive) o histórico vem do S3; depois, do site atual da CEPE.
+# A fonte de cada mês sai da data (decisão de 10/12/2026: quem roda não escolhe a fonte):
+#   - antes de PRIMEIRO_MES_DO_S3: o acervo digitalizado (ferramentas/acervo_sdoe.py), o único
+#     lugar com as edições antigas; páginas escaneadas, só baixadas e lidas por OCR;
+#   - até ULTIMO_MES_DO_S3 (inclusive): os PDFs do S3;
+#   - depois: o site atual da CEPE (resumo diário).
+PRIMEIRO_MES_DO_S3 = date(2004, 1, 1)  # conferido em 10/12/2026: nenhum caderno de 1999 a 2003 no S3
 ULTIMO_MES_DO_S3 = date(2026, 5, 1)
+FONTE_ACERVO = "acervo"
 SIMILARIDADE_MINIMA = 0.95
 
 
@@ -89,6 +99,7 @@ class Mes:
     lote: Counter[Destino] = field(default_factory=Counter)
     limpeza: limpeza_dos_cadernos.ResultadoLimpeza | None = None
     parada: str = ""  # motivo da parada; vazio = mês concluído
+    acervo: acervo_sdoe.ResultadoDoMes | None = None  # só nos meses do acervo digitalizado
 
     @property
     def nome(self) -> str:
@@ -101,6 +112,8 @@ class Mes:
 
     @property
     def fonte(self) -> str:
+        if self.inicio < PRIMEIRO_MES_DO_S3:
+            return FONTE_ACERVO
         return "s3" if self.inicio <= ULTIMO_MES_DO_S3 else "resumo"
 
 
@@ -330,6 +343,8 @@ def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bo
     pasta = pasta_do_mes(mes.nome)
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"MÊS {mes.nome} (fonte {mes.fonte})", "="), extra={"estrutura": True, "chave": mes.nome})
+    if mes.fonte == FONTE_ACERVO:
+        return rodar_mes_do_acervo(cfg, mes, pasta)
 
     downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte)
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
@@ -372,7 +387,33 @@ def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bo
     return mes
 
 
+def rodar_mes_do_acervo(cfg: Configuracao, mes: Mes, pasta: Path) -> Mes:
+    """Mês antes de 2004: baixa do acervo digitalizado as páginas do Poder Executivo de cada dia
+    e faz o OCR (PDF pesquisável e .txt por dia, em `pasta`). Nada vai para a base, com ou sem
+    --executar: o OCR dessas páginas troca dígitos (CNPJ, NBM, quantidades) e o layout não passa
+    pelo separador. O resumo mostra os decretos achados, para conferência na imagem."""
+    log.info("Mês sem PDF no site: páginas escaneadas do acervo digitalizado, com OCR. Nada deste mês "
+             "vai para a base; os decretos achados são para conferir na imagem.")
+    try:
+        mes.acervo = acervo_sdoe.processar_mes(
+            acervo_sdoe.abrir_acervo(cfg), mes.nome, pasta, cfg_ocr=cfg.ocr, registro=log)
+    except (acervo_sdoe.ErroAcervo, OSError) as erro:
+        mes.parada = f"acervo digitalizado: {erro}"
+        return mes
+    for aviso in mes.acervo.avisos:
+        saida.aviso(log, "%s", aviso)
+    if not mes.acervo.dias:
+        mes.parada = "o acervo digitalizado não tem o Poder Executivo neste mês"
+    return mes
+
+
 def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
+    if mes.acervo is not None or (mes.fonte == FONTE_ACERVO and mes.parada):
+        a = mes.acervo or acervo_sdoe.ResultadoDoMes()
+        estado = f"PAROU: {mes.parada}" if mes.parada else "ok"
+        return (f"{mes.nome}: acervo digitalizado, {len(a.dias)} dia(s), {a.paginas} página(s) "
+                f"({a.baixadas} baixada(s) agora), {a.total_de_decretos} decreto(s) achados pelo OCR, "
+                f"nada vai para a base | {estado}")
     s = mes.resumo_gravacao or mes.resumo_separacao
     situacoes = s.situacoes if s else Counter()
     partes = [
@@ -480,6 +521,12 @@ def _resumo_final(feitos: list[Mes], executado: bool, manter_cadernos: bool) -> 
         if not manter_cadernos:
             log.info("Os cadernos deles ficaram guardados; depois do --conferir, apague-os com "
                      "python main.py --limpar-cadernos dados\\historico\\AAAA\\AAAA-MM --simular (e sem --simular).")
+    do_acervo = [m for m in feitos if m.acervo is not None and m.acervo.dias]
+    if do_acervo:
+        saida.linha_em_branco(log)
+        log.info("Meses do acervo digitalizado (%s): o PDF pesquisável e o .txt de cada dia estão em "
+                 "dados\\historico\\AAAA\\AAAA-MM. Os números do OCR (CNPJ, NBM, quantidades) erram: "
+                 "confira na imagem antes de levar um decreto para a base.", ", ".join(m.nome for m in do_acervo))
     if feitos and feitos[-1].parada:
         saida.linha_em_branco(log)
         log.error("Parou em %s. Resolva e rode de novo a partir de --de %s.", feitos[-1].nome, feitos[-1].nome)
