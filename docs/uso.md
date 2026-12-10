@@ -58,18 +58,23 @@ Duração: 0.5 s
 ```bash
 python main.py --baixar --de 2026-10-01 --simular                       # mostra o que baixaria; sem rede
 python main.py --baixar --de 2026-10-01 --ate 2026-10-20
-python main.py --baixar --de 2026-04-01 --ate 2026-04-30 --fonte s3     # endereços históricos
+python main.py --baixar --de 2020-04-01 --ate 2020-04-30                # período antigo: a fonte sai da data
 ```
 
 Só o caderno completo do dia é baixado, não os arquivos isolados por órgão. Os decretos sempre estão no caderno, e assim
 nenhum decreto chega duas vezes.
 
 - `--ate` é opcional; o padrão é hoje.
-- `--fonte resumo` (padrão): site atual da CEPE (`diariooficial.cepe.com.br/.../resumoDiario/AAAA-MM-DD/`). Baixa o
-  caderno do dia e a edição extra como `AAAAMMDD_ResumoDiario.pdf` e `AAAAMMDD_ResumoDiarioExtra.pdf`.
-- `--fonte s3`: bucket histórico. Baixa Poder Executivo, Executivo Extra e Poder Legislativo
-  (`AAAAMMDD_PoderExecutivo.pdf` e assim por diante).
-- Não misture as duas fontes no mesmo período: o mesmo dia seria baixado duas vezes.
+- **A fonte sai da data** (decisão de 10/12/2026), sem precisar de `--fonte`; um período que atravessa um corte é
+  dividido e cada trecho usa a sua:
+  - de 01/2004 a 05/2026, `s3` (bucket histórico): Poder Executivo, Executivo Extra e Poder Legislativo
+    (`AAAAMMDD_PoderExecutivo.pdf` e assim por diante);
+  - de 06/2026 em diante, `resumo` (site atual, `diariooficial.cepe.com.br/.../resumoDiario/AAAA-MM-DD/`): o caderno do
+    dia e a edição extra (`AAAAMMDD_ResumoDiario.pdf`, `AAAAMMDD_ResumoDiarioExtra.pdf`);
+  - antes de 2004 não há PDF: o `--baixar` pula esses dias com um aviso (sai com 1 se o período for só deles) e indica o
+    `ferramentas.lote_historico`, que baixa do acervo digitalizado.
+- `--fonte s3` ou `--fonte resumo` força uma fonte para o período inteiro (para testes). Não misture as duas no mesmo
+  período: o mesmo dia seria baixado duas vezes.
 - `dados/cadernos/manifesto.json` registra o que já veio; rodar de novo não baixa outra vez. Um dia sem edição (resposta
   403 ou 404) não é registrado e é consultado de novo na próxima execução.
 - Ctrl+C interrompe sem deixar arquivo parcial.
@@ -119,8 +124,7 @@ Para gravar na base os decretos de meses anteriores a 2026:
 
 - **Um mês por vez, em ordem cronológica** (do mais antigo para o mais novo), para a publicação original chegar
   antes da republicação.
-- **Sempre `--fonte s3`.** O site atual da CEPE, a fonte padrão, só foi conferido para 2026. O S3 tem os cadernos
-  de 2005 a 2025, mas o pipeline só lê corretamente a partir de **2020**
+- **A fonte sai da data** (o S3 até 05/2026). O S3 tem os cadernos de 2004 a 2025, mas o pipeline só lê corretamente a partir de **2020**
   ([`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite)).
 - **Cada mês na própria pasta, dentro da pasta do ano** (`dados\historico\AAAA\AAAA-MM`, ex.: `dados\historico\2020\2020-02`),
   com `PASTA_CADERNOS` definido só para o download. Assim o mês não se mistura com `dados\cadernos`, cada pasta tem o
@@ -149,7 +153,7 @@ $mes = "2020-02"; $de = "2020-02-01"; $ate = "2020-02-29"
 $pasta = "dados\historico\$($mes.Substring(0,4))\$mes"   # dados\historico\2020\2020-02
 
 $env:PASTA_CADERNOS = $pasta
-python main.py --baixar --fonte s3 --de $de --ate $ate
+python main.py --baixar --de $de --ate $ate
 Remove-Item Env:PASTA_CADERNOS
 
 python main.py --separar $pasta --comparar
