@@ -107,6 +107,9 @@ nenhum decreto chega duas vezes.
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
   manifesto). Antes de 2020 há problemas de leitura: [`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite).
+- **Antes de 2004 não há PDF:** o S3 só tem cadernos a partir de 01/01/2004 (conferido em 10/12/2026: nenhum dia de
+  1999 a 2003). O `lote_historico` para nesses meses com "nenhum caderno no mês". As edições antigas estão só no acervo
+  digitalizado (páginas escaneadas, sem texto): ver `ferramentas.acervo_sdoe` em "Ferramentas".
 - **Caderno republicado no mesmo endereço** não é baixado de novo, porque o manifesto só guarda o que já veio. Para
   rebaixar, apague a entrada dele no manifesto.
 
@@ -478,6 +481,8 @@ python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo 
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
+python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
+python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Poder Executivo do dia e faz o OCR
 ```
 
 - `localizar_exemplos` só lê `dados/cadernos`. Copia cada página achada, uma por PDF, para `dados/exemplos` (sem
@@ -517,4 +522,16 @@ python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json
   conferir à mão se é OCR ou texto diferente. `--max-pares N` para antes; sem `--parte`, faz as duas. O OCR fica no cache, então
   rodar de novo é rápido. Leva alguns segundos por página lida. Não apague os cadernos de 2010 e 2020 antes de rodar:
   são o material da calibração.
-
+- `acervo_sdoe` (experimental, decisão de 10/12/2026) baixa do acervo digitalizado da CEPE (`acervo.sdoe.com.br`) as
+  páginas de um caderno (padrão: Poder Executivo; `--caderno` muda) dos meses sem PDF no site (até 2003). Sem `--dia`,
+  faz todos os dias que o acervo tem no mês, que podem não ser todos os do mês (novembro de 1999 tem 18). Cada página
+  é um JPEG de cerca de 140 dpi, gravado em `dados/acervo_sdoe/AAAA-MM/AAAAMMDD_PoderExecutivo/` (`--saida` muda);
+  página já baixada não é baixada de novo, e há uma pausa entre páginas (`--pausa`, padrão 2 s). Com `--ocr`, gera
+  `AAAAMMDD_PoderExecutivo.pdf` (a imagem com o texto do Tesseract por cima, pesquisável) e o `.txt`, e mostra os
+  números dos títulos de decreto achados. Usa o proxy, o SSL e o Tesseract do `.env`. Um dia de 32 páginas leva uns
+  2 minutos para baixar e 1 minuto de OCR (4 núcleos).
+  **Não grava nada na base e não serve ao lote.** No teste com 30/11/1999, o texto corrido saiu quase todo certo (a
+  imagem é ampliada 2x antes do OCR), mas os números não: no decreto do PRODEPE da DESTAK, o CNPJ, os códigos NBM e as
+  quantidades saíram com dígitos trocados. Use o resultado para achar os decretos (o PDF pesquisável e a lista de
+  números) e confira tudo na imagem antes de levar qualquer coisa para a base. O layout desses anos (jornal em
+  colunas, capa com notícias) também não passa pelo separador do lote.
