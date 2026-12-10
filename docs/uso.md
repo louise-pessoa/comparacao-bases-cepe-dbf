@@ -206,7 +206,8 @@ PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`f
 "Ferramentas"): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv`
 (os CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos
 números estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês
-ou se o Tesseract não estiver instalado. Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
+ou se o Tesseract não estiver instalado (o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`, que só desliga o
+OCR da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
 Sem `--executar`, cada mês é baixado, separado e simulado, e `dados\pendentes` é esvaziado no fim do mês. Como nada é

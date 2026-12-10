@@ -218,11 +218,23 @@ def test_texto_do_tsv_separa_os_blocos():
     assert ao.texto_do_tsv(tsv) == "DECRETO Nº\nArt.\n\nPALÁCIO\n"
 
 
-@pytest.mark.parametrize(("ativo", "trecho"), [("nao", "OCR_ATIVO=nao"), ("auto", "Tesseract não encontrado no PATH")])
-def test_sem_tesseract_diz_o_que_fazer(monkeypatch, ativo, trecho):
+@pytest.mark.parametrize("ativo", ["nao", "auto", "sim"])
+def test_o_acervo_procura_o_tesseract_mesmo_com_o_ocr_desligado(monkeypatch, tmp_path, ativo):
+    from dbf_cepe.config import ConfiguracaoOcr
+
+    executavel = tmp_path / "tesseract"
+    executavel.write_text("")
+    monkeypatch.setattr("shutil.which", lambda nome: str(executavel))
+    with ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)) as leitor:
+        assert leitor._pytesseract.pytesseract.tesseract_cmd == str(executavel)
+
+
+@pytest.mark.parametrize("ativo", ["nao", "auto"])
+def test_sem_tesseract_diz_o_que_fazer(monkeypatch, ativo):
     from dbf_cepe.config import ConfiguracaoOcr
 
     monkeypatch.setattr("shutil.which", lambda nome: None)
-    with pytest.raises(ao.ErroOcrDoAcervo, match=trecho) as erro, ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)):
+    with pytest.raises(ao.ErroOcrDoAcervo, match="não foi encontrado no PATH") as erro, \
+            ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)):
         pass
-    assert "--verificar-ocr" in str(erro.value)
+    assert "--verificar-ocr" in str(erro.value) and "OCR_ATIVO=auto" in str(erro.value)
