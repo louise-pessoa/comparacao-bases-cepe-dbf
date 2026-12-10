@@ -216,3 +216,13 @@ def test_texto_do_tsv_separa_os_blocos():
         "5\t1\t2\t1\t1\t1\t1\t1\t1\t1\t90\tPALÁCIO\n"
     )
     assert ao.texto_do_tsv(tsv) == "DECRETO Nº\nArt.\n\nPALÁCIO\n"
+
+
+@pytest.mark.parametrize(("ativo", "trecho"), [("nao", "OCR_ATIVO=nao"), ("auto", "Tesseract não encontrado no PATH")])
+def test_sem_tesseract_diz_o_que_fazer(monkeypatch, ativo, trecho):
+    from dbf_cepe.config import ConfiguracaoOcr
+
+    monkeypatch.setattr("shutil.which", lambda nome: None)
+    with pytest.raises(ao.ErroOcrDoAcervo, match=trecho) as erro, ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)):
+        pass
+    assert "--verificar-ocr" in str(erro.value)

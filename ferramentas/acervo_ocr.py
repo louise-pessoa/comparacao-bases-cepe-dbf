@@ -350,13 +350,19 @@ class LeitorDoAcervo:
 def abrir_leitor(cfg_ocr) -> Iterator[LeitorDoAcervo]:
     """O leitor com o Tesseract e a pasta de idiomas do .env, durante o bloco."""
     from dbf_cepe.leitura import ocr
+    from dbf_cepe.config import OCR_NAO
 
     try:
         executavel = ocr.localizar_tesseract(cfg_ocr)
     except ocr.ErroOcr as erro:
         raise ErroOcrDoAcervo(str(erro)) from erro
+    if executavel is None and cfg_ocr.ativo == OCR_NAO:
+        raise ErroOcrDoAcervo("o OCR está desligado no .env (OCR_ATIVO=nao), e o acervo digitalizado só tem imagens: "
+                              "use OCR_ATIVO=auto ou sim e confira com python main.py --verificar-ocr")
     if executavel is None:
-        raise ErroOcrDoAcervo("Tesseract não encontrado: instale-o ou informe TESSERACT_CMD no .env (ver docs/uso.md)")
+        raise ErroOcrDoAcervo("Tesseract não encontrado no PATH: instale-o (com o idioma Portuguese) ou informe "
+                              "TESSERACT_CMD no .env e confira com python main.py --verificar-ocr (ver docs/uso.md, "
+                              "\"OCR (Tesseract)\")")
     # Uma thread por chamada: com várias, o Tesseract fica muito mais lento com páginas em paralelo.
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
     with ocr._tessdata(cfg_ocr):
