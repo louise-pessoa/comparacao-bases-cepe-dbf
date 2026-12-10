@@ -76,12 +76,11 @@ log = logging.getLogger("pipeline")
 PASTA_HISTORICO = Path("dados/historico")
 _MES_NO_FORMATO_ANTIGO = re.compile(r"^\d{4}-\d{2}$")
 # A fonte de cada mês sai da data (decisão de 10/12/2026: quem roda não escolhe a fonte):
-#   - antes de PRIMEIRO_MES_DO_S3: o acervo digitalizado (ferramentas/acervo_sdoe.py), o único
+#   - antes de 2004: o acervo digitalizado (ferramentas/acervo_sdoe.py), o único
 #     lugar com as edições antigas; páginas escaneadas, só baixadas e lidas por OCR;
-#   - até ULTIMO_MES_DO_S3 (inclusive): os PDFs do S3;
+#   - de 2004 a 05/2026: os PDFs do S3;
 #   - depois: o site atual da CEPE (resumo diário).
-PRIMEIRO_MES_DO_S3 = date(2004, 1, 1)  # conferido em 10/12/2026: nenhum caderno de 1999 a 2003 no S3
-ULTIMO_MES_DO_S3 = date(2026, 5, 1)
+# As datas de corte ficam em captura.py (PRIMEIRO_DIA_DO_S3, ULTIMO_DIA_DO_S3), as mesmas do --baixar.
 FONTE_ACERVO = "acervo"
 SIMILARIDADE_MINIMA = 0.95
 
@@ -112,9 +111,7 @@ class Mes:
 
     @property
     def fonte(self) -> str:
-        if self.inicio < PRIMEIRO_MES_DO_S3:
-            return FONTE_ACERVO
-        return "s3" if self.inicio <= ULTIMO_MES_DO_S3 else "resumo"
+        return captura.fonte_do_dia(self.inicio) or FONTE_ACERVO
 
 
 def meses(de: date, ate: date) -> list[date]:
