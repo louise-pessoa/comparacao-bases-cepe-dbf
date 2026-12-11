@@ -358,7 +358,7 @@ TIPOS_EDITAL: tuple[tuple[str, re.Pattern[str], str], ...] = (
 # Fecho do edital: a linha "Recife, 03 de julho de 2026." (todos os 48 editais da DBF/DBM dos
 # cadernos de 2010, 2019, 2020, 2025 e 2026 terminam assim, seguidos do nome e do cargo).
 FECHO_EDITAL = re.compile(
-    r"(?m)^[ \t]*Recife,?\s+\d{1,2}\s*[º°]?\s+de\s+[A-Za-zçÇ]{3,9}\s+de\s+\d{4}\.?[ \t]*$"
+    r"(?m)^[ \t]*Recife,?\s*\d{1,2}\s*[º°]?\s+de\s+[A-Za-zçÇ]{3,9}\s+de\s+\d{4}\.?[ \t]*$"
 )
 # Cargo de quem assina o edital, em linha própria: "Diretor", "DIRETOR", "Diretor em exercício".
 CARGO_ASSINANTE_EDITAL = re.compile(r"^(?:Diretora?|DIRETORA?)(?:\s+(?:em\s+exerc[íi]cio|EM\s+EXERC[ÍI]CIO))?$")
@@ -464,7 +464,7 @@ _DATA_EXTENSO = re.compile(
 )
 # Fecho do edital e de algumas portarias: "Recife, 22 de abril de 2026."
 _DATA_DO_FECHO = re.compile(
-    r"Recife,?\s+(?P<data>\d{1,2}\s*[º°]?\s*de\s+[A-Za-zçÇãÃ]{3,9}\s+de\s+\d{4})", re.IGNORECASE
+    r"Recife,?\s*(?P<data>\d{1,2}\s*[º°]?\s*de\s+[A-Za-zçÇãÃ]{3,9}\s+de\s+\d{4})", re.IGNORECASE
 )
 
 
@@ -513,10 +513,13 @@ NOMES_DE_MARCADOR = frozenset(
     set(NOMES_OUTRAS_ESPECIES)
     | {"DECRETO", "ATOS DO DIA", "ATO DO DIA", "EXTRATO", "AVISO", "DESPACHO"}
 )
+# Nome seguido de " / " é cabeçalho de tabela, não ato ("Nº PROCESSO / CONTRIBUINTE / CACEPE /" +
+# "DESPACHO / DATA.", no Edital PRODEAUTO DBM 005/2012 de 17/04/2012).
+NAO_E_CABECALHO_DE_TABELA = r"(?![ \t]+/)"
 MARCADOR_DE_ATO = re.compile(
     r"(?m)^[ \t]*(?:"
     + "|".join(re.escape(n) for n in sorted(NOMES_DE_MARCADOR, key=len, reverse=True))
-    + r"|Errata)\b"
+    + r"|Errata)\b" + NAO_E_CABECALHO_DE_TABELA
 )
 
 # Linha que continua uma frase quebrada: termina em vírgula ou em preposição/
@@ -536,7 +539,7 @@ _MAX_PALAVRAS_ASSINATURA = 12
 _FECHO_POR_ESPECIE = {
     "Decreto": FECHO_DECRETO,
     "Portaria": re.compile(r"\bentra(?:r[áa])?\s+em\s+vigor\b|\bRESOLVE\b|\bPublique-se\b", re.IGNORECASE),
-    "Edital": re.compile(r"Recife,?\s+\d", re.IGNORECASE),
+    "Edital": re.compile(r"Recife,?\s*\d", re.IGNORECASE),
 }
 
 _LIMITE_DATA_DO_FECHO = 3000  # caracteres do ato em que se procura "Recife, <data>"
