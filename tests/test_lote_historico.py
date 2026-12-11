@@ -367,3 +367,27 @@ def test_conflito_de_manifesto_mostra_os_campos_diferentes(tmp_path):
     texto = "\n".join(juncao.conflitos)
     assert "baixado_em (1)" in texto and "url (1)" in texto
     assert "baixado_em: pasta solta 2026-11-17 | pasta do ano 2026-11-10" in texto
+
+
+# ----------------------------------------------------------------------------
+# Mês até um dia (rotina diária)
+# ----------------------------------------------------------------------------
+
+
+def test_mes_ate_hoje_baixa_so_ate_o_dia(cfg, monkeypatch):
+    periodos = []
+    r = Roteiro(monkeypatch)
+    original = lh.capturar
+    monkeypatch.setattr(lh, "capturar", lambda c, i, f, s, fonte: periodos.append((i, f)) or original(c, i, f, s, fonte))
+    lh.rodar_mes(cfg, lh.Mes(date(2026, 12, 1), ate=date(2026, 12, 15)), executar_de_verdade=True, limpar=False)
+    assert periodos == [(date(2026, 12, 1), date(2026, 12, 15))] and r.chamadas[-1] == "lote"
+    assert lh.Mes(date(2026, 11, 1), ate=date(2026, 12, 15)).ultimo_dia == date(2026, 11, 30)
+
+
+def test_mes_em_andamento_sem_caderno_nao_e_parada(cfg, monkeypatch):
+    r = Roteiro(monkeypatch, baixados=0)
+    mes = lh.rodar_mes(cfg, lh.Mes(date(2026, 12, 1), ate=date(2026, 12, 1)), True, limpar=False,
+                       exigir_cadernos=False)
+    assert not mes.parada and mes.nota == "nenhum caderno de 01/12 a 01/12"
+    assert [c.split()[0] for c in r.chamadas] == ["baixar"]
+    assert "nenhum caderno de 01/12 a 01/12 | ok" in lh.resumo_do_mes(mes)

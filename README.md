@@ -99,6 +99,19 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # g
 
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).
 
+### Rotina diária (automática)
+
+Com o histórico em dia, o Agendador de Tarefas do Windows roda a rotina de terça a sábado às 22h. Ela baixa, separa e
+grava na base os cadernos do dia, para no primeiro sinal de problema e mostra o resultado numa notificação e em
+`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`).
+
+```powershell
+python -m ferramentas.rotina_diaria --iniciar 2027-01                    # uma vez: primeiro mês da rotina
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1  # agenda (terça a sábado, 22h)
+```
+
+Detalhes: [`docs/uso.md`](docs/uso.md#rotina-diária-agendador-de-tarefas-do-windows).
+
 ## Testes
 
 ```bash
@@ -119,7 +132,7 @@ src/dbf_cepe/        o pacote: cli, config, proxy, captura, catalogo
   leitura/           leitura do PDF, separação dos atos do caderno e identificação
   pipeline/          duplicidade, normalização, gravação, comparação e os modos lote e relatório
   recursos/fontes/   fontes Liberation (SIL OFL)
-ferramentas/         fora do pipeline: levantamento de exemplos e regressão do separador
+ferramentas/         fora do pipeline: lote histórico, rotina diária, levantamento de exemplos e regressão do separador
 docs/                documentação
 tests/               testes automatizados
 ```

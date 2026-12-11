@@ -218,6 +218,55 @@ ferramenta para nesse mês.
 No fim, uma linha por mês: cadernos, decretos, inéditos, já existentes, para conferir, gravados na base e, com
 `--executar`, cadernos apagados e guardados. O log completo fica em `logs\pipeline.log`.
 
+## Rotina diária (Agendador de Tarefas do Windows)
+
+Depois de o histórico estar em dia, a `ferramentas.rotina_diaria` mantém a base atualizada sem rodar nada no terminal.
+O Agendador do Windows a roda **de terça a sábado às 22h**, na noite do dia da publicação (o Diário sai de manhã).
+Cada execução faz com o mês em andamento o mesmo que o `lote_historico --executar` faz com um mês: baixa os cadernos do
+início do mês até hoje em `dados\historico\AAAA\AAAA-MM`, separa, compara, simula e grava na base. Ela **para antes de
+gravar** nos mesmos sinais de problema ([lista acima](#vários-meses-de-uma-vez-ferramentaslote_historico)).
+
+- **Rodar o mês de novo não grava nada duas vezes:** o que já foi gravado aparece como "já registrado". O manifesto não
+  baixa de novo o que já veio e consulta outra vez os dias sem edição. Assim, uma Extra publicada depois das 22h entra
+  na noite seguinte.
+- **Encerramento do mês:** na primeira execução depois do último dia do mês (por exemplo, terça, 03/11, para outubro),
+  o mês é rodado até o fim, os cadernos processados são apagados ([limpeza](#limpeza-dos-cadernos---limpar-cadernos)),
+  e a rotina passa a começar no mês seguinte. Enquanto o mês não acaba, nenhum caderno é apagado.
+- **PC desligado às 22h:** a tarefa roda assim que o PC ligar e a sessão for aberta, e recupera os dias que faltaram.
+  Ela precisa da sessão do seu usuário aberta (bloqueada serve), porque o `G:`, o `HTTPS_PROXY=auto` e a notificação
+  dependem dela.
+- **Problema num mês:** nada mais é gravado depois dele, nem nos meses seguintes. Resolva como no lote histórico. A
+  próxima execução tenta de novo sozinha. "Conferir duplicata" não para a rotina: rode `python main.py --conferir`
+  quando o resumo pedir.
+- **Uma execução por vez:** a trava `dados\rotina_diaria.lock` recusa uma segunda execução, como a do Agendador e uma
+  manual ao mesmo tempo. Se o PC desligar no meio, a trava fica. Depois de 12 horas ela é ignorada, ou você pode
+  apagá-la à mão.
+
+Para começar (uma vez só, depois de o histórico estar na base até o mês anterior):
+
+```powershell
+python -m ferramentas.rotina_diaria --iniciar 2027-01     # primeiro mês da rotina
+python -m ferramentas.rotina_diaria --situacao            # mostra de que mês a próxima execução começa (só lê)
+python -m ferramentas.rotina_diaria                       # roda agora, como o Agendador (teste)
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1                # agenda: terça a sábado, 22h
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Hora 21:30    # outro horário
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Remover       # desagenda
+```
+
+O agendamento não precisa de administrador e usa o Python de `.venv`. Para testar pelo Agendador:
+`Start-ScheduledTask -TaskName "DBF CEPE - rotina diaria"`.
+
+O que cada execução deixa:
+
+| Onde | O quê |
+|---|---|
+| `logs\rotina_diaria.log` | um resumo de poucas linhas por execução: OK, PAROU ou ERRO, uma linha por mês (cadernos, decretos, inéditos, para conferir, gravados na base), o mês encerrado, avisos (por exemplo, "nenhum caderno de hoje": feriado ou o site ainda não publicou) e o que fazer |
+| notificação do Windows | o mesmo, em uma linha; clicada, abre o `rotina_diaria.log` |
+| `logs\pipeline.log` | os blocos completos de cada etapa, como no lote histórico |
+
+Código de saída: 0 tudo em dia, 1 parou num mês, 2 erro (rotina não iniciada, `.env`, base inacessível, sobra em
+`dados\pendentes`, outra execução em andamento).
+
 ## Etapa 1b: separar os decretos (`--separar`)
 
 ```bash
@@ -481,6 +530,7 @@ python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para 
 python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano, reprovam no critério da cascata
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
+python -m ferramentas.rotina_diaria [--iniciar AAAA-MM | --situacao]  # a rotina diária (ver acima)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
 ```

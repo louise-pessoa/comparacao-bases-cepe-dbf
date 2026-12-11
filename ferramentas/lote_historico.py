@@ -89,6 +89,8 @@ class Mes:
     lote: Counter[Destino] = field(default_factory=Counter)
     limpeza: limpeza_dos_cadernos.ResultadoLimpeza | None = None
     parada: str = ""  # motivo da parada; vazio = mês concluído
+    ate: date | None = None  # último dia a baixar (rotina diária: hoje); None = o fim do mês
+    nota: str = ""  # observação que não para a sequência (rotina diária: mês ainda sem caderno)
 
     @property
     def nome(self) -> str:
@@ -98,6 +100,10 @@ class Mes:
     def fim(self) -> date:
         proximo = (self.inicio.replace(day=28) + timedelta(days=4)).replace(day=1)
         return proximo - timedelta(days=1)
+
+    @property
+    def ultimo_dia(self) -> date:
+        return min(self.ate, self.fim) if self.ate else self.fim
 
     @property
     def fonte(self) -> str:
@@ -326,18 +332,25 @@ def descrever(juncao: Juncao, feito: bool) -> list[str]:
     return [f"{juncao.antiga} juntada a {juncao.nova}{verbo}: {'; '.join(partes)}"]
 
 
-def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True) -> Mes:
+def rodar_mes(
+    cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True, exigir_cadernos: bool = True
+) -> Mes:
+    """Roda o mês (ver o início do módulo). `exigir_cadernos=False` (rotina diária, mês em
+    andamento): mês ainda sem caderno não é parada, só fica anotado em `mes.nota`."""
     pasta = pasta_do_mes(mes.nome)
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"MÊS {mes.nome} (fonte {mes.fonte})", "="), extra={"estrutura": True, "chave": mes.nome})
 
-    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte)
+    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte)
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
     if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
         mes.parada = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
         return mes
     if not mes.cadernos_baixados:
-        mes.parada = "nenhum caderno no mês: confira a rede, o proxy e a fonte"
+        if exigir_cadernos:
+            mes.parada = "nenhum caderno no mês: confira a rede, o proxy e a fonte"
+        else:
+            mes.nota = f"nenhum caderno de {mes.inicio:%d/%m} a {mes.ultimo_dia:%d/%m}"
         return mes
 
     mes.resumo_separacao = relatorio_dos_cadernos(cfg, pasta, comparar=True)
@@ -386,6 +399,8 @@ def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
     ]
     if mes.limpeza is not None:
         partes.append(f"cadernos apagados {len(mes.limpeza.apagados)}, guardados {len(mes.limpeza.mantidos)}")
+    if mes.nota:
+        partes.append(mes.nota)
     estado = f"PAROU: {mes.parada}" if mes.parada else "ok"
     return f"{mes.nome}: {', '.join(partes)} | {estado}"
 
