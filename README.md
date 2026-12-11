@@ -101,12 +101,32 @@ python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar -
 python -m ferramentas.lote_historico --automatico   # baixa os 3 próximos meses do histórico (para o agendador)
 ```
 
-O download do histórico roda sozinho, de manhã e à noite, pelo Agendador de Tarefas do Windows
-(`ferramentas\download_automatico.cmd`): cada rodada baixa os 3 meses mais antigos que faltam, de 1999-01 até o mês
-anterior ao atual. O processamento continua manual, mês a mês, com `--so-processar`. Como agendar:
-[`docs/uso.md`](docs/uso.md#download-automático-do-histórico---automatico).
+O download do histórico roda sozinho, de manhã e à noite, pelo Agendador de Tarefas do Windows: cada rodada baixa os
+3 meses mais antigos que faltam, de 1999-01 até o mês anterior ao atual (com a rotina diária ligada, até o mês antes do
+primeiro dela). O processamento continua manual, mês a mês, com `--so-processar`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1  # agenda uma vez (07:30 e 19:30)
+```
+
+Detalhes: [`docs/uso.md`](docs/uso.md#download-automático-do-histórico---automatico).
 
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).
+
+### Rotina diária (automática)
+
+Com o histórico em dia, o Agendador de Tarefas do Windows roda a rotina de terça a sábado às 22h. Ela baixa, separa e
+grava na base os cadernos do dia, para no primeiro sinal de problema e mostra o resultado numa notificação e em
+`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`).
+
+Ela fica desligada até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Quando o histórico estiver em dia, é só trocar o `nao` por
+`sim`: ela começa sozinha no mês seguinte ao último que o `lote_historico --executar` concluiu.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1  # agenda uma vez (terça a sábado, 22h)
+```
+
+Detalhes: [`docs/uso.md`](docs/uso.md#rotina-diária-agendador-de-tarefas-do-windows).
 
 ## Testes
 
@@ -128,7 +148,7 @@ src/dbf_cepe/        o pacote: cli, config, proxy, captura, catalogo
   leitura/           leitura do PDF, separação dos atos do caderno e identificação
   pipeline/          duplicidade, normalização, gravação, comparação e os modos lote e relatório
   recursos/fontes/   fontes Liberation (SIL OFL)
-ferramentas/         fora do pipeline: levantamento de exemplos e regressão do separador
+ferramentas/         fora do pipeline: lote histórico, rotina diária, levantamento de exemplos e regressão do separador
 docs/                documentação
 tests/               testes automatizados
 ```

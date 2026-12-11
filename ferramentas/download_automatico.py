@@ -12,10 +12,11 @@ Recebe a pasta do histórico (dados/historico); guarda nela:
 
 Decisões e limites:
   - a fila vai do primeiro mês do histórico (PRIMEIRO_MES: 1999-01, o ano do PRODEPE, Lei
-    11.675/1999, e o começo do histórico da decisão de 17/11/2026) até o mês anterior ao atual:
-    o mês corrente é da rotina diária (`--so-baixar` do mês), que baixa enquanto ele não acaba;
-  - mês só conta como baixado se o download terminou sem falha DEPOIS do fim do mês (o download
-    no meio do mês, da rotina diária, não fecha o mês); qualquer download sem falha conta, o
+    11.675/1999, e o começo do histórico da decisão de 17/11/2026) até o mês anterior ao atual,
+    que ainda não acabou; com a rotina diária ligada (ferramentas/rotina_diaria.py), só até o mês
+    antes do primeiro dela, que ela mesma baixa e processa (lote_historico.fim_da_fila);
+  - mês só conta como baixado se o download terminou sem falha DEPOIS do fim do mês (um
+    `--so-baixar` no meio do mês não fecha o mês); qualquer download sem falha conta, o
     automático ou o manual (`--so-baixar`, ou o lote completo);
   - mês com falha volta para a frente da fila na rodada seguinte; depois de LIMITE_DE_TENTATIVAS
     falhas, sai da fila (para não ocupar a rodada para sempre) e aparece em todo resumo, até um
@@ -24,7 +25,7 @@ Decisões e limites:
   - a trava impede duas rodadas automáticas ao mesmo tempo (a da noite com a da manhã ainda
     baixando, possível nos meses do acervo, por causa do OCR). Trava com mais de TRAVA_VENCIDA é
     de uma rodada que morreu (computador desligado no meio, ou parada pelo agendador, que tem
-    limite de 11 horas em docs/uso.md): é desfeita, com aviso. TRAVA_VENCIDA fica entre esse
+    limite de 11 horas em agendar_download_historico.ps1): é desfeita, com aviso. TRAVA_VENCIDA fica entre esse
     limite e as 12 horas entre as duas rodadas do dia, para a rodada parada não custar a seguinte.
 """
 

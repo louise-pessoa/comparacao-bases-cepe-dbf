@@ -8,6 +8,7 @@ import os
 from datetime import date, datetime, timedelta
 
 import pytest
+from dataclasses import replace
 
 import download_automatico as fila
 import lote_historico as lh
@@ -61,7 +62,7 @@ def test_anotar_manual_nao_anota_falha_e_nao_fecha_o_mes_em_andamento():
     estado: dict = {"2026-11": {"situacao": "falha", "tentativas": 3}}
     fila.anotar(estado, [
         fila.Resultado("2026-11", fim_do_mes=date(2026, 11, 30)),  # resolvido à mão: sai da lista
-        fila.Resultado("2026-12", fim_do_mes=date(2026, 12, 31)),  # rotina diária: o mês não acabou
+        fila.Resultado("2026-12", fim_do_mes=date(2026, 12, 31)),  # --so-baixar no meio do mês: não acabou
         fila.Resultado("2026-10", "falha", fim_do_mes=date(2026, 10, 31)),
     ], HOJE, contar_falhas=False)
     assert estado == {"2026-11": estado["2026-11"]} and estado["2026-11"]["situacao"] == "baixado"
@@ -119,10 +120,19 @@ def test_rodada_segue_de_onde_parou_e_vai_ate_o_mes_anterior(cfg, monkeypatch, c
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     _anotar({f"{m:%Y-%m}": {"situacao": "baixado"} for m in lh.meses(date(1999, 1, 1), date(2026, 9, 1))})
     assert lh.main(["--automatico"]) == 0
-    assert [c.split()[1] for c in r.chamadas] == ["2026-10", "2026-11"]  # 2026-12 é da rotina diária
+    assert [c.split()[1] for c in r.chamadas] == ["2026-10", "2026-11"]  # 2026-12 ainda não acabou
     assert lh.main(["--automatico"]) == 0
     assert len(r.chamadas) == 2
     assert "nada (a fila acabou)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("ativa", "fim"), [(True, "2026-09"), (False, "2026-11")])
+def test_com_a_rotina_diaria_ligada_a_fila_para_antes_do_primeiro_mes_dela(cfg, monkeypatch, ativa, fim):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, rotina_diaria_ativa=ativa))
+    lh.gravar_proximo_mes(date(2026, 10, 1))  # a rotina começa em 2026-10
+    assert lh.main(["--automatico", "--de", "2026-08", "--meses", "6"]) == 0
+    assert [c.split()[1] for c in r.chamadas][-1] == fim
 
 
 def test_mes_com_falha_volta_na_rodada_seguinte_e_sai_depois_do_limite(cfg, monkeypatch, capsys):  # noqa: F811

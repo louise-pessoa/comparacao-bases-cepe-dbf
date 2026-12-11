@@ -52,7 +52,7 @@ Uso (da raiz do repositório, com o .env apontando para a base certa):
 
 Download automático (decisão de 11/12/2026): o agendador do Windows roda o --automatico de manhã e
 à noite; cada rodada baixa os 3 meses mais antigos que ainda faltam, de 1999-01 até o mês anterior
-ao atual (o mês corrente é da rotina diária), e anota o resultado em
+ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), e anota o resultado em
 dados/historico/download_automatico.json. Mês com falha volta na rodada seguinte; depois de 3
 falhas sai da fila e fica no resumo, até um --so-baixar manual dele dar certo. O processamento
 continua manual (--so-processar), um mês por vez, nos meses que o resumo dá como baixados.
@@ -74,17 +74,23 @@ gera tudo outra vez. Se parar no lote de verdade, o que sobrou em pendentes fica
 Sai com código 0 se todos os meses terminaram, 1 se parou num mês (com --so-baixar e --automatico:
 se algum mês teve falha no download), 2 em erro de uso. O --automatico sai com 0 também quando
 outra rodada automática ainda está baixando (esta não faz nada) e quando a fila acabou.
+
+Com --executar, cada mês já acabado que termina sem problema fica anotado em
+dados/rotina_diaria.json (o mês seguinte a ele): é dali que a rotina diária começa
+(ferramentas/rotina_diaria.py, ligada por ROTINA_DIARIA_ATIVA no .env). A anotação só avança.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import os
 import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from dbf_cepe import captura, saida
@@ -115,6 +121,55 @@ class ErroDeUso(Exception):
     pass
 
 
+# ----------------------------------------------------------------------------
+# Próximo mês da rotina diária: o primeiro ainda não encerrado
+# ----------------------------------------------------------------------------
+
+# Escrito aqui (cada mês já acabado que o --executar conclui sem problema) e pela rotina diária
+# (ferramentas/rotina_diaria.py), que começa por ele quando ROTINA_DIARIA_ATIVA=sim.
+ARQUIVO_PROXIMO_MES = Path("dados/rotina_diaria.json")
+
+
+def mes_seguinte(inicio: date) -> date:
+    return date(inicio.year + inicio.month // 12, inicio.month % 12 + 1, 1)
+
+
+def ler_proximo_mes(caminho: Path | None = None) -> date | None:
+    """O primeiro mês ainda não encerrado; None se nenhum mês foi anotado."""
+    caminho = caminho or ARQUIVO_PROXIMO_MES
+    if not caminho.exists():
+        return None
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        return date.fromisoformat(dados["proximo_mes"] + "-01")
+    except (OSError, ValueError, KeyError, TypeError) as erro:
+        raise ErroDeUso(f"próximo mês da rotina ilegível em {caminho}: {erro}") from erro
+
+
+def gravar_proximo_mes(proximo_mes: date, caminho: Path | None = None) -> None:
+    """Grava de forma atômica (arquivo temporário e troca)."""
+    caminho = caminho or ARQUIVO_PROXIMO_MES
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    temporario = caminho.with_suffix(".json.tmp")
+    temporario.write_text(
+        json.dumps({"proximo_mes": f"{proximo_mes:%Y-%m}", "atualizado_em": datetime.now().isoformat(timespec="seconds")},
+                   ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporario, caminho)
+
+
+def anotar_mes_concluido(inicio: date, caminho: Path | None = None) -> bool:
+    """Depois de um mês já acabado gravado sem problema: o próximo mês passa a ser o seguinte a
+    ele. Só avança: rodar de novo um mês antigo não faz a rotina voltar. Devolve se mudou."""
+    seguinte = mes_seguinte(inicio)
+    atual = ler_proximo_mes(caminho)
+    if atual is not None and atual >= seguinte:
+        return False
+    gravar_proximo_mes(seguinte, caminho)
+    return True
+
+
 @dataclass
 class Mes:
     inicio: date
@@ -127,6 +182,8 @@ class Mes:
     problema_no_download: str = ""  # vazio = download sem falha
     parada: str = ""  # motivo da parada do processamento; vazio = mês concluído
     acervo: acervo_sdoe.ResultadoDoMes | None = None  # só nos meses do acervo digitalizado
+    ate: date | None = None  # último dia a baixar (rotina diária: hoje); None = o fim do mês
+    nota: str = ""  # observação que não para a sequência (rotina diária: mês ainda sem caderno)
 
     @property
     def nome(self) -> str:
@@ -136,6 +193,10 @@ class Mes:
     def fim(self) -> date:
         proximo = (self.inicio.replace(day=28) + timedelta(days=4)).replace(day=1)
         return proximo - timedelta(days=1)
+
+    @property
+    def ultimo_dia(self) -> date:
+        return min(self.ate, self.fim) if self.ate else self.fim
 
     @property
     def fonte(self) -> str:
@@ -384,21 +445,25 @@ def descrever(juncao: Juncao, feito: bool) -> list[str]:
     return [f"{juncao.antiga} juntada a {juncao.nova}{verbo}: {'; '.join(partes)}"]
 
 
-def baixar_mes(cfg: Configuracao, mes: Mes) -> Mes:
-    """Só o download do mês, na pasta do mês. Problema no download fica em
-    `mes.problema_no_download` (vazio = ok); nunca depende do processamento."""
+def baixar_mes(cfg: Configuracao, mes: Mes, exigir_cadernos: bool = True) -> Mes:
+    """Só o download do mês (até `mes.ultimo_dia`), na pasta do mês. Problema no download fica em
+    `mes.problema_no_download` (vazio = ok); nunca depende do processamento. `exigir_cadernos=False`
+    (rotina diária, mês em andamento): mês ainda sem caderno não é problema, só fica em `mes.nota`."""
     pasta = pasta_do_mes(mes.nome)
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"DOWNLOAD DO MÊS {mes.nome} (fonte {mes.fonte})", "="),
              extra={"estrutura": True, "chave": mes.nome})
     if mes.fonte == FONTE_ACERVO:
         return baixar_mes_do_acervo(cfg, mes, pasta)
-    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte)
+    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte)
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
     if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
         mes.problema_no_download = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
     elif not mes.cadernos_baixados:
-        mes.problema_no_download = "nenhum caderno no mês: confira a rede, o proxy e a fonte"
+        if exigir_cadernos:
+            mes.problema_no_download = "nenhum caderno no mês: confira a rede, o proxy e a fonte"
+        else:
+            mes.nota = f"nenhum caderno de {mes.inicio:%d/%m} a {mes.ultimo_dia:%d/%m}"
     mes.baixado = True
     return mes
 
@@ -418,6 +483,8 @@ def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar
 
     if mes.problema_no_download:
         mes.parada = mes.problema_no_download
+        return mes
+    if mes.baixado and not mes.cadernos_baixados:  # mês em andamento ainda sem caderno (rotina diária)
         return mes
     if not mes.baixado:
         mes.cadernos_baixados = cadernos_na_pasta(pasta)
@@ -492,9 +559,11 @@ def processar_mes_do_acervo(mes: Mes) -> Mes:
     return mes
 
 
-def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True) -> Mes:
-    """Download e processamento de um mês, em sequência."""
-    return processar_mes(cfg, baixar_mes(cfg, mes), executar_de_verdade, limpar)
+def rodar_mes(
+    cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True, exigir_cadernos: bool = True
+) -> Mes:
+    """Download e processamento de um mês, em sequência (`exigir_cadernos`: ver `baixar_mes`)."""
+    return processar_mes(cfg, baixar_mes(cfg, mes, exigir_cadernos), executar_de_verdade, limpar)
 
 
 def _resumo_do_acervo(mes: Mes) -> str:
@@ -531,6 +600,8 @@ def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
     ]
     if mes.limpeza is not None:
         partes.append(f"cadernos apagados {len(mes.limpeza.apagados)}, guardados {len(mes.limpeza.mantidos)}")
+    if mes.nota:
+        partes.append(mes.nota)
     estado = f"PAROU: {mes.parada}" if mes.parada else "ok"
     return f"{mes.nome}: {', '.join(partes)} | {estado}"
 
@@ -600,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
             _configurar_log(cfg.pasta_logs)
             return _main_automatico(cfg, args)
         lista = meses(args.de, args.ate)
+        ler_proximo_mes()  # ilegível: recusa antes de começar, não depois de gravar um mês
         cfg = carregar_configuracao()
         _configurar_log(cfg.pasta_logs)
         impedimento = "" if args.so_baixar else impedimento_para_processar(cfg)
@@ -626,6 +698,8 @@ def main(argv: list[str] | None = None) -> int:
             for mes in todos:
                 processar_mes(cfg, mes, args.executar, limpar=not args.manter_cadernos)
                 feitos.append(mes)
+                if args.executar and not mes.parada and mes.fonte != FONTE_ACERVO and mes.fim < date.today():
+                    anotar_mes_concluido(mes.inicio)  # a rotina diária começa no mês seguinte
                 saida.bloco(log, f"FIM DO MÊS {mes.nome}", chave=mes.nome)
                 log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, args.executar))
                 if mes.parada:
@@ -690,12 +764,23 @@ def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
             log.error("Rode o download de novo para os meses com falha (o manifesto não baixa o que já veio).")
 
 
+def fim_da_fila(cfg: Configuracao, hoje: date) -> date:
+    """O último mês da fila automática: o mês anterior ao atual (o atual ainda não acabou) ou,
+    com a rotina diária ligada, o anterior ao primeiro mês dela, que ela mesma baixa e processa
+    (os dois baixando a mesma pasta ao mesmo tempo misturariam o manifesto)."""
+    fim = fila.mes_anterior(hoje)
+    proximo = ler_proximo_mes() if cfg.rotina_diaria_ativa else None
+    if proximo is not None:
+        fim = min(fim, fila.mes_anterior(proximo))
+    return fim
+
+
 def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quantidade: int) -> int:
     """`--automatico`: baixa os `quantidade` meses mais antigos da fila que ainda faltam (ver
     ferramentas/download_automatico.py). Só download: nada é separado nem gravado na base.
     Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa."""
     hoje = _hoje()
-    nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fila.mes_anterior(hoje))]
+    nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fim_da_fila(cfg, hoje))]
     trava = fila.Trava(PASTA_HISTORICO)
     with trava as livre:
         if not livre:
