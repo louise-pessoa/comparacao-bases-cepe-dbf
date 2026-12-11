@@ -98,7 +98,18 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12              # s
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # grava na base e apaga os cadernos processados
 python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa (ex.: o download diário)
 python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar --executar  # só processa o já baixado
+python -m ferramentas.lote_historico --automatico   # baixa os 3 próximos meses do histórico (para o agendador)
 ```
+
+O download do histórico roda sozinho, de manhã e à noite, pelo Agendador de Tarefas do Windows: cada rodada baixa os
+3 meses mais antigos que faltam, de 1999-01 até o mês anterior ao atual (com a rotina diária ligada, até o mês antes do
+primeiro dela). O processamento continua manual, mês a mês, com `--so-processar`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1  # agenda uma vez (07:30 e 19:30)
+```
+
+Detalhes: [`docs/uso.md`](docs/uso.md#download-automático-do-histórico---automatico).
 
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).
 

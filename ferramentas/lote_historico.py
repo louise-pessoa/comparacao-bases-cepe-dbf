@@ -4,7 +4,9 @@ e depois processando um mês por vez, parando o processamento no primeiro sinal 
 Download e processamento são fases separadas: um problema no processamento (ou no download de
 um mês) não impede o download dos outros meses. As fases também rodam sozinhas:
   --so-baixar     só baixa; segue para o próximo mês mesmo com falha (lista as falhas no fim);
-  --so-processar  só processa os cadernos que já estão nas pastas dos meses (não usa a rede).
+  --so-processar  só processa os cadernos que já estão nas pastas dos meses (não usa a rede);
+  --automatico    só baixa os próximos 3 meses do histórico que ainda faltam, para o agendador do
+                  Windows (ver "Download automático" abaixo e ferramentas/download_automatico.py).
 
 Faz o mesmo que o passo a passo de docs/uso.md ("Lote histórico"):
 
@@ -46,6 +48,14 @@ Uso (da raiz do repositório, com o .env apontando para a base certa):
     python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa
     python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar [--executar]
     python -m ferramentas.lote_historico --reorganizar [--executar]  # AAAA-MM -> AAAA/AAAA-MM
+    python -m ferramentas.lote_historico --automatico [--meses 3]   # os próximos meses da fila
+
+Download automático (decisão de 11/12/2026): o agendador do Windows roda o --automatico de manhã e
+à noite; cada rodada baixa os 3 meses mais antigos que ainda faltam, de 1999-01 até o mês anterior
+ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), e anota o resultado em
+dados/historico/download_automatico.json. Mês com falha volta na rodada seguinte; depois de 3
+falhas sai da fila e fica no resumo, até um --so-baixar manual dele dar certo. O processamento
+continua manual (--so-processar), um mês por vez, nos meses que o resumo dá como baixados.
 
 Pastas: um ano por pasta e, dentro dela, um mês por pasta (dados/historico/2020/2020-03;
 decisão de 17/11/2026, para o histórico de 1999 a 2026). A pasta do mês mantém o ano no nome
@@ -61,8 +71,9 @@ e nenhum caderno é apagado. Se o mês parar depois do --gravar e antes do lote 
 (falha ao gravar em pendentes, simulação com problema), `dados/pendentes` também é
 esvaziado, com ou sem --executar: nada daquilo foi para a base, e rodar o mês de novo
 gera tudo outra vez. Se parar no lote de verdade, o que sobrou em pendentes fica. Com --executar e --manter-cadernos, também não se apaga nada.
-Sai com código 0 se todos os meses terminaram, 1 se parou num mês (com --so-baixar: se algum
-mês teve falha no download), 2 em erro de uso.
+Sai com código 0 se todos os meses terminaram, 1 se parou num mês (com --so-baixar e --automatico:
+se algum mês teve falha no download), 2 em erro de uso. O --automatico sai com 0 também quando
+outra rodada automática ainda está baixando (esta não faz nada) e quando a fila acabou.
 
 Com --executar, cada mês já acabado que termina sem problema fica anotado em
 dados/rotina_diaria.json (o mês seguinte a ele): é dali que a rotina diária começa
@@ -84,6 +95,7 @@ from pathlib import Path
 
 from dbf_cepe import captura, saida
 from ferramentas import acervo_sdoe
+from ferramentas import download_automatico as fila
 from dbf_cepe.cli import _configurar_log, capturar
 from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
@@ -199,6 +211,10 @@ def meses(de: date, ate: date) -> list[date]:
         lista.append(atual)
         atual = (atual.replace(day=28) + timedelta(days=4)).replace(day=1)
     return lista
+
+
+def _hoje() -> date:
+    return date.today()
 
 
 def _mes_iso(texto: str) -> date:
@@ -607,7 +623,18 @@ def main(argv: list[str] | None = None) -> int:
                        "com problema (segue para o próximo)")
     etapa.add_argument("--so-processar", action="store_true",
                        help="só processa os cadernos que já estão nas pastas dos meses; não baixa nada")
+    etapa.add_argument("--automatico", action="store_true",
+                       help="só baixa os próximos meses do histórico que ainda faltam (para o agendador); "
+                       f"--de e --ate são opcionais (padrão: {fila.PRIMEIRO_MES:%Y-%m} até o mês anterior ao atual)")
+    parser.add_argument("--meses", type=int, default=fila.MESES_POR_RODADA, metavar="N",
+                        help=f"com --automatico: quantos meses por rodada (padrão {fila.MESES_POR_RODADA})")
     args = parser.parse_args(argv)
+    if args.automatico and (args.executar or args.manter_cadernos or args.reorganizar):
+        parser.error("--automatico só baixa: não se combina com --executar, --manter-cadernos nem --reorganizar")
+    if args.meses != fila.MESES_POR_RODADA and not args.automatico:
+        parser.error("--meses só vale com --automatico")
+    if args.meses < 1:
+        parser.error("--meses precisa ser 1 ou mais")
     if args.so_baixar and (args.executar or args.manter_cadernos):
         parser.error("--so-baixar não grava na base: não se combina com --executar nem --manter-cadernos")
     if args.reorganizar:
@@ -630,8 +657,8 @@ def main(argv: list[str] | None = None) -> int:
         elif not args.executar and any(not j.conflitos for j in juncoes):
             print("Simulação: rode de novo com --executar para mover.")
         return 1 if any(j.conflitos for j in juncoes) else 0
-    if args.de is None or args.ate is None:
-        parser.error("informe --de e --ate (ou use --reorganizar)")
+    if (args.de is None or args.ate is None) and not args.automatico:
+        parser.error("informe --de e --ate (ou use --reorganizar ou --automatico)")
     try:
         antigas = pastas_no_formato_antigo()
         if antigas:
@@ -639,6 +666,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"{len(antigas)} pasta(s) de mês no formato antigo em {PASTA_HISTORICO} (ex.: {antigas[0].name}); "
                 "rode antes: python -m ferramentas.lote_historico --reorganizar --executar"
             )
+        if args.automatico:
+            cfg = carregar_configuracao()
+            _configurar_log(cfg.pasta_logs)
+            return _main_automatico(cfg, args)
         lista = meses(args.de, args.ate)
         ler_proximo_mes()  # ilegível: recusa antes de começar, não depois de gravar um mês
         cfg = carregar_configuracao()
@@ -646,8 +677,8 @@ def main(argv: list[str] | None = None) -> int:
         impedimento = "" if args.so_baixar else impedimento_para_processar(cfg)
         if impedimento and args.so_processar:
             raise ErroDeUso(impedimento)
-    except (ErroDeUso, ErroConfiguracao) as erro:
-        saida.imprimir_erro(str(erro))
+    except (ErroDeUso, ErroConfiguracao, fila.ErroFila) as erro:
+        saida.erro_fatal(log, str(erro))
         return 2
     todos = [Mes(inicio) for inicio in lista]
     feitos: list[Mes] = []
@@ -683,20 +714,115 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if feitos and feitos[-1].parada else 0
 
 
+def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
+    for mes in todos:
+        baixar_mes(cfg, mes)
+        saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
+        log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+
+
+def _resultados_para_a_fila(todos: list[Mes]) -> list[fila.Resultado]:
+    """Para a fila, `cadernos` do mês do acervo é o número de dias baixados."""
+    return [fila.Resultado(m.nome, m.problema_no_download,
+                           len(m.acervo.dias) if m.acervo is not None else m.cadernos_baixados, m.fonte, m.fim)
+            for m in todos]
+
+
+def _anotar_na_fila(todos: list[Mes]) -> None:
+    """O download manual sem falha também conta para a fila do automático (o mês sai dela, ou da
+    lista dos que falharam demais). Problema com o arquivo da fila não atrapalha o download."""
+    try:
+        estado = fila.ler_estado(PASTA_HISTORICO)
+        fila.anotar(estado, _resultados_para_a_fila(todos), _hoje(), contar_falhas=False)
+        fila.gravar_estado(PASTA_HISTORICO, estado)
+    except (fila.ErroFila, OSError) as erro:
+        saida.aviso(log, "Fila do download automático não atualizada: %s", erro)
+
+
+def _main_automatico(cfg: Configuracao, args: argparse.Namespace) -> int:
+    try:
+        return baixar_automatico(cfg, args.de, args.ate, args.meses)
+    except (captura.ErroCaptura, OSError) as erro:
+        saida.erro_fatal(log, f"Download automático interrompido: {erro}")
+        return 2
+    except KeyboardInterrupt:
+        saida.erro_fatal(log, "Interrompido (Ctrl+C). Rode de novo: o manifesto não baixa o que já veio.")
+        return 130
+
+
 def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
     """Baixa todos os meses antes de processar qualquer um: um problema no processamento (ou no
     download de um mês) não impede o download dos outros."""
     with saida.rodada(log, "LOTE HISTÓRICO — DOWNLOAD"):
-        for mes in todos:
-            baixar_mes(cfg, mes)
-            saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
-            log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+        _baixar_cada_mes(cfg, todos)
+        _anotar_na_fila(todos)
         saida.fechar(log, "RESUMO DO DOWNLOAD")
         for mes in todos:
             log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
         if any(m.problema_no_download for m in todos):
             saida.linha_em_branco(log)
             log.error("Rode o download de novo para os meses com falha (o manifesto não baixa o que já veio).")
+
+
+def fim_da_fila(cfg: Configuracao, hoje: date) -> date:
+    """O último mês da fila automática: o mês anterior ao atual (o atual ainda não acabou) ou,
+    com a rotina diária ligada, o anterior ao primeiro mês dela, que ela mesma baixa e processa
+    (os dois baixando a mesma pasta ao mesmo tempo misturariam o manifesto)."""
+    fim = fila.mes_anterior(hoje)
+    proximo = ler_proximo_mes() if cfg.rotina_diaria_ativa else None
+    if proximo is not None:
+        fim = min(fim, fila.mes_anterior(proximo))
+    return fim
+
+
+def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quantidade: int) -> int:
+    """`--automatico`: baixa os `quantidade` meses mais antigos da fila que ainda faltam (ver
+    ferramentas/download_automatico.py). Só download: nada é separado nem gravado na base.
+    Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa."""
+    hoje = _hoje()
+    nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fim_da_fila(cfg, hoje))]
+    trava = fila.Trava(PASTA_HISTORICO)
+    with trava as livre:
+        if not livre:
+            log.info("Download automático: outra rodada ainda está baixando (%s, trava em %s). "
+                     "Esta não faz nada.", trava.dona, trava.arquivo)
+            return 0
+        estado = fila.ler_estado(PASTA_HISTORICO)
+        escolhidos = fila.proximos(estado, nomes, quantidade)
+        todos = [Mes(date.fromisoformat(nome + "-01")) for nome in escolhidos]
+        with saida.rodada(log, "LOTE HISTÓRICO — DOWNLOAD AUTOMÁTICO"):
+            if trava.vencida:
+                saida.aviso(log, "Havia uma trava de mais de %s (%s), de uma rodada que não terminou; foi "
+                            "desfeita.", fila.TRAVA_VENCIDA, trava.dona)
+            log.info("Fila de %s a %s; nesta rodada: %s. Só download: o processamento é manual.",
+                     nomes[0], nomes[-1], ", ".join(escolhidos) or "nada (a fila acabou)")
+            _baixar_cada_mes(cfg, todos)
+            if todos:
+                estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
+                fila.anotar(estado, _resultados_para_a_fila(todos), hoje, contar_falhas=True)
+                fila.gravar_estado(PASTA_HISTORICO, estado)
+            saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
+            for mes in todos:
+                log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+            _resumo_da_fila(fila.progresso(estado, nomes), todos)
+    return 1 if any(m.problema_no_download for m in todos) else 0
+
+
+def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
+    saida.linha_em_branco(log)
+    log.info("Histórico: %d de %d mês(es) baixados; faltam %d.", len(p.baixados), p.total, len(p.faltam))
+    log.info("Baixados: %s.", fila.faixas(p.baixados))
+    if p.faltam:
+        log.info("Próximos da fila: %s.", ", ".join(p.faltam[:fila.MESES_POR_RODADA]))
+    for nome, motivo in p.desistidos:
+        log.error("%s saiu da fila depois de %d falhas (%s). Resolva e baixe à mão: "
+                  "python -m ferramentas.lote_historico --de %s --ate %s --so-baixar",
+                  nome, fila.LIMITE_DE_TENTATIVAS, motivo, nome, nome)
+    if todos and any(m.problema_no_download for m in todos):
+        log.warning("Os meses com falha voltam na próxima rodada (o manifesto não baixa o que já veio).")
+    if any(not m.problema_no_download and m.fonte != FONTE_ACERVO for m in todos):
+        log.info("Para processar (à mão, um mês por vez, em ordem cronológica): python -m "
+                 "ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-processar [--executar]")
 
 
 def _resumo_final(feitos: list[Mes], executado: bool, manter_cadernos: bool) -> None:

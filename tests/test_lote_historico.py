@@ -22,7 +22,8 @@ from dbf_cepe.pipeline.relatorio import ResumoRelatorio
 
 @pytest.fixture(autouse=True)
 def _numa_pasta_vazia(tmp_path, monkeypatch):
-    """dados/historico e dados/rotina_diaria.json são relativos: nada vai para o repositório."""
+    """dados/historico (com a fila do download automático) e dados/rotina_diaria.json são relativos: nada vai
+    para o repositório."""
     monkeypatch.chdir(tmp_path)
 
 

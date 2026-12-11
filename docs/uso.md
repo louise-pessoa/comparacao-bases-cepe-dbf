@@ -253,6 +253,65 @@ ferramenta para nesse mês.
 No fim, uma linha por mês: cadernos, decretos, inéditos, já existentes, para conferir, gravados na base e, com
 `--executar`, cadernos apagados e guardados. O log completo fica em `logs\pipeline.log`.
 
+### Download automático do histórico (`--automatico`)
+
+Decisão de 11/12/2026: o **download** do histórico roda sozinho, pelo Agendador de Tarefas do Windows, de manhã e à
+noite; o **processamento** continua manual (quase todo mês ainda tem algum problema a resolver à mão). É diferente da
+[rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), que baixa **e grava** o mês em andamento depois de o
+histórico estar em dia.
+
+```powershell
+python -m ferramentas.lote_historico --automatico               # baixa os 3 próximos meses que faltam
+python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
+```
+
+- **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
+  atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
+  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os 3 meses mais
+  antigos que ainda faltam, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
+  demorado), depois o S3 e o site atual.
+  `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
+- **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
+  data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
+  `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
+  download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
+  manifesto não baixa o que já veio, então só os dias que faltavam).
+- **Mês com falha** volta na rodada seguinte, na frente da fila. Depois de **3 falhas** sai da fila, para não ocupar as
+  rodadas para sempre, e aparece em todo resumo com o motivo; resolva e baixe à mão com
+  `--de AAAA-MM --ate AAAA-MM --so-baixar`: dando certo, ele sai da lista. A rodada em que **todos** os meses falharam
+  não conta tentativa (é rede, proxy, site fora do ar ou Tesseract faltando, não o mês).
+- **Duas rodadas ao mesmo tempo:** a segunda não faz nada (sai com código 0) enquanto houver
+  `dados\historico\download_automatico.lock`. Trava com mais de 11h30 é de uma rodada que não terminou (computador
+  desligado, ou parada pelo limite do agendador) e é desfeita, com aviso no log.
+- **Para processar:** o resumo de cada rodada mostra os meses já baixados (`Baixados: 1999-01 a 2004-01, ...`).
+  Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
+  novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
+  Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta.
+- Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
+  apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
+  de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
+
+Saída: o mesmo `logs\pipeline.log` do resto, com um bloco `LOTE HISTÓRICO — DOWNLOAD AUTOMÁTICO` por rodada.
+Código 0 sem falha (também com a fila no fim ou outra rodada em andamento), 1 com algum mês com falha, 2 em erro.
+
+**Agendar** (uma vez; não precisa de administrador; usa o Python de `.venv`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1                # todo dia, 07:30 e 19:30
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Manha 06:00 -Noite 18:00
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Remover       # desagenda
+```
+
+- Os horários ficam longe das 22h da rotina diária: as duas juntas dobram as consultas ao site, e volume alto pode dar
+  403 (ver "Problemas de rede").
+- PC desligado no horário: a rodada roda assim que ele ligar e a sessão for aberta (bloqueada serve: o
+  `HTTPS_PROXY=auto` depende dela).
+- Uma execução por vez e no máximo 11 horas: a rodada da noite não começa enquanto a da manhã ainda baixa (os meses do
+  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte.
+- Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
+  `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
+  falha; o detalhe está no `logs\pipeline.log`).
+
 ## Rotina diária (Agendador de Tarefas do Windows)
 
 Depois de o histórico estar em dia, a `ferramentas.rotina_diaria` mantém a base atualizada sem rodar nada no terminal.
@@ -576,6 +635,7 @@ python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
+python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
 python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
