@@ -278,3 +278,18 @@ def test_erro_no_meio_do_mes_termina_o_ocr_dos_dias_ja_baixados(tmp_path):
 def test_mes_sem_ocr_nao_le_nada(tmp_path):
     resultado = processar_mes(AcervoDoMes(), "1999-11", tmp_path, ocr=False, leitor=LeitorFalso())
     assert resultado.baixadas == 6 and resultado.conferencia is None and not list(tmp_path.glob("*.pdf"))
+
+
+def test_erro_do_servidor_do_acervo_diz_que_e_do_site(monkeypatch):
+    import io
+    import urllib.error
+
+    pagina = b"<html><head><title>The current identity (IIS APPPOOL\\DefaultAppPool) does not have write access</title>"
+    acervo = Acervo()
+
+    def abrir(pedido, timeout):
+        raise urllib.error.HTTPError(pedido.full_url, 500, "Internal Server Error", {}, io.BytesIO(pagina))
+
+    monkeypatch.setattr(acervo._opener, "open", abrir)
+    with pytest.raises(ErroAcervo, match=r"erro HTTP 500: The current identity .* não do lote: tente mais tarde"):
+        acervo.dias("1999-11")

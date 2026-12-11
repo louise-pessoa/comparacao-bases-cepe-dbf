@@ -54,6 +54,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -170,6 +171,20 @@ def imagem_confere(caminho: str, pagina: int, tamanho: tuple[int, int]) -> bool:
 # ----------------------------------------------------------------------------
 
 
+def _erro_do_servidor(erro: urllib.error.HTTPError) -> str:
+    """A mensagem de um erro 5xx do acervo, com o título da página de erro (em 11/12/2026: "The
+    current identity (IIS APPPOOL\\DefaultAppPool) does not have write access to ... Temporary
+    ASP.NET Files", configuração do servidor deles, em todos os meses)."""
+    try:
+        pagina = erro.read(64 * 1024).decode("utf-8", errors="replace")
+    except OSError:
+        pagina = ""
+    titulo = re.search(r"<title>(.*?)</title>", pagina, re.DOTALL | re.IGNORECASE)
+    detalhe = f": {' '.join(html.unescape(titulo.group(1)).split())[:200]}" if titulo else ""
+    return (f"o servidor do acervo deu erro HTTP {erro.code}{detalhe}. O problema é do site "
+            f"(https://{HOST}), não do lote: tente mais tarde")
+
+
 class _SemRedirecionamento(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
         raise ErroAcervo(f"redirecionamento recusado ({code}) para {newurl}")
@@ -204,11 +219,16 @@ class Acervo:
             corpo = urllib.parse.urlencode(dados).encode()
             cabecalhos.update({"X-Requested-With": "XMLHttpRequest", "X-MicrosoftAjax": "Delta=true",
                                "Content-Type": "application/x-www-form-urlencoded; charset=utf-8"})
-        with self._opener.open(urllib.request.Request(url, data=corpo, headers=cabecalhos),
-                               timeout=TIMEOUT_SEGUNDOS) as resposta:
-            if resposta.status != 200:
-                raise ErroAcervo(f"HTTP {resposta.status} em {url}")
-            return resposta.read(MAX_BYTES_POR_PAGINA + 1)
+        try:
+            with self._opener.open(urllib.request.Request(url, data=corpo, headers=cabecalhos),
+                                   timeout=TIMEOUT_SEGUNDOS) as resposta:
+                if resposta.status != 200:
+                    raise ErroAcervo(f"HTTP {resposta.status} em {url}")
+                return resposta.read(MAX_BYTES_POR_PAGINA + 1)
+        except urllib.error.HTTPError as erro:
+            if erro.code < 500:
+                raise
+            raise ErroAcervo(_erro_do_servidor(erro)) from erro
 
     def _texto(self, url: str, dados: dict[str, str] | None = None) -> str:
         return self._abrir(url, dados).decode("utf-8", errors="replace")
