@@ -30,6 +30,8 @@ e, para cada mês, em ordem cronológica:
 O processamento para ANTES de gravar qualquer coisa do mês quando:
   - o download não trouxe nenhum caderno, ou houve falha / falta de conexão (com --so-processar:
     a pasta do mês não tem caderno);
+  - o download indicou possível bloqueio do servidor (muitos dias com edição, de terça a sábado,
+    respondendo só 403: ver captura.suspeita_de_bloqueio);
   - algum decreto da DBF foi reprovado no critério da leitura em cascata (texto cortado ou
     misturado: revisão manual);
   - algum decreto da DBF que a base já tem ficou com similaridade abaixo de 95%;
@@ -115,6 +117,9 @@ _MES_NO_FORMATO_ANTIGO = re.compile(r"^\d{4}-\d{2}$")
 # As datas de corte ficam em captura.py (PRIMEIRO_DIA_DO_S3, ULTIMO_DIA_DO_S3), as mesmas do --baixar.
 FONTE_ACERVO = "acervo"
 SIMILARIDADE_MINIMA = 0.95
+# Dias com edição (terça a sábado) seguidos respondendo só 403 que interrompem o download
+# do mês na hora (possível bloqueio do servidor), sem consultar os dias que faltam.
+PARAR_APOS_403_SEGUIDOS = 5
 
 
 class ErroDeUso(Exception):
@@ -180,6 +185,7 @@ class Mes:
     limpeza: limpeza_dos_cadernos.ResultadoLimpeza | None = None
     baixado: bool = False  # o download rodou nesta execução (sem --so-processar)
     problema_no_download: str = ""  # vazio = download sem falha
+    bloqueio: bool = False  # o download indicou possível bloqueio do servidor
     parada: str = ""  # motivo da parada do processamento; vazio = mês concluído
     acervo: acervo_sdoe.ResultadoDoMes | None = None  # só nos meses do acervo digitalizado
     ate: date | None = None  # último dia a baixar (rotina diária: hoje); None = o fim do mês
@@ -455,9 +461,16 @@ def baixar_mes(cfg: Configuracao, mes: Mes, exigir_cadernos: bool = True) -> Mes
              extra={"estrutura": True, "chave": mes.nome})
     if mes.fonte == FONTE_ACERVO:
         return baixar_mes_do_acervo(cfg, mes, pasta)
-    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte)
+    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte,
+                         parar_apos_403_seguidos=PARAR_APOS_403_SEGUIDOS)
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
-    if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
+    if downloads.suspeita_de_bloqueio:
+        mes.bloqueio = True
+        mes.problema_no_download = (
+            f"possível bloqueio do servidor: {downloads.suspeita_de_bloqueio}. Espere algumas horas "
+            "(ou até amanhã) e rode de novo a partir deste mês; o manifesto não baixa o que já veio"
+        )
+    elif downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
         mes.problema_no_download = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
     elif not mes.cadernos_baixados:
         if exigir_cadernos:
@@ -715,17 +728,28 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
-    for mes in todos:
+    """Baixa os meses em ordem. Com possível bloqueio do servidor num mês, não baixa os seguintes
+    (insistir só piora): eles ficam com o problema anotado, sem contar como falha na fila."""
+    for i, mes in enumerate(todos):
         baixar_mes(cfg, mes)
         saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
         log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+        if mes.bloqueio:
+            for seguinte in todos[i + 1:]:
+                seguinte.problema_no_download = f"não baixado: download interrompido por possível bloqueio em {mes.nome}"
+            if todos[i + 1:]:
+                log.error("Possível bloqueio do servidor em %s: os meses seguintes (%s) não foram baixados.",
+                          mes.nome, ", ".join(m.nome for m in todos[i + 1:]))
+            return
 
 
 def _resultados_para_a_fila(todos: list[Mes]) -> list[fila.Resultado]:
-    """Para a fila, `cadernos` do mês do acervo é o número de dias baixados."""
+    """Para a fila, `cadernos` do mês do acervo é o número de dias baixados. Mês com possível
+    bloqueio, ou não baixado por causa dele, fica de fora: não é falha do mês, e ele continua na
+    fila para a próxima rodada."""
     return [fila.Resultado(m.nome, m.problema_no_download,
                            len(m.acervo.dias) if m.acervo is not None else m.cadernos_baixados, m.fonte, m.fim)
-            for m in todos]
+            for m in todos if m.baixado and not m.bloqueio]
 
 
 def _anotar_na_fila(todos: list[Mes]) -> None:

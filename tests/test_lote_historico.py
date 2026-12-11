@@ -81,7 +81,8 @@ class Roteiro:
     """Respostas controladas da captura, da separação e do lote, e o registro das chamadas."""
 
     def __init__(
-        self, monkeypatch, *, baixados=5, sem_conexao=0, sem_conexao_em=(), separacao=None, gravacao=None, simulacao=None, lote=None,
+        self, monkeypatch, *, baixados=5, sem_conexao=0, sem_conexao_em=(), bloqueio="", bloqueio_em=(),
+        separacao=None, gravacao=None, simulacao=None, lote=None,
         limpeza=None,
     ):
         self.chamadas: list[str] = []
@@ -91,10 +92,13 @@ class Roteiro:
         self.lote = lote or Counter({Destino.CONCLUIDO: 2})
         self.limpeza = limpeza or ResultadoLimpeza(apagados=["a.pdf", "b.pdf"], mantidos=[Avaliacao("c.pdf", ["x"])])
 
-        def capturar(cfg, inicio, fim, simular, fonte):
+        def capturar(cfg, inicio, fim, simular, fonte, parar_apos_403_seguidos=None):
+            assert parar_apos_403_seguidos == lh.PARAR_APOS_403_SEGUIDOS
             self.chamadas.append(f"baixar {inicio:%Y-%m} {fonte} em {cfg.pasta_cadernos.as_posix()}")
             falhas = sem_conexao + (f"{inicio:%Y-%m}" in sem_conexao_em)
-            return Counter({captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: falhas})
+            resumo = captura.ResumoCaptura({captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: falhas})
+            resumo.suspeita_de_bloqueio = bloqueio or ("5 de 5 dias com edição" if f"{inicio:%Y-%m}" in bloqueio_em else "")
+            return resumo
 
         def relatorio(cfg, pasta, gravar=False, comparar=False):
             self.chamadas.append("gravar" if gravar else "comparar")
@@ -157,6 +161,8 @@ def test_sem_executar_so_simula_e_esvazia_pendentes(cfg, monkeypatch):
     [
         ({"baixados": 0}, ["baixar"], "nenhum caderno"),
         ({"sem_conexao": 1}, ["baixar"], "sem conexão"),
+        ({"bloqueio": "3 de 20 dias com edição responderam só 403"}, ["baixar"], "possível bloqueio do servidor: 3 de 20"),
+        ({"bloqueio": "20 de 20 dias", "baixados": 0}, ["baixar"], "possível bloqueio"),
         ({"separacao": ResumoRelatorio(reprovados_dbf=["Decreto 9.pdf (c, p. 1): sem fecho"])}, ["baixar", "comparar"], "reprovado"),
         ({"gravacao": ResumoRelatorio(falhas=1)}, ["baixar", "comparar", "gravar"], "não puderam ser gravados"),
         ({"simulacao": Counter({Destino.ENVIADO_ERROS: 1})}, ["baixar", "comparar", "gravar", "simular"], "erros"),
@@ -199,6 +205,26 @@ def test_main_so_baixar_segue_apos_falha_e_nao_processa(cfg, monkeypatch, capsys
     assert [c.split()[1] for c in r.chamadas] == ["2020-03", "2020-04", "2020-05"]
     assert all(c.startswith("baixar") for c in r.chamadas)
     assert "FALHA NO DOWNLOAD" in capsys.readouterr().out
+
+
+def test_main_possivel_bloqueio_nao_baixa_os_meses_seguintes(cfg, monkeypatch, capsys):
+    r = Roteiro(monkeypatch, bloqueio_em={"2020-04"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-06", "--executar"]) == 1
+    # 2020-05 e 2020-06 nem são consultados; 2020-03 é processado e o processamento para em 2020-04.
+    assert [c.split()[1] for c in r.chamadas if c.startswith("baixar")] == ["2020-03", "2020-04"]
+    assert [c.split()[0] for c in r.chamadas[2:]] == ["comparar", "gravar", "simular", "lote", "limpar"]
+    saida = capsys.readouterr().out
+    assert "Parou em 2020-04" in saida and "possível bloqueio do servidor" in saida
+    assert "os meses seguintes (2020-05, 2020-06) não foram baixados" in saida
+
+
+def test_main_so_baixar_para_no_possivel_bloqueio(cfg, monkeypatch, capsys):
+    r = Roteiro(monkeypatch, bloqueio_em={"2020-03"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-05", "--so-baixar"]) == 1
+    assert [c.split()[1] for c in r.chamadas] == ["2020-03"]
+    assert "não baixado: download interrompido por possível bloqueio em 2020-03" in capsys.readouterr().out
 
 
 def test_main_so_baixar_ok(cfg, monkeypatch):
@@ -537,7 +563,7 @@ def test_mes_ate_hoje_baixa_so_ate_o_dia(cfg, monkeypatch):
     periodos = []
     r = Roteiro(monkeypatch)
     original = lh.capturar
-    monkeypatch.setattr(lh, "capturar", lambda c, i, f, s, fonte: periodos.append((i, f)) or original(c, i, f, s, fonte))
+    monkeypatch.setattr(lh, "capturar", lambda c, i, f, s, fonte, **k: periodos.append((i, f)) or original(c, i, f, s, fonte, **k))
     lh.rodar_mes(cfg, lh.Mes(date(2026, 12, 1), ate=date(2026, 12, 15)), executar_de_verdade=True, limpar=False)
     assert periodos == [(date(2026, 12, 1), date(2026, 12, 15))] and r.chamadas[-1] == "lote"
     assert lh.Mes(date(2026, 11, 1), ate=date(2026, 12, 15)).ultimo_dia == date(2026, 11, 30)

@@ -75,8 +75,10 @@ def capturar(
     fim: date,
     simular: bool = False,
     fonte: str = captura.FONTE_PADRAO,
-) -> Counter[captura.StatusDownload]:
-    """Etapa 1: baixa os cadernos do período e devolve a contagem por situação."""
+    parar_apos_403_seguidos: int | None = None,
+) -> captura.ResumoCaptura:
+    """Etapa 1: baixa os cadernos do período e devolve a contagem por situação,
+    com a suspeita de bloqueio do servidor (vazia quando não há)."""
     with formato.rodada(log, "CAPTURA DOS CADERNOS"):
         log.info("De %s a %s, fonte %s, em %s.", inicio, fim, fonte, cfg.pasta_cadernos)
         if simular:
@@ -99,8 +101,10 @@ def capturar(
         resultados = captura.baixar_cadernos(
             inicio, fim, cfg.pasta_cadernos, cadernos=cadernos, simular=simular,
             proxy=endereco_proxy, ssl_estrito=cfg.ssl_estrito,
+            parar_apos_403_seguidos=parar_apos_403_seguidos,
         )
-        resumo: Counter[captura.StatusDownload] = Counter(r.status for r in resultados)
+        resumo = captura.ResumoCaptura(r.status for r in resultados)
+        resumo.suspeita_de_bloqueio = captura.suspeita_de_bloqueio(resultados)
         formato.fechar(log)
         for status, quantidade in resumo.most_common():
             log.info("%5d  %s", quantidade, status.value)

@@ -111,8 +111,9 @@ nenhum decreto chega duas vezes.
   deveriam ter edição (terça a sábado) respondem só 403: na hora, ao chegar a 3 dias seguidos, e no fim do download,
   se houver 3 ou mais seguidos ou se pelo menos 25% desses dias (no mínimo 5) derem só 403. Feriados explicam 1 ou 2
   dias, não isso. Nesse caso, espere algumas horas (ou até o dia seguinte), reduza o volume e rode o mesmo período de
-  novo: dias sem edição não vão para o manifesto. Segunda e domingo não contam, e um dia com algum caderno encontrado
-  também não (a Extra e o Legislativo faltam com frequência).
+  novo: dias sem edição não vão para o manifesto. O `lote_historico` para nesse caso (ver "Vários meses de uma vez").
+  Segunda e domingo não contam, e um dia com algum caderno encontrado também não (a Extra e o Legislativo faltam com
+  frequência).
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
@@ -213,11 +214,16 @@ python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar -
   falhas antes de processar.
 - Sem nenhum dos dois, um mês cujo download teve falha para o processamento nesse mês (os anteriores são processados).
   Sobra em `dados\pendentes` ou falta de `PASTA_DBF` não impedem o download: só o processamento não começa.
+- **Possível bloqueio do servidor** (muitos dias com edição respondendo só 403; ver "403" na etapa 1) é a exceção ao
+  "nunca para": no 5º dia com edição seguido só com 403, o download do mês para na hora, e os meses seguintes não são
+  baixados (vale também para o `--automatico`, sem contar como falha na fila). Espere algumas horas (ou até o dia
+  seguinte) e rode de novo a partir do mês que parou.
 - Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
 
 O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
+- o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1);
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
 - um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
   OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
