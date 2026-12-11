@@ -20,6 +20,12 @@ from dbf_cepe.pipeline.lote import Destino
 from dbf_cepe.pipeline.relatorio import ResumoRelatorio
 
 
+@pytest.fixture(autouse=True)
+def _na_pasta_temporaria(tmp_path, monkeypatch):
+    """dados/historico é relativo: os testes não gravam a fila do download automático no repositório."""
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture
 def cfg(tmp_path):
     c = Configuracao(

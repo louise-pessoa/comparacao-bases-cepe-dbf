@@ -1,0 +1,203 @@
+"""Fila do download automático do lote histórico: que meses já foram baixados, quais faltam e
+quais falharam, para o agendador do Windows baixar o histórico aos poucos, sem ninguém escolher
+os meses (`python -m ferramentas.lote_historico --automatico`).
+
+Etapa: só a 1 (captura). O processamento continua manual (decisão de 11/12/2026: quase todo mês
+ainda tem algum problema a resolver à mão), com `--so-processar` nos meses já baixados.
+
+Recebe a pasta do histórico (dados/historico); guarda nela:
+  - download_automatico.json: por mês ("1999-01"), {"situacao": "baixado", "em", "cadernos",
+    "fonte"} ou {"situacao": "falha", "tentativas", "em", "motivo"};
+  - download_automatico.lock: existe enquanto uma rodada automática baixa (PID e hora dentro).
+
+Decisões e limites:
+  - a fila vai do primeiro mês do histórico (PRIMEIRO_MES: 1999-01, o ano do PRODEPE, Lei
+    11.675/1999, e o começo do histórico da decisão de 17/11/2026) até o mês anterior ao atual:
+    o mês corrente é da rotina diária (`--so-baixar` do mês), que baixa enquanto ele não acaba;
+  - mês só conta como baixado se o download terminou sem falha DEPOIS do fim do mês (o download
+    no meio do mês, da rotina diária, não fecha o mês); qualquer download sem falha conta, o
+    automático ou o manual (`--so-baixar`, ou o lote completo);
+  - mês com falha volta para a frente da fila na rodada seguinte; depois de LIMITE_DE_TENTATIVAS
+    falhas, sai da fila (para não ocupar a rodada para sempre) e aparece em todo resumo, até um
+    download manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa:
+    é rede, proxy, site fora do ar ou Tesseract faltando, não o mês;
+  - a trava impede duas rodadas automáticas ao mesmo tempo (a da noite com a da manhã ainda
+    baixando, possível nos meses do acervo, por causa do OCR). Trava com mais de TRAVA_VENCIDA é
+    de uma rodada que morreu (computador desligado no meio, ou parada pelo agendador, que tem
+    limite de 11 horas em docs/uso.md): é desfeita, com aviso. TRAVA_VENCIDA fica entre esse
+    limite e as 12 horas entre as duas rodadas do dia, para a rodada parada não custar a seguinte.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+PRIMEIRO_MES = date(1999, 1, 1)
+MESES_POR_RODADA = 3
+LIMITE_DE_TENTATIVAS = 3
+TRAVA_VENCIDA = timedelta(hours=11, minutes=30)
+NOME_ESTADO = "download_automatico.json"
+NOME_TRAVA = "download_automatico.lock"
+
+BAIXADO = "baixado"
+FALHA = "falha"
+
+
+class ErroFila(Exception):
+    pass
+
+
+def _agora() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def mes_anterior(hoje: date) -> date:
+    return (hoje.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+def ler_estado(historico: Path) -> dict[str, dict[str, Any]]:
+    """Os meses anotados (vazio se o arquivo ainda não existe). Arquivo ilegível é erro: não
+    é sobrescrito, para não perder o que já foi baixado."""
+    arquivo = historico / NOME_ESTADO
+    if not arquivo.exists():
+        return {}
+    try:
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+        meses = dados["meses"]
+        if not isinstance(meses, dict):
+            raise TypeError
+        return meses
+    except (OSError, ValueError, KeyError, TypeError) as erro:
+        raise ErroFila(f"{arquivo} não pôde ser lido ({erro}); corrija ou apague o arquivo "
+                       "(apagado, a fila confere de novo os meses, sem baixar o que já está no manifesto)")
+
+
+def gravar_estado(historico: Path, meses: dict[str, dict[str, Any]]) -> None:
+    """Grava num temporário e troca (nunca deixa o arquivo pela metade)."""
+    historico.mkdir(parents=True, exist_ok=True)
+    arquivo = historico / NOME_ESTADO
+    temporario = arquivo.with_suffix(".tmp")
+    conteudo = {"versao": 1, "meses": dict(sorted(meses.items()))}
+    temporario.write_text(json.dumps(conteudo, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(temporario, arquivo)
+
+
+def desistido(entrada: dict[str, Any] | None) -> bool:
+    return bool(entrada) and entrada.get("situacao") == FALHA and entrada.get("tentativas", 0) >= LIMITE_DE_TENTATIVAS
+
+
+def pendente(entrada: dict[str, Any] | None) -> bool:
+    return not entrada or (entrada.get("situacao") != BAIXADO and not desistido(entrada))
+
+
+def proximos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
+    """Os `quantidade` primeiros meses de `nomes` (em ordem) que ainda faltam baixar."""
+    return [nome for nome in nomes if pendente(estado.get(nome))][:quantidade]
+
+
+@dataclass
+class Resultado:
+    nome: str
+    problema: str = ""  # vazio = baixado sem falha
+    cadernos: int = 0
+    fonte: str = ""
+    fim_do_mes: date | None = None
+
+
+def anotar(estado: dict[str, dict[str, Any]], resultados: list[Resultado], hoje: date,
+           contar_falhas: bool) -> None:
+    """Atualiza `estado` com o download destes meses. Sucesso depois do fim do mês: baixado.
+    Falha: só com `contar_falhas` (a rodada automática), e não quando todos falharam."""
+    falhas_contam = contar_falhas and any(not r.problema for r in resultados)
+    for r in resultados:
+        if not r.problema:
+            if r.fim_do_mes is None or hoje > r.fim_do_mes:
+                estado[r.nome] = {"situacao": BAIXADO, "em": _agora(), "cadernos": r.cadernos, "fonte": r.fonte}
+            continue
+        if not contar_falhas:
+            continue
+        anterior = estado.get(r.nome) or {}
+        tentativas = anterior.get("tentativas", 0) if anterior.get("situacao") == FALHA else 0
+        estado[r.nome] = {"situacao": FALHA, "tentativas": tentativas + (1 if falhas_contam else 0),
+                          "em": _agora(), "motivo": r.problema}
+
+
+@dataclass
+class Progresso:
+    total: int
+    baixados: list[str] = field(default_factory=list)
+    desistidos: list[tuple[str, str]] = field(default_factory=list)  # (mês, motivo)
+    faltam: list[str] = field(default_factory=list)
+
+
+def progresso(estado: dict[str, dict[str, Any]], nomes: list[str]) -> Progresso:
+    p = Progresso(total=len(nomes))
+    for nome in nomes:
+        entrada = estado.get(nome)
+        if entrada and entrada.get("situacao") == BAIXADO:
+            p.baixados.append(nome)
+        elif desistido(entrada):
+            p.desistidos.append((nome, entrada.get("motivo", "") if entrada else ""))
+        else:
+            p.faltam.append(nome)
+    return p
+
+
+def faixas(nomes: list[str]) -> str:
+    """["2020-01", "2020-02", "2020-04"] -> "2020-01 a 2020-02, 2020-04" (meses seguidos juntos)."""
+    if not nomes:
+        return "nenhum"
+
+    def numero(nome: str) -> int:
+        return int(nome[:4]) * 12 + int(nome[5:7])
+
+    partes: list[str] = []
+    inicio = anterior = nomes[0]
+    for nome in nomes[1:] + [""]:
+        if nome and numero(nome) == numero(anterior) + 1:
+            anterior = nome
+            continue
+        partes.append(inicio if inicio == anterior else f"{inicio} a {anterior}")
+        inicio = anterior = nome
+    return ", ".join(partes)
+
+
+class Trava:
+    """`with Trava(historico) as livre:` — `livre` é False se outra rodada já está baixando.
+    `vencida` diz se havia uma trava velha, desfeita."""
+
+    def __init__(self, historico: Path, agora: datetime | None = None):
+        self.arquivo = historico / NOME_TRAVA
+        self.agora = agora
+        self.minha = False
+        self.vencida = False
+        self.dona = ""
+
+    def __enter__(self) -> bool:
+        self.arquivo.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(2):
+            try:
+                with open(self.arquivo, "x", encoding="utf-8") as saida:
+                    saida.write(f"pid {os.getpid()}, desde {_agora()}\n")
+                self.minha = True
+                return True
+            except FileExistsError:
+                try:
+                    self.dona = self.arquivo.read_text(encoding="utf-8").strip()
+                    criada = datetime.fromtimestamp(self.arquivo.stat().st_mtime)
+                except OSError:
+                    continue  # sumiu entre o open e o stat: tenta de novo
+                if (self.agora or datetime.now()) - criada < TRAVA_VENCIDA:
+                    return False
+                self.vencida = True
+                self.arquivo.unlink(missing_ok=True)
+        return False
+
+    def __exit__(self, *_: object) -> None:
+        if self.minha:
+            self.arquivo.unlink(missing_ok=True)

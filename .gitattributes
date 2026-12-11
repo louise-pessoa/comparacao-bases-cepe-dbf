@@ -1,3 +1,6 @@
 # PDFs são binários: impede que o Git converta quebras de linha (core.autocrlf
 # no Windows), o que corromperia as amostras de teste em tests/amostras/.
 *.pdf binary
+
+# Scripts do Windows (Agendador de Tarefas): sempre com CRLF.
+*.cmd text eol=crlf

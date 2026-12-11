@@ -1,0 +1,193 @@
+"""Download automático do lote histórico (--automatico): a fila de meses, a trava e a rodada.
+Sem rede: a captura e o acervo são trocados pelas versões controladas de test_lote_historico."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import date, datetime, timedelta
+
+import pytest
+
+import download_automatico as fila
+import lote_historico as lh
+from test_lote_historico import AcervoFalso, Roteiro, cfg  # noqa: F401 (fixture)
+
+HOJE = date(2026, 12, 11)
+
+
+@pytest.fixture(autouse=True)
+def _ambiente(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(lh, "_hoje", lambda: HOJE)
+
+
+def _estado() -> dict:
+    return fila.ler_estado(lh.PASTA_HISTORICO)
+
+
+def _anotar(meses: dict) -> None:
+    fila.gravar_estado(lh.PASTA_HISTORICO, meses)
+
+
+# ---- fila (sem rede) -------------------------------------------------------------------------
+
+
+def test_proximos_pula_os_baixados_e_os_que_falharam_demais():
+    estado = {
+        "1999-01": {"situacao": "baixado"},
+        "1999-02": {"situacao": "falha", "tentativas": 1},
+        "1999-03": {"situacao": "falha", "tentativas": fila.LIMITE_DE_TENTATIVAS},
+    }
+    nomes = ["1999-01", "1999-02", "1999-03", "1999-04", "1999-05", "1999-06"]
+    assert fila.proximos(estado, nomes, 3) == ["1999-02", "1999-04", "1999-05"]
+
+
+def test_anotar_conta_tentativa_so_quando_algum_mes_deu_certo():
+    fim = date(1999, 1, 31)
+    estado: dict = {}
+    todos_falharam = [fila.Resultado("1999-01", "sem conexão", fim_do_mes=fim),
+                      fila.Resultado("1999-02", "sem conexão", fim_do_mes=fim)]
+    fila.anotar(estado, todos_falharam, HOJE, contar_falhas=True)
+    assert estado["1999-01"]["situacao"] == "falha" and estado["1999-01"]["tentativas"] == 0
+    um_deu_certo = [fila.Resultado("1999-01", "não tem o mês", fim_do_mes=fim),
+                    fila.Resultado("1999-02", cadernos=20, fonte="acervo", fim_do_mes=fim)]
+    fila.anotar(estado, um_deu_certo, HOJE, contar_falhas=True)
+    assert estado["1999-01"]["tentativas"] == 1 and estado["1999-01"]["motivo"] == "não tem o mês"
+    assert estado["1999-02"]["situacao"] == "baixado" and estado["1999-02"]["cadernos"] == 20
+
+
+def test_anotar_manual_nao_anota_falha_e_nao_fecha_o_mes_em_andamento():
+    estado: dict = {"2026-11": {"situacao": "falha", "tentativas": 3}}
+    fila.anotar(estado, [
+        fila.Resultado("2026-11", fim_do_mes=date(2026, 11, 30)),  # resolvido à mão: sai da lista
+        fila.Resultado("2026-12", fim_do_mes=date(2026, 12, 31)),  # rotina diária: o mês não acabou
+        fila.Resultado("2026-10", "falha", fim_do_mes=date(2026, 10, 31)),
+    ], HOJE, contar_falhas=False)
+    assert estado == {"2026-11": estado["2026-11"]} and estado["2026-11"]["situacao"] == "baixado"
+
+
+def test_faixas():
+    assert fila.faixas([]) == "nenhum"
+    assert fila.faixas(["1999-11", "1999-12", "2000-01", "2000-03"]) == "1999-11 a 2000-01, 2000-03"
+
+
+def test_estado_ilegivel_nao_e_sobrescrito(tmp_path):
+    (tmp_path / fila.NOME_ESTADO).write_text("{quebrado", encoding="utf-8")
+    with pytest.raises(fila.ErroFila, match="não pôde ser lido"):
+        fila.ler_estado(tmp_path)
+
+
+def test_trava(tmp_path):
+    with fila.Trava(tmp_path) as livre:
+        assert livre
+        with fila.Trava(tmp_path) as outra:
+            assert not outra
+        assert (tmp_path / fila.NOME_TRAVA).exists()
+    assert not (tmp_path / fila.NOME_TRAVA).exists()
+
+
+def test_trava_vencida_e_desfeita(tmp_path):
+    arquivo = tmp_path / fila.NOME_TRAVA
+    arquivo.write_text("pid 1, desde ontem", encoding="utf-8")
+    velha = (datetime.now() - fila.TRAVA_VENCIDA - timedelta(minutes=1)).timestamp()
+    os.utime(arquivo, (velha, velha))
+    trava = fila.Trava(tmp_path)
+    with trava as livre:
+        assert livre and trava.vencida and trava.dona == "pid 1, desde ontem"
+
+
+# ---- rodada (--automatico) -------------------------------------------------------------------
+
+
+def test_primeira_rodada_comeca_no_primeiro_mes_do_historico(cfg, monkeypatch, capsys):  # noqa: F811
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico"]) == 0
+    assert a.chamadas == [f"acervo 1999-0{n} em dados/historico/1999/1999-0{n}" for n in (1, 2, 3)]
+    assert r.chamadas == []  # nada de separação, lote ou limpeza
+    estado = _estado()
+    assert list(estado) == ["1999-01", "1999-02", "1999-03"]
+    assert all(e["situacao"] == "baixado" and e["fonte"] == "acervo" for e in estado.values())
+    saida = capsys.readouterr().out
+    assert "Histórico: 3 de 335 mês(es) baixados" in saida  # 1999-01 a 2026-11
+    assert "Próximos da fila: 1999-04, 1999-05, 1999-06" in saida
+
+
+def test_rodada_segue_de_onde_parou_e_vai_ate_o_mes_anterior(cfg, monkeypatch, capsys):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    _anotar({f"{m:%Y-%m}": {"situacao": "baixado"} for m in lh.meses(date(1999, 1, 1), date(2026, 9, 1))})
+    assert lh.main(["--automatico"]) == 0
+    assert [c.split()[1] for c in r.chamadas] == ["2026-10", "2026-11"]  # 2026-12 é da rotina diária
+    assert lh.main(["--automatico"]) == 0
+    assert len(r.chamadas) == 2
+    assert "nada (a fila acabou)" in capsys.readouterr().out
+
+
+def test_mes_com_falha_volta_na_rodada_seguinte_e_sai_depois_do_limite(cfg, monkeypatch, capsys):  # noqa: F811
+    r = Roteiro(monkeypatch, sem_conexao_em={"2004-01"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    args = ["--automatico", "--de", "2004-01", "--ate", "2004-12"]
+    for rodada in range(1, fila.LIMITE_DE_TENTATIVAS + 1):
+        r.chamadas.clear()
+        assert lh.main(args) == 1
+        assert r.chamadas[0].split()[1] == "2004-01"
+        assert _estado()["2004-01"]["tentativas"] == rodada
+    r.chamadas.clear()
+    assert lh.main(args) == 0
+    assert "2004-01" not in [c.split()[1] for c in r.chamadas]
+    saida = capsys.readouterr().out
+    assert "2004-01 saiu da fila depois de 3 falhas" in saida and "--so-baixar" in saida
+
+    # O --so-baixar manual que dá certo tira o mês da lista.
+    Roteiro(monkeypatch)
+    assert lh.main(["--de", "2004-01", "--ate", "2004-01", "--so-baixar"]) == 0
+    assert _estado()["2004-01"]["situacao"] == "baixado"
+
+
+def test_rodada_em_que_tudo_falha_nao_gasta_tentativa(cfg, monkeypatch, capsys):  # noqa: F811
+    Roteiro(monkeypatch, sem_conexao=1)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--de", "2004-01"]) == 1
+    assert {e["tentativas"] for e in _estado().values()} == {0}
+
+
+def test_outra_rodada_em_andamento_nao_faz_nada(cfg, monkeypatch, capsys):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    lh.PASTA_HISTORICO.mkdir(parents=True)
+    (lh.PASTA_HISTORICO / fila.NOME_TRAVA).write_text("pid 99, desde agora", encoding="utf-8")
+    assert lh.main(["--automatico"]) == 0
+    assert r.chamadas == []
+    assert "outra rodada ainda está baixando" in capsys.readouterr().out
+
+
+def test_meses_por_rodada_e_combinacoes_recusadas(cfg, monkeypatch):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--de", "2004-01", "--meses", "5"]) == 0
+    assert len(r.chamadas) == 5
+    for argv in (["--automatico", "--executar"], ["--automatico", "--so-baixar"], ["--de", "2004-01",
+                 "--ate", "2004-01", "--meses", "2"], ["--automatico", "--meses", "0"]):
+        with pytest.raises(SystemExit):
+            lh.main(argv)
+
+
+def test_fila_ilegivel_para_antes_de_baixar(cfg, monkeypatch, capsys):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    lh.PASTA_HISTORICO.mkdir(parents=True)
+    (lh.PASTA_HISTORICO / fila.NOME_ESTADO).write_text("{", encoding="utf-8")
+    assert lh.main(["--automatico"]) == 2
+    assert r.chamadas == [] and "não pôde ser lido" in capsys.readouterr().err
+    assert not (lh.PASTA_HISTORICO / fila.NOME_TRAVA).exists()
+
+
+def test_formato_do_arquivo_da_fila(cfg, monkeypatch):  # noqa: F811
+    Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--de", "2004-01", "--meses", "1"]) == 0
+    dados = json.loads((lh.PASTA_HISTORICO / fila.NOME_ESTADO).read_text(encoding="utf-8"))
+    assert dados["versao"] == 1
+    assert dados["meses"]["2004-01"] | {"em": "x"} == {"situacao": "baixado", "em": "x", "cadernos": 5, "fonte": "s3"}
