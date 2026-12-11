@@ -195,7 +195,8 @@ Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
-- um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade;
+- um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
+  OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
 - algum decreto não pôde ir para `dados\pendentes`;
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 

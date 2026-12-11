@@ -54,6 +54,8 @@ def test_motivos_na_separacao():
             ("Decreto 2.pdf", Comparacao(lido=True, similaridade=0.995, so_na_base=1)),
             ("Decreto 3.pdf", Comparacao(lido=False)),
             ("Decreto 4.pdf", Comparacao(lido=True, similaridade=1.0)),
+            # Base em imagem lida por OCR: a diferença vai para conferir, não para o lote.
+            ("Decreto 38015.pdf", Comparacao(lido=True, similaridade=0.8756, por_ocr=True, total_trechos=1)),
         ],
     )
     motivos = lh.motivos_de_parada_na_separacao(resumo)

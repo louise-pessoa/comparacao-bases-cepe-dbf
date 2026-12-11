@@ -136,6 +136,11 @@ def motivos_de_parada_na_separacao(resumo: ResumoRelatorio) -> list[str]:
     motivos += [f"edital da DBF com número repetido na base em outra série, a conferir: {r}"
                 for r in resumo.series_a_conferir]
     for nome, comparado in resumo.comparacoes:
+        # Base lida por OCR: a similaridade é com o texto cru do OCR (cai com o ruído: 87,56% no
+        # Decreto 38015 de 2012, confiança média 88, com uma só diferença real). Ali quem decide
+        # são as diferenças que o OCR não explica, e com alguma o decreto vai para conferir.
+        if comparado.por_ocr:
+            continue
         if comparado.lido and not comparado.identico and comparado.similaridade < SIMILARIDADE_MINIMA:
             motivos.append(f"{nome}: similaridade {comparado.similaridade:.2%} com o arquivo da base")
     return motivos
