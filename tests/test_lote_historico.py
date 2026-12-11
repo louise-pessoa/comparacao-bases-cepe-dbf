@@ -81,7 +81,8 @@ class Roteiro:
         self.lote = lote or Counter({Destino.CONCLUIDO: 2})
         self.limpeza = limpeza or ResultadoLimpeza(apagados=["a.pdf", "b.pdf"], mantidos=[Avaliacao("c.pdf", ["x"])])
 
-        def capturar(cfg, inicio, fim, simular, fonte):
+        def capturar(cfg, inicio, fim, simular, fonte, parar_apos_403_seguidos=None):
+            assert parar_apos_403_seguidos == lh.PARAR_APOS_403_SEGUIDOS
             self.chamadas.append(f"baixar {inicio:%Y-%m} {fonte} em {cfg.pasta_cadernos.as_posix()}")
             resumo = captura.ResumoCaptura(
                 {captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: sem_conexao}

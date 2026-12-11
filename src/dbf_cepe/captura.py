@@ -476,6 +476,7 @@ def baixar_cadernos(
     pausa: float = PAUSA_ENTRE_REQUISICOES,
     proxy: str | None = None,
     ssl_estrito: bool = True,
+    parar_apos_403_seguidos: int | None = None,
 ) -> list[ResultadoDownload]:
     """Baixa os cadernos do período (inclusive) para `pasta_cadernos`.
 
@@ -483,6 +484,9 @@ def baixar_cadernos(
     Falhas de um caderno não interrompem os demais, exceto a falta de conexão:
     depois de LIMITE_SEM_CONEXAO cadernos seguidos sem conexão, o restante do
     período é cancelado (senão cada caderno custaria minutos de espera).
+    Com `parar_apos_403_seguidos`, o restante do período também é cancelado
+    quando esse número de dias com edição seguidos responde só 403 (possível
+    bloqueio: insistir só piora).
     """
     dias = dias_do_periodo(inicio, fim)
     tentativas = max(1, tentativas)
@@ -509,6 +513,15 @@ def baixar_cadernos(
     seguidos_403 = 0
     for dia in dias:
         if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
+            break
+        if parar_apos_403_seguidos and seguidos_403 >= parar_apos_403_seguidos:
+            log.error(
+                "%d dias com edição seguidos (até %s) responderam só 403: o restante do "
+                "período (a partir de %s) foi cancelado por possível bloqueio do servidor. "
+                "Espere algumas horas (ou até amanhã) e rode de novo; o que já foi baixado "
+                "continua no manifesto.",
+                seguidos_403, resultados[-1].dia, dia,
+            )
             break
         inicio_do_dia = len(resultados)
         for caderno in cadernos:

@@ -16,7 +16,8 @@ Para cada mês, em ordem cronológica, faz o mesmo que o passo a passo de docs/u
 Para ANTES de gravar qualquer coisa do mês quando:
   - o download não trouxe nenhum caderno, ou houve falha / falta de conexão;
   - o download indicou possível bloqueio do servidor (muitos dias com edição, de terça a sábado,
-    respondendo só 403: ver captura.suspeita_de_bloqueio);
+    respondendo só 403: ver captura.suspeita_de_bloqueio). Com PARAR_APOS_403_SEGUIDOS (5) dias
+    seguidos assim, o download do mês é interrompido na hora, sem consultar os dias que faltam;
   - algum decreto da DBF foi reprovado no critério da leitura em cascata (texto cortado ou
     misturado: revisão manual);
   - algum decreto da DBF que a base já tem ficou com similaridade abaixo de 95%;
@@ -76,6 +77,9 @@ _MES_NO_FORMATO_ANTIGO = re.compile(r"^\d{4}-\d{2}$")
 # Até este mês (inclusive) o histórico vem do S3; depois, do site atual da CEPE.
 ULTIMO_MES_DO_S3 = date(2026, 5, 1)
 SIMILARIDADE_MINIMA = 0.95
+# Dias com edição (terça a sábado) seguidos respondendo só 403 que interrompem o download
+# do mês na hora (possível bloqueio do servidor), sem consultar os dias que faltam.
+PARAR_APOS_403_SEGUIDOS = 5
 
 
 class ErroDeUso(Exception):
@@ -333,7 +337,10 @@ def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bo
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"MÊS {mes.nome} (fonte {mes.fonte})", "="), extra={"estrutura": True, "chave": mes.nome})
 
-    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte)
+    downloads = capturar(
+        replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte,
+        parar_apos_403_seguidos=PARAR_APOS_403_SEGUIDOS,
+    )
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
     if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
         mes.parada = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"

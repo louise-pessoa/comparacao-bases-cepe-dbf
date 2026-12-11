@@ -193,7 +193,7 @@ Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
 - o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1).
-  Espere algumas horas (ou até o dia seguinte) e rode de novo a partir do mês que parou;
+  No 5º dia com edição seguido só com 403, o download do mês para na hora, sem consultar os dias que faltam. Espere algumas horas (ou até o dia seguinte) e rode de novo a partir do mês que parou;
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
 - um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade;
 - algum decreto não pôde ir para `dados\pendentes`;

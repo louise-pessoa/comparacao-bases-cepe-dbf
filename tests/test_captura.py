@@ -922,3 +922,47 @@ def test_capturar_devolve_a_suspeita_de_bloqueio(cfg, monkeypatch):
 
     monkeypatch.setattr(captura, "baixar_cadernos", lambda *a, **k: resultados[:2])
     assert modulo_main.capturar(cfg, dias[0], dias[-1]).suspeita_de_bloqueio == ""
+
+
+def test_para_o_download_no_quinto_dia_com_edicao_seguido_so_com_403(tmp_path, caplog):
+    # Terça 02/06 a sábado 06/06 bloqueados; segunda 08/06 não conta; terça 09/06 em diante
+    # não deve nem ser consultada.
+    bloqueados = {TERCA + timedelta(days=i) for i in range(30)}
+    abrir = servidor_por_dia(bloqueados)
+    consultas = []
+
+    def contar(url):
+        consultas.append(url)
+        return abrir(url)
+
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        resultados = baixar_cadernos(
+            TERCA, TERCA + timedelta(days=27), tmp_path / "cadernos", abrir=contar,
+            esperar=lambda s: None, pausa=0, cadernos=(captura.PODER_EXECUTIVO,),
+            parar_apos_403_seguidos=5,
+        )
+    assert [r.dia for r in resultados] == [TERCA + timedelta(days=i) for i in range(5)]
+    assert len(consultas) == 5
+    assert "o restante do período (a partir de 2026-06-07) foi cancelado" in caplog.text
+    assert captura.suspeita_de_bloqueio(resultados).startswith("5 de 5 dias")
+
+
+def test_sem_o_limite_o_download_segue_mesmo_com_403(tmp_path):
+    bloqueados = {TERCA + timedelta(days=i) for i in range(30)}
+    resultados = baixar_periodo(tmp_path, servidor_por_dia(bloqueados), TERCA, TERCA + timedelta(days=13))
+    assert len(resultados) == 14
+
+
+def test_capturar_repassa_o_limite_de_403(cfg, monkeypatch):
+    from dbf_cepe import cli as modulo_main
+    recebido = {}
+
+    def falso_baixar(inicio, fim, pasta, **kwargs):
+        recebido.update(kwargs)
+        return []
+
+    monkeypatch.setattr(captura, "baixar_cadernos", falso_baixar)
+    modulo_main.capturar(cfg, DIA, DIA, parar_apos_403_seguidos=5)
+    assert recebido["parar_apos_403_seguidos"] == 5
+    modulo_main.capturar(cfg, DIA, DIA)
+    assert recebido["parar_apos_403_seguidos"] is None
