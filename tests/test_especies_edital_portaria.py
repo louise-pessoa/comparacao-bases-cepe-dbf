@@ -290,3 +290,38 @@ def test_ano_colado_nao_mexe_no_edital_com_barra_nem_no_decreto():
 def test_catalogo_tambem_separa_o_ano_colado():
     achados = [a for a in ra.identificar(EDITAL_ANO_COLADO.format(numero="0872011", ano="2011")) if a.especie == "Edital"]
     assert [(a.numero, a.ano) for a in achados] == [("087", "2011")]
+
+
+# Caderno de 17/04/2012, p. 12: a tabela do Edital PRODEAUTO DBM 005/2012 tem o cabeçalho em duas
+# linhas, a segunda começando por "DESPACHO /"; e o fecho do Edital 050/2012 (19/04/2012) sai
+# sem espaço depois da vírgula.
+EDITAL_COM_TABELA = (
+    "EDITAL DE CANCELAMENTO PRODEAUTO\nDBM Nº 005/2012\n"
+    "A Diretoria de Benefícios Fiscais e Relações com os Municípios – DBM resolve cancelar os despachos:\n"
+    "Nº PROCESSO / CONTRIBUINTE / CACEPE /\nDESPACHO / DATA.\n"
+    "2012.000000000001-01 / EMPRESA EXEMPLO LTDA / 0000000-00 / 001/2012 / 10.04.2012.\n"
+    "Recife, 13 de abril de 2012.\nCosme Maranhão Pessoa da Costa\nDiretor\n"
+)
+EDITAL_FECHO_SEM_ESPACO = (
+    "EDITAL DE CREDENCIAMENTO PRODEAUTO\nDBM Nº 050/2012\n"
+    "A Diretoria de Benefícios Fiscais e Relações com os Municípios – DBM resolve credenciar a empresa.\n"
+    "Recife,18 de abril de 2012.\nCosme Maranhão Pessoa da Costa\nDiretor\n"
+    "DIRETORIA GERAL DA RECEITA – I REGIÃO FISCAL SUL\n"
+)
+
+
+def test_cabecalho_de_tabela_com_despacho_nao_abre_outro_ato():
+    assert not ra.MARCADOR_DE_ATO.search("DESPACHO / DATA.")
+    assert ra.MARCADOR_DE_ATO.search("DESPACHO DO SECRETÁRIO")
+    assert ra.MARCADOR_DE_ATO.search("DESPACHO")
+    (ato,), avisos = separar_texto(EDITAL_COM_TABELA, especies=(EDITAL,))
+    assert ato.numero == "005" and ato.texto.rstrip().endswith("Diretor")
+    assert "DESPACHO / DATA." in ato.texto and not avisos
+    assert not criterio.motivos_de_reprovacao(ato)
+
+
+def test_fecho_do_edital_sem_espaco_depois_da_virgula():
+    assert ra.FECHO_EDITAL.search("Recife,18 de abril de 2012.")
+    (ato,), avisos = separar_texto(EDITAL_FECHO_SEM_ESPACO, especies=(EDITAL,))
+    assert ato.texto.rstrip().endswith("Diretor") and "REGIÃO FISCAL" not in ato.texto
+    assert not avisos and not criterio.motivos_de_reprovacao(ato)
