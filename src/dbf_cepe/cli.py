@@ -45,7 +45,6 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -75,8 +74,9 @@ def capturar(
     fim: date,
     simular: bool = False,
     fonte: str = captura.FONTE_PADRAO,
-) -> Counter[captura.StatusDownload]:
-    """Etapa 1: baixa os cadernos do período e devolve a contagem por situação."""
+) -> captura.ResumoCaptura:
+    """Etapa 1: baixa os cadernos do período e devolve a contagem por situação,
+    com a suspeita de bloqueio do servidor (vazia quando não há)."""
     with formato.rodada(log, "CAPTURA DOS CADERNOS"):
         log.info("De %s a %s, fonte %s, em %s.", inicio, fim, fonte, cfg.pasta_cadernos)
         if simular:
@@ -100,7 +100,8 @@ def capturar(
             inicio, fim, cfg.pasta_cadernos, cadernos=cadernos, simular=simular,
             proxy=endereco_proxy, ssl_estrito=cfg.ssl_estrito,
         )
-        resumo: Counter[captura.StatusDownload] = Counter(r.status for r in resultados)
+        resumo = captura.ResumoCaptura(r.status for r in resultados)
+        resumo.suspeita_de_bloqueio = captura.suspeita_de_bloqueio(resultados)
         formato.fechar(log)
         for status, quantidade in resumo.most_common():
             log.info("%5d  %s", quantidade, status.value)

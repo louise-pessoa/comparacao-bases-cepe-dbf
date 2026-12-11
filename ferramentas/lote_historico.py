@@ -15,6 +15,8 @@ Para cada mês, em ordem cronológica, faz o mesmo que o passo a passo de docs/u
 
 Para ANTES de gravar qualquer coisa do mês quando:
   - o download não trouxe nenhum caderno, ou houve falha / falta de conexão;
+  - o download indicou possível bloqueio do servidor (muitos dias com edição, de terça a sábado,
+    respondendo só 403: ver captura.suspeita_de_bloqueio);
   - algum decreto da DBF foi reprovado no critério da leitura em cascata (texto cortado ou
     misturado: revisão manual);
   - algum decreto da DBF que a base já tem ficou com similaridade abaixo de 95%;
@@ -335,6 +337,12 @@ def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bo
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
     if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
         mes.parada = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
+        return mes
+    if downloads.suspeita_de_bloqueio:
+        mes.parada = (
+            f"possível bloqueio do servidor: {downloads.suspeita_de_bloqueio}. Espere algumas horas "
+            "(ou até amanhã) e rode de novo a partir deste mês; o manifesto não baixa o que já veio"
+        )
         return mes
     if not mes.cadernos_baixados:
         mes.parada = "nenhum caderno no mês: confira a rede, o proxy e a fonte"

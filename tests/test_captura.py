@@ -906,3 +906,19 @@ def test_dia_com_algum_caderno_encontrado_nao_conta_como_403(tmp_path, caplog):
         )
     assert captura.dias_com_edicao_so_403(resultados)[0] == []
     assert "BLOQUEIO" not in caplog.text
+
+
+def test_capturar_devolve_a_suspeita_de_bloqueio(cfg, monkeypatch):
+    from dbf_cepe import cli as modulo_main
+    dias = [TERCA + timedelta(days=i) for i in range(5)]
+    resultados = [
+        captura.ResultadoDownload(captura.PODER_EXECUTIVO, d, StatusDownload.SEM_EDICAO, detalhe="HTTP 403")
+        for d in dias
+    ]
+    monkeypatch.setattr(captura, "baixar_cadernos", lambda *a, **k: resultados)
+    resumo = modulo_main.capturar(cfg, dias[0], dias[-1])
+    assert resumo[StatusDownload.SEM_EDICAO] == 5
+    assert resumo.suspeita_de_bloqueio.startswith("5 de 5 dias com edição")
+
+    monkeypatch.setattr(captura, "baixar_cadernos", lambda *a, **k: resultados[:2])
+    assert modulo_main.capturar(cfg, dias[0], dias[-1]).suspeita_de_bloqueio == ""

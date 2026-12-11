@@ -58,6 +58,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -98,6 +99,13 @@ LIMITE_403_SEGUIDOS = 3
 PROPORCAO_MAXIMA_403 = 0.25
 MINIMO_DIAS_403 = 5
 TAMANHO_BLOCO = 1024 * 1024
+
+
+class ResumoCaptura(Counter):
+    """Contagem por situação (`StatusDownload`) de uma captura, com a suspeita de
+    bloqueio do servidor (`suspeita_de_bloqueio`; vazia quando não há)."""
+
+    suspeita_de_bloqueio: str = ""
 
 
 class ErroCaptura(Exception):
@@ -589,23 +597,35 @@ def dias_com_edicao_so_403(resultados: list[ResultadoDownload]) -> tuple[list[da
     return so_403, len(por_dia), maior
 
 
-def _avisar_se_muitos_403(resultados: list[ResultadoDownload]) -> None:
+def suspeita_de_bloqueio(resultados: list[ResultadoDownload]) -> str:
+    """Descrição do padrão de 403 que sugere bloqueio do servidor, ou "" se não há
+    (3+ dias com edição seguidos só com 403, ou 25%+ desses dias, no mínimo 5)."""
     so_403, consultados, maior_sequencia = dias_com_edicao_so_403(resultados)
     if not so_403:
-        return
+        return ""
     proporcao = len(so_403) / consultados
     if maior_sequencia < LIMITE_403_SEGUIDOS and (
         len(so_403) < MINIMO_DIAS_403 or proporcao < PROPORCAO_MAXIMA_403
     ):
-        return
-    log.warning(
-        "POSSÍVEL BLOQUEIO: %d de %d dias com edição (terça a sábado) responderam só 403 "
-        "(%.0f%%; maior sequência: %d dias seguidos). Feriados explicam 1 ou 2 por mês, não "
-        "isso. Espere algumas horas (ou até amanhã), reduza o volume e rode o mesmo período "
-        "de novo: esses dias não estão no manifesto. Dias: %s",
-        len(so_403), consultados, proporcao * 100, maior_sequencia,
-        ", ".join(f"{d:%d/%m/%Y}" for d in so_403),
+        return ""
+    return (
+        f"{len(so_403)} de {consultados} dias com edição (terça a sábado) responderam só 403 "
+        f"({proporcao:.0%}; maior sequência: {maior_sequencia} dias seguidos)"
     )
+
+
+def _avisar_se_muitos_403(resultados: list[ResultadoDownload]) -> None:
+    descricao = suspeita_de_bloqueio(resultados)
+    if not descricao:
+        return
+    so_403 = dias_com_edicao_so_403(resultados)[0]
+    log.warning(
+        "POSSÍVEL BLOQUEIO: %s. Feriados explicam 1 ou 2 por mês, não isso. Espere algumas "
+        "horas (ou até amanhã), reduza o volume e rode o mesmo período de novo: esses dias "
+        "não estão no manifesto. Dias: %s",
+        descricao, ", ".join(f"{d:%d/%m/%Y}" for d in so_403),
+    )
+
 
 
 def _avisar_se_nada_encontrado(resultados: list[ResultadoDownload]) -> None:

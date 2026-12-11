@@ -71,7 +71,7 @@ class Roteiro:
     """Respostas controladas da captura, da separação e do lote, e o registro das chamadas."""
 
     def __init__(
-        self, monkeypatch, *, baixados=5, sem_conexao=0, separacao=None, gravacao=None, simulacao=None, lote=None,
+        self, monkeypatch, *, baixados=5, sem_conexao=0, bloqueio="", separacao=None, gravacao=None, simulacao=None, lote=None,
         limpeza=None,
     ):
         self.chamadas: list[str] = []
@@ -83,7 +83,11 @@ class Roteiro:
 
         def capturar(cfg, inicio, fim, simular, fonte):
             self.chamadas.append(f"baixar {inicio:%Y-%m} {fonte} em {cfg.pasta_cadernos.as_posix()}")
-            return Counter({captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: sem_conexao})
+            resumo = captura.ResumoCaptura(
+                {captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: sem_conexao}
+            )
+            resumo.suspeita_de_bloqueio = bloqueio
+            return resumo
 
         def relatorio(cfg, pasta, gravar=False, comparar=False):
             self.chamadas.append("gravar" if gravar else "comparar")
@@ -146,6 +150,8 @@ def test_sem_executar_so_simula_e_esvazia_pendentes(cfg, monkeypatch):
     [
         ({"baixados": 0}, ["baixar"], "nenhum caderno"),
         ({"sem_conexao": 1}, ["baixar"], "sem conexão"),
+        ({"bloqueio": "3 de 20 dias com edição responderam só 403"}, ["baixar"], "possível bloqueio do servidor: 3 de 20"),
+        ({"bloqueio": "20 de 20 dias", "baixados": 0}, ["baixar"], "possível bloqueio"),
         ({"separacao": ResumoRelatorio(reprovados_dbf=["Decreto 9.pdf (c, p. 1): sem fecho"])}, ["baixar", "comparar"], "reprovado"),
         ({"gravacao": ResumoRelatorio(falhas=1)}, ["baixar", "comparar", "gravar"], "não puderam ser gravados"),
         ({"simulacao": Counter({Destino.ENVIADO_ERROS: 1})}, ["baixar", "comparar", "gravar", "simular"], "erros"),
