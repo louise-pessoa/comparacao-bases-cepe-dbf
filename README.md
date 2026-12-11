@@ -71,15 +71,15 @@ mensagens e casos de erro de cada modo: [`docs/uso.md`](docs/uso.md).
 
 ### Lote histórico (meses anteriores a 2026)
 
-Um mês por vez, em ordem cronológica, cada mês na própria pasta e **sempre com `--fonte s3`**: o site atual da CEPE
-(a fonte padrão) só foi conferido para 2026, e o S3 tem os cadernos de 2005 a 2025. Exemplo, fevereiro de 2020
+Um mês por vez, em ordem cronológica, cada mês na própria pasta. A fonte sai da data (o S3 de 2004 a 05/2026, o site
+atual depois; antes de 2004, o acervo digitalizado, só pelo `ferramentas.lote_historico`). Exemplo, fevereiro de 2020
 (PowerShell):
 
 ```powershell
 $mes = "2020-02"; $de = "2020-02-01"; $ate = "2020-02-29"
 $pasta = "dados\historico\$($mes.Substring(0,4))\$mes"   # um ano por pasta: dados\historico\2020\2020-02
 $env:PASTA_CADERNOS = $pasta                                 # baixa na pasta do mês, não em dados\cadernos
-python main.py --baixar --fonte s3 --de $de --ate $ate
+python main.py --baixar --de $de --ate $ate
 Remove-Item Env:PASTA_CADERNOS
 python main.py --separar $pasta --comparar                   # lista e compara com a base (só lê)
 python main.py --separar $pasta --gravar
@@ -90,11 +90,14 @@ python main.py --limpar-cadernos $pasta --simular            # o que pode ser ap
 python main.py --limpar-cadernos $pasta                      # apaga a mesma lista
 ```
 
-Para vários meses de uma vez, parando no primeiro sinal de problema:
+Para vários meses de uma vez: baixa todos os meses e depois processa, parando o processamento no primeiro sinal de
+problema (o download dos outros meses não para):
 
 ```powershell
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12              # só simula
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # grava na base e apaga os cadernos processados
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa (ex.: o download diário)
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar --executar  # só processa o já baixado
 ```
 
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).

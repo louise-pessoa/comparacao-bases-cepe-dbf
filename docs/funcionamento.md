@@ -454,8 +454,16 @@ decreto) e 37.015 (a leitura do nível 2 perdeu cerca de 1.400 palavras do anexo
 **A base decide (07/12/2026).** Se a base já tem o decreto com leituras divergentes, as duas leituras são comparadas com
 o arquivo da base. Se só uma tiver 95% ou mais de semelhança com ele (o mesmo limite do `lote_historico`), vale essa
 leitura: o decreto segue como aprovado ("já existe na DBF"), com um aviso que diz qual leitura valeu e a semelhança de
-cada uma. Se nenhuma conferir (ou as duas), continua a revisão manual, e o aviso traz as duas semelhanças. O decreto
-inédito com leituras divergentes continua indo para revisão manual.
+cada uma. Se nenhuma conferir (ou as duas), continua a revisão manual, e o aviso traz as duas semelhanças.
+
+**Regra da numeração (09/12/2026).** Antes da base, na própria leitura (`leitura/cascata.py`): vale sozinha a única das
+duas leituras cujos artigos vêm em sequência (1, 2, 3... sem pular nem repetir) e que tem pelo menos 90% das palavras
+dentro da outra leitura, na mesma ordem: é a versão limpa contida na versão misturada. Caso que motivou: o Decreto
+37.625/2011, inédito, em que a leitura normal emendou os artigos 9 a 18 de um decreto sobre estagiários aos artigos 1 a 3
+e perdeu os 4 e 5; a leitura por coluna (artigos 1 a 5) está certa. Nos 16 casos de leituras divergentes dos cadernos
+medidos, a regra decide só o 37.625 e o 36.810 (os dois pela leitura por coluna, conferidos à mão); nos outros 14 as duas
+leituras têm a numeração em sequência ou nenhuma tem, ou a limpa não está contida na outra (41.062 e 45.629 a 45.633,
+de 71% a 86%; no 45.633 as duas leituras estão erradas), e eles seguem para a base decidir ou para a revisão manual.
 
 **Leitura por coluna (nível 3):** em cada página, um bloco de texto mais largo que 60% da página (título, quadro largo)
 divide a página em trechos; dentro de cada trecho, as colunas são as faixas horizontais ocupadas pelos blocos, e os
