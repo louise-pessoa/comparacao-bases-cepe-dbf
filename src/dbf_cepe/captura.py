@@ -252,6 +252,12 @@ def _criar_opener(proxy: str | None, ssl_estrito: bool) -> urllib.request.Opener
     return urllib.request.build_opener(*manipuladores)
 
 
+def criar_opener(proxy: str | None, ssl_estrito: bool) -> urllib.request.OpenerDirector:
+    """O opener da captura (proxy, política TLS, sem seguir redirecionamento) para as outras
+    chamadas HTTPS do projeto, como a notificação no GitHub (ferramentas/notificacao_github.py)."""
+    return _criar_opener(proxy, ssl_estrito)
+
+
 def criar_abridor(
     timeout: float = TIMEOUT_SEGUNDOS,
     proxy: str | None = None,

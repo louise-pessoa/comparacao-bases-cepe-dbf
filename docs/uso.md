@@ -318,6 +318,55 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
   `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
   falha; o detalhe está no `logs\pipeline.log`).
 
+### Notificação no GitHub
+
+Para acompanhar o download automático de fora do PC da automação (pelo celular, por exemplo), cada rodada comenta numa
+issue do repositório:
+
+- ao **começar**: `⏳ Começou`, com os meses da rodada e quantos meses do histórico já foram baixados;
+- ao **terminar**: `✅ Terminou sem falha` ou `❌ Terminou com falha`, com a linha de cada mês, o andamento do histórico,
+  os meses que saíram da fila e os avisos e erros da rodada;
+- `❌ Interrompido` (erro que parou a rodada, como a fila ilegível) e `❌ A rodada anterior não terminou` (a trava dela
+  ficou para trás: PC desligado no meio ou parada pelo limite de 11 horas);
+- o **título** da issue mostra o último estado (`Download automático do histórico — ✅ ok em 11/12 07:58`), visível na
+  lista de issues sem abrir nada. Uma rodada que começou e nunca terminou deixa o título em `⏳ baixando desde ...`.
+- A rodada sem nada a baixar (a fila acabou) só atualiza o título.
+
+**Notificação no celular e no e-mail:** os comentários saem com o seu token, e o GitHub não notifica ninguém do que a
+própria pessoa fez. Por isso o workflow `.github/workflows/aviso-download.yml` responde, como `github-actions`, a todo
+comentário dessa issue que começa com ❌; essa resposta chega como notificação para quem acompanha a issue (quem a criou
+acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na `main`.
+
+O envio nunca atrapalha o download: GitHub fora do ar, token vencido ou proxy recusando viram um aviso no
+`logs\pipeline.log`, e a rodada segue (depois da primeira falha, ela não tenta mais naquela rodada).
+
+**Configurar (uma vez, no PC da automação):**
+
+1. No GitHub: foto do perfil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained
+   tokens** → **Generate new token**. Em *Repository access*, **Only select repositories** e só este repositório; em
+   *Permissions*, só **Issues: Read and write** (o *Metadata: Read* vem junto). Com esse token não dá para ler nem
+   mudar o código. Anote a data de validade: o GitHub avisa por e-mail antes de vencer; vencido, as notificações param
+   (e o título da issue para de mudar).
+2. No `.env`: `NOTIFICACAO_GITHUB_TOKEN=` com o token e `NOTIFICACAO_GITHUB_REPOSITORIO=` com `dono/nome` do
+   repositório. O token é um segredo: fica só no `.env`, que não vai para o Git.
+3. Crie a issue e ponha o número no `.env` (`NOTIFICACAO_GITHUB_ISSUE=`); na página dela, **Pin issue** a deixa no
+   topo da lista:
+
+   ```powershell
+   python -m ferramentas.notificacao_github --criar-issue
+   ```
+
+4. Teste o caminho todo. O comentário de teste começa com ❌, então o `github-actions` responde e a notificação chega:
+
+   ```powershell
+   python -m ferramentas.notificacao_github --testar
+   ```
+
+   No celular, o app **GitHub Mobile** com as notificações ligadas; no GitHub, **Settings** → **Notifications** →
+   *Participating, @mentions and custom* com *Email* e/ou *GitHub Mobile* marcados.
+
+Para desligar, apague o `NOTIFICACAO_GITHUB_TOKEN` do `.env`. Não feche a issue: cada rodada a reabre.
+
 ## Rotina diária (Agendador de Tarefas do Windows)
 
 Depois de o histórico estar em dia, a `ferramentas.rotina_diaria` mantém a base atualizada sem rodar nada no terminal.

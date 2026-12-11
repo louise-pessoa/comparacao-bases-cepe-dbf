@@ -58,6 +58,8 @@ ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), e an
 dados/historico/download_automatico.json. Mês com falha volta na rodada seguinte; depois de 3
 falhas sai da fila e fica no resumo, até um --so-baixar manual dele dar certo. O processamento
 continua manual (--so-processar), um mês por vez, nos meses que o resumo dá como baixados.
+Com NOTIFICACAO_GITHUB_* no .env, cada rodada comenta numa issue do GitHub quando começa e quando
+termina (ferramentas/notificacao_github.py), para acompanhar de fora do PC.
 
 Pastas: um ano por pasta e, dentro dela, um mês por pasta (dados/historico/2020/2020-03;
 decisão de 17/11/2026, para o histórico de 1999 a 2026). A pasta do mês mantém o ano no nome
@@ -98,6 +100,7 @@ from pathlib import Path
 from dbf_cepe import captura, saida
 from ferramentas import acervo_sdoe
 from ferramentas import download_automatico as fila
+from ferramentas import notificacao_github
 from dbf_cepe.cli import _configurar_log, capturar
 from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
@@ -764,14 +767,33 @@ def _anotar_na_fila(todos: list[Mes]) -> None:
 
 
 def _main_automatico(cfg: Configuracao, args: argparse.Namespace) -> int:
+    notificador = notificacao_github.Notificador(cfg)
     try:
-        return baixar_automatico(cfg, args.de, args.ate, args.meses)
-    except (captura.ErroCaptura, OSError) as erro:
+        return baixar_automatico(cfg, args.de, args.ate, args.meses, notificador)
+    except (captura.ErroCaptura, OSError, fila.ErroFila, ErroDeUso) as erro:
         saida.erro_fatal(log, f"Download automático interrompido: {erro}")
+        notificador.terminou(False, [], interrompido=str(erro))  # também antes de começar (fila ilegível)
         return 2
     except KeyboardInterrupt:
         saida.erro_fatal(log, "Interrompido (Ctrl+C). Rode de novo: o manifesto não baixa o que já veio.")
+        notificador.terminou(False, [], interrompido="Ctrl+C")
         return 130
+
+
+_PREFIXO_DO_MES = re.compile(r"^\d{4}-\d{2} \| ")
+
+
+def _sem_o_mes(linha: str) -> str:
+    """"2004-02 | texto" -> "texto" (o mês que o bloco do log põe na frente do aviso)."""
+    return _PREFIXO_DO_MES.sub("", linha, count=1)
+
+
+def saida_da_rodada(limite: int = 40) -> list[str]:
+    """Os avisos e erros da rodada em andamento, sem repetidos (os primeiros `limite`), para a notificação."""
+    linhas = list(dict.fromkeys(texto for _, texto in saida.avisos_da_rodada()))
+    if len(linhas) > limite:
+        linhas = linhas[:limite] + [f"... e mais {len(linhas) - limite} (veja o logs\\pipeline.log)"]
+    return linhas
 
 
 def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
@@ -799,10 +821,13 @@ def fim_da_fila(cfg: Configuracao, hoje: date) -> date:
     return fim
 
 
-def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quantidade: int) -> int:
+def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quantidade: int,
+                      notificador: notificacao_github.Notificador | None = None) -> int:
     """`--automatico`: baixa os `quantidade` meses mais antigos da fila que ainda faltam (ver
     ferramentas/download_automatico.py). Só download: nada é separado nem gravado na base.
-    Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa."""
+    Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa. Com `notificador`, avisa
+    no GitHub o começo e o fim da rodada (não a rodada que não começa por outra em andamento)."""
+    notificador = notificador or notificacao_github.Notificador(replace(cfg, github=None))
     hoje = _hoje()
     nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fim_da_fila(cfg, hoje))]
     trava = fila.Trava(PASTA_HISTORICO)
@@ -820,6 +845,13 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                             "desfeita.", fila.TRAVA_VENCIDA, trava.dona)
             log.info("Fila de %s a %s; nesta rodada: %s. Só download: o processamento é manual.",
                      nomes[0], nomes[-1], ", ".join(escolhidos) or "nada (a fila acabou)")
+            antes = fila.progresso(estado, nomes)
+            if todos:
+                notificador.comecou(escolhidos, f"Histórico: {len(antes.baixados)} de {antes.total} mês(es) "
+                                    f"baixados; faltam {len(antes.faltam)}.",
+                                    rodada_anterior_morta=trava.dona if trava.vencida else "")
+            else:
+                notificador.nada_a_baixar()
             _baixar_cada_mes(cfg, todos)
             if todos:
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
@@ -828,7 +860,20 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
                 log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
-            _resumo_da_fila(fila.progresso(estado, nomes), todos)
+            depois = fila.progresso(estado, nomes)
+            _resumo_da_fila(depois, todos)
+            if todos:
+                meses_da_rodada = [resumo_do_download(m) for m in todos]
+                avisos = [a for a in saida_da_rodada() if _sem_o_mes(a) not in meses_da_rodada]
+                notificador.terminou(
+                    not any(m.problema_no_download for m in todos),
+                    meses_da_rodada
+                    + [f"Histórico: {len(depois.baixados)} de {depois.total} mês(es) baixados; "
+                       f"faltam {len(depois.faltam)}."]
+                    + [f"{nome} saiu da fila depois de {fila.LIMITE_DE_TENTATIVAS} falhas ({motivo})"
+                       for nome, motivo in depois.desistidos]
+                    + (["", "Avisos e erros:"] + avisos if avisos else []),
+                )
     return 1 if any(m.problema_no_download for m in todos) else 0
 
 
