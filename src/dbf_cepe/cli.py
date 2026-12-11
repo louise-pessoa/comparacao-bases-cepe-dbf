@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -109,6 +110,31 @@ def capturar(
             log.info("%5d  %s", quantidade, status.value)
         if resumo[captura.StatusDownload.FALHA]:
             log.warning("Há downloads com falha: rode de novo para tentar outra vez.")
+    return resumo
+
+
+def baixar_pelo_periodo(
+    cfg: Configuracao, inicio: date, fim: date, simular: bool = False, fonte: str | None = None
+) -> Counter[captura.StatusDownload]:
+    """`--baixar`: com `fonte`, só ela; sem, cada trecho do período pela fonte da data
+    (`captura.trechos_por_fonte`). Os dias antes de 2004 não têm PDF: são pulados com um aviso,
+    e o período só com eles conta como falha (código de saída 1)."""
+    if fonte is not None:
+        return capturar(cfg, inicio, fim, simular, fonte)
+    resumo: Counter[captura.StatusDownload] = Counter()
+    com_pdf = False
+    for fonte_do_trecho, de, ate in captura.trechos_por_fonte(inicio, fim):
+        if fonte_do_trecho is captura.SEM_PDF:
+            formato.aviso(
+                log, "De %s a %s não há PDF no site (só a partir de %s): o Diário desse período está no "
+                "acervo digitalizado. Use: python -m ferramentas.lote_historico --de %s --ate %s",
+                de, ate, captura.PRIMEIRO_DIA_DO_S3, f"{de:%Y-%m}", f"{ate:%Y-%m}",
+            )
+            continue
+        com_pdf = True
+        resumo += capturar(cfg, de, ate, simular, fonte_do_trecho)
+    if not com_pdf:  # o período inteiro é antes de 2004: nada a baixar daqui
+        return Counter({captura.StatusDownload.FALHA: 1})
     return resumo
 
 
@@ -213,9 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fonte",
         choices=sorted(captura.FONTES),
-        default=captura.FONTE_PADRAO,
-        help="de onde baixar (com --baixar): resumo = site atual da CEPE (padrão); "
-        "s3 = endereços históricos",
+        default=None,
+        help="força a fonte (com --baixar). Sem isto, a fonte sai da data: s3 de 2004 a 05/2026, "
+        "resumo (site atual) depois; antes de 2004 não há PDF (use ferramentas.lote_historico)",
     )
     parser.add_argument(
         "--separar",
@@ -330,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1 if resumo.falhas else 0
         if args.baixar:
-            resumo = capturar(cfg, args.de, args.ate or date.today(), args.simular, args.fonte)
+            resumo = baixar_pelo_periodo(cfg, args.de, args.ate or date.today(), args.simular, args.fonte)
             problemas = resumo[captura.StatusDownload.FALHA] + resumo[
                 captura.StatusDownload.SEM_CONEXAO
             ]

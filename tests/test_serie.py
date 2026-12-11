@@ -539,13 +539,22 @@ def test_lote_errata_antiga_sem_pista_manda_a_nova_para_revisao(cfg, caplog):
     assert "Edital 016-2011 Errata.pdf" in _nomes(cfg.pasta_dbf)
 
 
-def test_sufixo_desconhecido_sem_texto_vai_para_revisao_com_o_que_fazer():
-    """Base real (07/12/2026): "Edital 001-2011 Máquinas Pesadas.pdf", em imagem; o novo 001 é a
-    revogação do PEAP. Fica a revisão manual (escolha da DBF), com a dica de renomear."""
-    revogacao = ("EDITAL DE REVOGAÇÃO DBM Nº 001/2011 -\nCREDENCIAMENTO DE ESTÍMULO À\nATIVIDADE PORTUÁRIA\n"
+REVOGACAO_001 = ("EDITAL DE REVOGAÇÃO DBM Nº 001/2011 -\nCREDENCIAMENTO DE ESTÍMULO À\nATIVIDADE PORTUÁRIA\n"
                  f"A Diretoria ..., {LEI_PEAP} dá ciência que ficam revogados ...")
+
+
+def test_maquinas_pesadas_no_nome_e_outra_serie():
+    """Base real (07/12/2026): "Edital 001-2011 Máquinas Pesadas.pdf", em imagem, é o "EDITAL DE
+    CREDENCIAMENTO MÁQUINAS PESADAS DBM Nº 001/2011" (23/07/2011); o novo 001 é a revogação do PEAP."""
     nomes = ["Edital 001-2011 Peap.pdf", "Edital 001-2011 Prodeauto.pdf", "Edital 001-2011 Máquinas Pesadas.pdf"]
-    resolucao, _ = _resolver(revogacao, nomes, {"Edital 001-2011 Máquinas Pesadas.pdf": None}, numero="001")
+    resolucao, lidos = _resolver(REVOGACAO_001, nomes, numero="001")
+    assert (resolucao.ano, resolucao.erro, lidos) == ("2011 PEAP Revogacao", None, [])
+
+
+def test_sufixo_desconhecido_sem_texto_vai_para_revisao_com_o_que_fazer():
+    """Sufixo que não é série conhecida, em imagem: revisão manual (escolha da DBF), com a dica."""
+    nomes = ["Edital 001-2011 Peap.pdf", "Edital 001-2011 Outra Coisa.pdf"]
+    resolucao, _ = _resolver(REVOGACAO_001, nomes, {"Edital 001-2011 Outra Coisa.pdf": None}, numero="001")
     assert resolucao.erro is not None
-    assert "Edital 001-2011 Máquinas Pesadas.pdf tem um sufixo que não é série conhecida" in resolucao.erro
+    assert "Edital 001-2011 Outra Coisa.pdf tem um sufixo que não é série conhecida" in resolucao.erro
     assert "renomeie-o à mão com a série" in resolucao.erro

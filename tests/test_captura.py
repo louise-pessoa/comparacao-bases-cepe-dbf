@@ -621,7 +621,7 @@ def test_cli_fonte_e_repassada_ao_download(cfg, monkeypatch):
     monkeypatch.setattr(captura, "baixar_cadernos", falso_baixar)
     assert main(["--baixar", "--de", "2026-06-27", "--fonte", "s3"]) == 0
     assert recebido["cadernos"] == captura.FONTES["s3"]
-    assert main(["--baixar", "--de", "2026-06-27"]) == 0
+    assert main(["--baixar", "--de", "2026-06-27", "--ate", "2026-06-28"]) == 0  # sem --fonte: pela data
     assert recebido["cadernos"] == captura.FONTES["resumo"]
 
 
@@ -810,6 +810,51 @@ def test_manifesto_preso_o_tempo_todo_levanta_o_erro(tmp_path, monkeypatch):
     monkeypatch.setattr(captura.time, "sleep", lambda _: None)
     with pytest.raises(PermissionError):
         captura.gravar_manifesto(tmp_path, {})
+
+
+# A fonte sai da data (decisão de 10/12/2026).
+@pytest.mark.parametrize(("dia", "fonte"), [
+    (date(2003, 12, 31), None), (date(2004, 1, 1), "s3"), (date(2026, 5, 31), "s3"), (date(2026, 6, 1), "resumo"),
+])
+def test_fonte_do_dia(dia, fonte):
+    assert captura.fonte_do_dia(dia) == fonte
+
+
+def test_trechos_por_fonte():
+    assert captura.trechos_por_fonte(date(2003, 12, 30), date(2026, 6, 2)) == [
+        (None, date(2003, 12, 30), date(2003, 12, 31)),
+        ("s3", date(2004, 1, 1), date(2026, 5, 31)),
+        ("resumo", date(2026, 6, 1), date(2026, 6, 2)),
+    ]
+    assert captura.trechos_por_fonte(date(2020, 3, 1), date(2020, 3, 31)) == [("s3", date(2020, 3, 1), date(2020, 3, 31))]
+    with pytest.raises(captura.ErroCaptura):
+        captura.trechos_por_fonte(date(2020, 3, 2), date(2020, 3, 1))
+
+
+def test_cli_baixar_escolhe_a_fonte_pela_data(cfg, monkeypatch, capsys):
+    from dbf_cepe import cli as modulo_main
+    chamadas = []
+
+    def falso_baixar(inicio, fim, pasta, **kwargs):
+        chamadas.append((inicio, fim, kwargs["cadernos"]))
+        return []
+
+    monkeypatch.setattr(modulo_main, "carregar_configuracao", lambda: cfg)
+    monkeypatch.setattr(captura, "baixar_cadernos", falso_baixar)
+    assert main(["--baixar", "--de", "2026-05-30", "--ate", "2026-06-01"]) == 0
+    assert chamadas == [
+        (date(2026, 5, 30), date(2026, 5, 31), captura.FONTES["s3"]),
+        (date(2026, 6, 1), date(2026, 6, 1), captura.FONTES["resumo"]),
+    ]
+    chamadas.clear()
+    # Antes de 2004: aviso (o acervo é pelo lote_historico) e o resto baixa normalmente.
+    assert main(["--baixar", "--de", "2003-12-30", "--ate", "2004-01-02"]) == 0
+    assert chamadas == [(date(2004, 1, 1), date(2004, 1, 2), captura.FONTES["s3"])]
+    assert "ferramentas.lote_historico --de 2003-12 --ate 2003-12" in capsys.readouterr().out
+    # Só antes de 2004: nada a baixar, sai com 1.
+    chamadas.clear()
+    assert main(["--baixar", "--de", "1999-11-01", "--ate", "1999-11-30"]) == 1
+    assert chamadas == []
 
 
 # ----------------------------------------------------------------------------

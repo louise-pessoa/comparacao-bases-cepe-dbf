@@ -58,18 +58,23 @@ Duração: 0.5 s
 ```bash
 python main.py --baixar --de 2026-10-01 --simular                       # mostra o que baixaria; sem rede
 python main.py --baixar --de 2026-10-01 --ate 2026-10-20
-python main.py --baixar --de 2026-04-01 --ate 2026-04-30 --fonte s3     # endereços históricos
+python main.py --baixar --de 2020-04-01 --ate 2020-04-30                # período antigo: a fonte sai da data
 ```
 
 Só o caderno completo do dia é baixado, não os arquivos isolados por órgão. Os decretos sempre estão no caderno, e assim
 nenhum decreto chega duas vezes.
 
 - `--ate` é opcional; o padrão é hoje.
-- `--fonte resumo` (padrão): site atual da CEPE (`diariooficial.cepe.com.br/.../resumoDiario/AAAA-MM-DD/`). Baixa o
-  caderno do dia e a edição extra como `AAAAMMDD_ResumoDiario.pdf` e `AAAAMMDD_ResumoDiarioExtra.pdf`.
-- `--fonte s3`: bucket histórico. Baixa Poder Executivo, Executivo Extra e Poder Legislativo
-  (`AAAAMMDD_PoderExecutivo.pdf` e assim por diante).
-- Não misture as duas fontes no mesmo período: o mesmo dia seria baixado duas vezes.
+- **A fonte sai da data** (decisão de 10/12/2026), sem precisar de `--fonte`; um período que atravessa um corte é
+  dividido e cada trecho usa a sua:
+  - de 01/2004 a 05/2026, `s3` (bucket histórico): Poder Executivo, Executivo Extra e Poder Legislativo
+    (`AAAAMMDD_PoderExecutivo.pdf` e assim por diante);
+  - de 06/2026 em diante, `resumo` (site atual, `diariooficial.cepe.com.br/.../resumoDiario/AAAA-MM-DD/`): o caderno do
+    dia e a edição extra (`AAAAMMDD_ResumoDiario.pdf`, `AAAAMMDD_ResumoDiarioExtra.pdf`);
+  - antes de 2004 não há PDF: o `--baixar` pula esses dias com um aviso (sai com 1 se o período for só deles) e indica o
+    `ferramentas.lote_historico`, que baixa do acervo digitalizado.
+- `--fonte s3` ou `--fonte resumo` força uma fonte para o período inteiro (para testes). Não misture as duas no mesmo
+  período: o mesmo dia seria baixado duas vezes.
 - `dados/cadernos/manifesto.json` registra o que já veio; rodar de novo não baixa outra vez. Um dia sem edição (resposta
   403 ou 404) não é registrado e é consultado de novo na próxima execução.
 - Ctrl+C interrompe sem deixar arquivo parcial.
@@ -106,12 +111,16 @@ nenhum decreto chega duas vezes.
   deveriam ter edição (terça a sábado) respondem só 403: na hora, ao chegar a 3 dias seguidos, e no fim do download,
   se houver 3 ou mais seguidos ou se pelo menos 25% desses dias (no mínimo 5) derem só 403. Feriados explicam 1 ou 2
   dias, não isso. Nesse caso, espere algumas horas (ou até o dia seguinte), reduza o volume e rode o mesmo período de
-  novo: dias sem edição não vão para o manifesto. O `lote_historico` para no mês em que isso acontece. Segunda e domingo não contam, e um dia com algum caderno encontrado
-  também não (a Extra e o Legislativo faltam com frequência).
+  novo: dias sem edição não vão para o manifesto. O `lote_historico` para nesse caso (ver "Vários meses de uma vez").
+  Segunda e domingo não contam, e um dia com algum caderno encontrado também não (a Extra e o Legislativo faltam com
+  frequência).
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
   manifesto). Antes de 2020 há problemas de leitura: [`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite).
+- **Antes de 2004 não há PDF:** o S3 só tem cadernos a partir de 01/01/2004 (conferido em 10/12/2026: nenhum dia de
+  1999 a 2003). As edições antigas estão só no acervo digitalizado (páginas escaneadas, sem texto), que o
+  `lote_historico` usa sozinho nesses meses: ver `ferramentas.acervo_sdoe` em "Ferramentas".
 - **Caderno republicado no mesmo endereço** não é baixado de novo, porque o manifesto só guarda o que já veio. Para
   rebaixar, apague a entrada dele no manifesto.
 
@@ -121,8 +130,7 @@ Para gravar na base os decretos de meses anteriores a 2026:
 
 - **Um mês por vez, em ordem cronológica** (do mais antigo para o mais novo), para a publicação original chegar
   antes da republicação.
-- **Sempre `--fonte s3`.** O site atual da CEPE, a fonte padrão, só foi conferido para 2026. O S3 tem os cadernos
-  de 2005 a 2025, mas o pipeline só lê corretamente a partir de **2020**
+- **A fonte sai da data** (o S3 até 05/2026). O S3 tem os cadernos de 2004 a 2025, mas o pipeline só lê corretamente a partir de **2020**
   ([`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite)).
 - **Cada mês na própria pasta, dentro da pasta do ano** (`dados\historico\AAAA\AAAA-MM`, ex.: `dados\historico\2020\2020-02`),
   com `PASTA_CADERNOS` definido só para o download. Assim o mês não se mistura com `dados\cadernos`, cada pasta tem o
@@ -151,7 +159,7 @@ $mes = "2020-02"; $de = "2020-02-01"; $ate = "2020-02-29"
 $pasta = "dados\historico\$($mes.Substring(0,4))\$mes"   # dados\historico\2020\2020-02
 
 $env:PASTA_CADERNOS = $pasta
-python main.py --baixar --fonte s3 --de $de --ate $ate
+python main.py --baixar --de $de --ate $ate
 Remove-Item Env:PASTA_CADERNOS
 
 python main.py --separar $pasta --comparar
@@ -189,19 +197,50 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # o
 python main.py --conferir                                                     # no fim, decide o que foi para conferência
 ```
 
-Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no primeiro sinal de problema:
+Primeiro **baixa todos os meses**; depois roda os outros passos acima mês a mês, em ordem. O download e o processamento
+são independentes: um problema no processamento (ou no download de um mês) não impede o download dos outros meses, e a
+data de sincronização dos cadernos não atrasa por causa de um mês travado. As duas fases também rodam separadas:
+
+```powershell
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar                  # só baixa (ex.: todo dia)
+python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar --executar    # só processa o que já foi baixado
+```
+
+- `--so-baixar` baixa cada mês nas pastas `dados\historico\AAAA\AAAA-MM` e **nunca para** num mês com problema: segue
+  para o próximo e, no fim, lista os meses com falha (código de saída 1; rode de novo, o manifesto não baixa o que já
+  veio). Não precisa de `PASTA_DBF` nem de `dados\pendentes` vazio, e não se combina com `--executar`.
+- `--so-processar` não acessa a rede: usa os cadernos que já estão na pasta de cada mês. Mês sem caderno na pasta para
+  a sequência ("baixe antes"). Como não sabe se o download do mês ficou completo, rode o `--so-baixar` até sair sem
+  falhas antes de processar.
+- Sem nenhum dos dois, um mês cujo download teve falha para o processamento nesse mês (os anteriores são processados).
+  Sobra em `dados\pendentes` ou falta de `PASTA_DBF` não impedem o download: só o processamento não começa.
+- **Possível bloqueio do servidor** (muitos dias com edição respondendo só 403; ver "403" na etapa 1) é a exceção ao
+  "nunca para": no 5º dia com edição seguido só com 403, o download do mês para na hora, e os meses seguintes não são
+  baixados (vale também para o `--automatico`, sem contar como falha na fila). Espere algumas horas (ou até o dia
+  seguinte) e rode de novo a partir do mês que parou.
+- Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
+
+O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
-- o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1).
-  No 5º dia com edição seguido só com 403, o download do mês para na hora, sem consultar os dias que faltam. Espere algumas horas (ou até o dia seguinte) e rode de novo a partir do mês que parou;
+- o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1);
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
-- um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade;
+- um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
+  OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
 - algum decreto não pôde ir para `dados\pendentes`;
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 
-Também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir duplicata" não
-para a sequência: fica para o `--conferir`, no fim. A fonte é escolhida sozinha (`s3` até maio de 2026, o site atual
-depois). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
+O processamento também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir
+duplicata" não para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de
+10/12/2026): o acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do
+acervo (sem PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
+"Ferramentas"), os dois juntos na fase de download (também com `--so-baixar`; com `--so-processar` ele não tem o que
+processar): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv` (os
+CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos números
+estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês,
+se o site do acervo falhar ou se o Tesseract não estiver instalado (o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`,
+que só desliga o OCR da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
+partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
 Sem `--executar`, cada mês é baixado, separado e simulado, e `dados\pendentes` é esvaziado no fim do mês. Como nada é
@@ -219,6 +258,124 @@ ferramenta para nesse mês.
 
 No fim, uma linha por mês: cadernos, decretos, inéditos, já existentes, para conferir, gravados na base e, com
 `--executar`, cadernos apagados e guardados. O log completo fica em `logs\pipeline.log`.
+
+### Download automático do histórico (`--automatico`)
+
+Decisão de 11/12/2026: o **download** do histórico roda sozinho, pelo Agendador de Tarefas do Windows, de manhã e à
+noite; o **processamento** continua manual (quase todo mês ainda tem algum problema a resolver à mão). É diferente da
+[rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), que baixa **e grava** o mês em andamento depois de o
+histórico estar em dia.
+
+```powershell
+python -m ferramentas.lote_historico --automatico               # baixa os 3 próximos meses que faltam
+python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
+```
+
+- **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
+  atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
+  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os 3 meses mais
+  antigos que ainda faltam, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
+  demorado), depois o S3 e o site atual.
+  `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
+- **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
+  data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
+  `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
+  download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
+  manifesto não baixa o que já veio, então só os dias que faltavam).
+- **Mês com falha** volta na rodada seguinte, na frente da fila. Depois de **3 falhas** sai da fila, para não ocupar as
+  rodadas para sempre, e aparece em todo resumo com o motivo; resolva e baixe à mão com
+  `--de AAAA-MM --ate AAAA-MM --so-baixar`: dando certo, ele sai da lista. A rodada em que **todos** os meses falharam
+  não conta tentativa (é rede, proxy, site fora do ar ou Tesseract faltando, não o mês).
+- **Duas rodadas ao mesmo tempo:** a segunda não faz nada (sai com código 0) enquanto houver
+  `dados\historico\download_automatico.lock`. Trava com mais de 11h30 é de uma rodada que não terminou (computador
+  desligado, ou parada pelo limite do agendador) e é desfeita, com aviso no log.
+- **Para processar:** o resumo de cada rodada mostra os meses já baixados (`Baixados: 1999-01 a 2004-01, ...`).
+  Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
+  novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
+  Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta.
+- Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
+  apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
+  de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
+
+Saída: o mesmo `logs\pipeline.log` do resto, com um bloco `LOTE HISTÓRICO — DOWNLOAD AUTOMÁTICO` por rodada.
+Código 0 sem falha (também com a fila no fim ou outra rodada em andamento), 1 com algum mês com falha, 2 em erro.
+
+**Agendar** (uma vez; não precisa de administrador; usa o Python de `.venv`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1                # todo dia, 07:30 e 19:30
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Manha 06:00 -Noite 18:00
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Remover       # desagenda
+```
+
+- Os horários ficam longe das 22h da rotina diária: as duas juntas dobram as consultas ao site, e volume alto pode dar
+  403 (ver "Problemas de rede").
+- PC desligado no horário: a rodada roda assim que ele ligar e a sessão for aberta (bloqueada serve: o
+  `HTTPS_PROXY=auto` depende dela).
+- Uma execução por vez e no máximo 11 horas: a rodada da noite não começa enquanto a da manhã ainda baixa (os meses do
+  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte.
+- Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
+  `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
+  falha; o detalhe está no `logs\pipeline.log`).
+
+## Rotina diária (Agendador de Tarefas do Windows)
+
+Depois de o histórico estar em dia, a `ferramentas.rotina_diaria` mantém a base atualizada sem rodar nada no terminal.
+Ela fica **desligada** até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Enquanto estiver `nao` (o padrão), cada execução só
+anota "DESLIGADA" no resumo e termina. Por isso dá para agendar a tarefa antes e ligar a rotina depois.
+O Agendador do Windows a roda **de terça a sábado às 22h**, na noite do dia da publicação (o Diário sai de manhã).
+Cada execução faz com o mês em andamento o mesmo que o `lote_historico --executar` faz com um mês: baixa os cadernos do
+início do mês até hoje em `dados\historico\AAAA\AAAA-MM`, separa, compara, simula e grava na base. Ela **para antes de
+gravar** nos mesmos sinais de problema ([lista acima](#vários-meses-de-uma-vez-ferramentaslote_historico)).
+
+- **Rodar o mês de novo não grava nada duas vezes:** o que já foi gravado aparece como "já registrado". O manifesto não
+  baixa de novo o que já veio e consulta outra vez os dias sem edição. Assim, uma Extra publicada depois das 22h entra
+  na noite seguinte.
+- **Encerramento do mês:** na primeira execução depois do último dia do mês (por exemplo, terça, 03/11, para outubro),
+  o mês é rodado até o fim, os cadernos processados são apagados ([limpeza](#limpeza-dos-cadernos---limpar-cadernos)),
+  e a rotina passa a começar no mês seguinte. Enquanto o mês não acaba, nenhum caderno é apagado.
+- **PC desligado às 22h:** a tarefa roda assim que o PC ligar e a sessão for aberta, e recupera os dias que faltaram.
+  Ela precisa da sessão do seu usuário aberta (bloqueada serve), porque o `G:`, o `HTTPS_PROXY=auto` e a notificação
+  dependem dela.
+- **Problema num mês:** nada mais é gravado depois dele, nem nos meses seguintes. Resolva como no lote histórico. A
+  próxima execução tenta de novo sozinha. "Conferir duplicata" não para a rotina: rode `python main.py --conferir`
+  quando o resumo pedir.
+- **Uma execução por vez:** a trava `dados\rotina_diaria.lock` recusa uma segunda execução, como a do Agendador e uma
+  manual ao mesmo tempo. Se o PC desligar no meio, a trava fica. Depois de 12 horas ela é ignorada, ou você pode
+  apagá-la à mão.
+
+**De que mês ela começa:** do mês seguinte ao último que o `lote_historico --executar` concluiu sem problema. Ele
+anota cada mês já acabado em `dados\rotina_diaria.json`, e a rotina continua a partir dali, sem nenhum comando. Se não
+houver nada anotado (o histórico foi feito antes de 11/12/2026), ela começa no mês de hoje e avisa no resumo. Se faltou
+algum mês, rode o `lote_historico` para ele. O `--iniciar AAAA-MM` só serve para corrigir esse mês à mão.
+
+Para começar:
+
+1. Leve o histórico até o último mês acabado com o `lote_historico --executar`.
+2. Agende a tarefa (uma vez só; pode ser antes do passo 1, já que a rotina fica desligada).
+3. Troque para `ROTINA_DIARIA_ATIVA=sim` no `.env`.
+
+```powershell
+python -m ferramentas.rotina_diaria --situacao            # ligada? de que mês a próxima execução começa? (só lê)
+python -m ferramentas.rotina_diaria                       # roda agora, como o Agendador (teste)
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1                # agenda: terça a sábado, 22h
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Hora 21:30    # outro horário
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Remover       # desagenda
+```
+
+O agendamento não precisa de administrador e usa o Python de `.venv`. Para testar pelo Agendador:
+`Start-ScheduledTask -TaskName "DBF CEPE - rotina diaria"`.
+
+O que cada execução deixa:
+
+| Onde | O quê |
+|---|---|
+| `logs\rotina_diaria.log` | um resumo de poucas linhas por execução: OK, PAROU ou ERRO, uma linha por mês (cadernos, decretos, inéditos, para conferir, gravados na base), o mês encerrado, avisos (por exemplo, "nenhum caderno de hoje": feriado ou o site ainda não publicou) e o que fazer |
+| notificação do Windows | o mesmo, em uma linha; clicada, abre o `rotina_diaria.log` |
+| `logs\pipeline.log` | os blocos completos de cada etapa, como no lote histórico |
+
+Código de saída: 0 tudo em dia (ou desligada), 1 parou num mês, 2 erro (`.env`, base inacessível, sobra em
+`dados\pendentes`, outra execução em andamento).
 
 ## Etapa 1b: separar os decretos (`--separar`)
 
@@ -483,8 +640,13 @@ python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para 
 python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano, reprovam no critério da cascata
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
+python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
+python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
+python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
+python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
+python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Poder Executivo do dia e faz o OCR
 ```
 
 - `localizar_exemplos` só lê `dados/cadernos`. Copia cada página achada, uma por PDF, para `dados/exemplos` (sem
@@ -524,4 +686,28 @@ python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json
   conferir à mão se é OCR ou texto diferente. `--max-pares N` para antes; sem `--parte`, faz as duas. O OCR fica no cache, então
   rodar de novo é rápido. Leva alguns segundos por página lida. Não apague os cadernos de 2010 e 2020 antes de rodar:
   são o material da calibração.
-
+- `acervo_sdoe` (experimental, decisão de 10/12/2026; o `lote_historico` o chama sozinho nos meses antes de 2004, com
+  OCR e em `dados\historico`) baixa do acervo digitalizado da CEPE (`acervo.sdoe.com.br`) as
+  páginas de um caderno (padrão: Poder Executivo; `--caderno` muda) dos meses sem PDF no site (até 2003). Sem `--dia`,
+  faz todos os dias que o acervo tem no mês, que podem não ser todos os do mês (novembro de 1999 tem 18). Cada página
+  é um JPEG de cerca de 140 dpi, gravado em `dados/acervo_sdoe/AAAA-MM/AAAAMMDD_PoderExecutivo/` (`--saida` muda);
+  página já baixada não é baixada de novo, e há uma pausa entre páginas (`--pausa`, padrão 2 s). Com `--ocr`, gera
+  `AAAAMMDD_PoderExecutivo.pdf` (a imagem com o texto do Tesseract por cima, pesquisável) e o `.txt`, mostra os
+  números dos títulos de decreto achados e confere os CNPJs e CACEPEs dos decretos (abaixo). Usa o proxy, o SSL e o
+  Tesseract do `.env`. O OCR de cada página roda enquanto as seguintes são baixadas, e cada dia usa um só formulário
+  do visualizador (as páginas depois da primeira saem com um pedido a menos): um dia de 32 páginas leva uns
+  2 minutos, download e OCR juntos (4 núcleos; antes eram uns 3). Rodar de novo reaproveita o OCR do dia. O PDF
+  do dia leva o JPEG original de cada página com o texto por cima: uns 25 MB por dia de 32 páginas (antes, com a
+  imagem ampliada embutida, eram uns 130 MB). Dia feito com a versão anterior é refeito uma vez (falta a conferência).
+  **Conferência dos números (decisão de 10/12/2026):** nas páginas com título de decreto e na seguinte, cada linha com
+  CNPJ ou CACEPE é recortada e relida 6 vezes (ampliações e tratamentos diferentes), e cada número é decidido pelo
+  dígito verificador: `confere` (o OCR da página leu certo), `corrigido` (só uma das leituras passa no verificador; a
+  linha diz o que o OCR da página tinha lido) ou `revisar` (nenhuma passa, ou passam duas diferentes, ou o CACEPE —
+  que tem um só dígito verificador — passa numa leitura só). O decreto cujo texto chega ao pé da página também vai
+  para `revisar`: o carimbo de autenticação da CEPE (2005) foi impresso por cima das últimas linhas. Tudo fica no
+  `conferencia.csv` da pasta (abre no Excel; filtre a coluna `situacao`). Em 30/11/1999, os 10 números dos decretos
+  do PRODEPE saíram certos (8 confere e 2 corrigidos, conferidos na imagem) e 1 decreto foi para revisar pelo carimbo.
+  **Não grava nada na base e não serve ao lote.** O texto corrido sai quase todo certo (a imagem é ampliada 2x antes
+  do OCR), mas os outros números (códigos NBM, quantidades) continuam saindo com dígitos trocados e não têm
+  verificador: confira-os na imagem antes de levar qualquer coisa para a base. O layout desses anos (jornal em
+  colunas, capa com notícias) também não passa pelo separador do lote.

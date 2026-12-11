@@ -86,6 +86,9 @@ class Configuracao:
     # Cache do OCR (derivado; pode ser apagado). Nunca dentro da base da DBF.
     pasta_cache_ocr: Path | None = None
     ocr: ConfiguracaoOcr = field(default_factory=ConfiguracaoOcr)
+    # ROTINA_DIARIA_ATIVA: a rotina do Agendador (ferramentas/rotina_diaria.py) só roda com sim,
+    # depois de o histórico estar em dia. Desligada, cada execução termina sem fazer nada.
+    rotina_diaria_ativa: bool = False
 
     @property
     def cache_ocr(self) -> Path:
@@ -346,6 +349,7 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
         pasta_dbf=_resolver_caminho("PASTA_DBF", bruto_dbf) if bruto_dbf else None,
         proxy_https=_ler_proxy(valores.get("HTTPS_PROXY") or ""),
         ssl_estrito=_ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True),
+        rotina_diaria_ativa=_ler_booleano("ROTINA_DIARIA_ATIVA", valores.get("ROTINA_DIARIA_ATIVA") or "", False),
         proxy_do_ambiente=(
             _sem_credenciais(do_ambiente)
             if do_ambiente and do_arquivo and do_ambiente.casefold() != do_arquivo.casefold()

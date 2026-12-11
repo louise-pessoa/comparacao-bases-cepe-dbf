@@ -67,6 +67,13 @@ terminam no meio delas.
   DEFESA SOCIAL") alinhados à lista de secretários, que às vezes desce além da última marca. Antes, quando ele dividia a página com um decreto, entrava no
   meio do texto (ex.: Decreto 57.317/2024, da DBF). Nos cadernos de referência de 2026, isso só muda os decretos 61.563
   e 61.566, fora da DBF. *Decisão de 09/11/2026.*
+  Nos cadernos de 2009 o quadro é diferente: o nome da CEPE vem em caixa mista (a marca não diferencia maiúsculas), a
+  lista de secretários tem blocos de cargo **ao lado** do quadro (o quadro cresce também para os lados, com blocos de até
+  40 pt de altura que começam dentro da altura dele e encostam nele) e o título "Governo do Estado" fica numa linha
+  isolada, que sai quando a linha vizinha dela foi removida. Isso liberou os decretos 32.991, 33.024 e 33.046 (fev/2009).
+  Nos 311 cadernos medidos, a única outra mudança é a saída dessa linha "Governo do Estado" solta no fim de ~36 decretos
+  de 2010 e 2011 (mesmo nível, mesmo tipo); em 36.207, 36.405 e 36.446 (2011) o anexo do decreto, antes cortado, passa a
+  entrar no texto. *Decisão de 09/12/2026.*
 - Cada decreto leva a **data de publicação**, que é a data do caderno tirada do nome do arquivo (`AAAAMMDD_...`), e o
   nome do caderno. Com `--gravar`, os dois vão nos metadados do PDF de pendentes (campo Keywords) e acompanham o decreto
   até a etapa 5. O `manifesto.json` não é usado para isso.
@@ -160,9 +167,10 @@ regra, sem renomear nada da base:
   (renomeie a antiga à mão com a série);
 - revisão manual: colisão com a série deste edital não reconhecida, colisão com um arquivo sem sufixo sem texto legível
   (imagem) e errata de um número que a base tem em mais de uma série quando nada nela aponta um edital só. Um arquivo
-  da base com sufixo que não é série conhecida ("Edital 001-2011 Máquinas Pesadas.pdf") é tratado como sem sufixo: lido
-  pelo texto e, em imagem, revisão manual (escolha da DBF, 07/12/2026); a mensagem pede para renomeá-lo à mão com a
-  série. No
+  da base com sufixo que não é série conhecida é tratado como sem sufixo: lido pelo texto e, em imagem, revisão manual
+  (escolha da DBF, 07/12/2026); a mensagem pede para renomeá-lo à mão com a série. Além dos programas, o nome reconhece
+  as séries de editais da DBM fora deles (`SERIES_FORA_DOS_PROGRAMAS`): "Maquinas Pesadas", o credenciamento de
+  máquinas pesadas de 2011 (Decreto nº 33.719/2009), que a base guarda como "Edital 001-2011 Máquinas Pesadas.pdf". No
   `--separar --gravar` o edital fica como `REVISÃO MANUAL (...; não gravado)` e o `lote_historico` para no mês.
 
 **Limitações:**
@@ -232,7 +240,13 @@ vira um ato a mais. Errata de portaria e de outras espécies fica só no catálo
 
 **Escopo (`--separar --gravar`).** A errata vai para `pendentes` se o ato referido é da DBF: o órgão que ela traz não é
 de fora do escopo da espécie (`No EDITAL DPC Nº ...` fica fora) e há ao menos um sinal (o original está na base, o ato
-está no escopo nos cadernos lidos na mesma rodada, ou a errata cita programa da espécie). A linha do log traz a página,
+está no escopo nos cadernos lidos na mesma rodada, ou a errata cita programa da espécie). A errata de edital que não traz
+o órgão junto do número precisa ainda de um sinal da DBF no próprio texto (DBM/DBF, "Diretoria de Benefícios Fiscais",
+um programa ou um CACEPE; decisão de 07/12/2026): sem ele, fica fora mesmo que a base tenha um edital de mesmo número
+("PROCESSO Nº 034/2011 – EDITAL DE SELEÇÃO Nº 003/2011", 11/11/2011). Nos 308 cadernos baixados (2010 a 2022), as 25
+erratas de edital sem órgão eram todas de outros órgãos. O número de um processo, licitação, concorrência, pregão,
+tomada de preços, convite, contrato ou leilão entre "Edital" e o "nº" não é o do edital ("ERRATA DE EDITAL / PROCESSO
+LICITATÓRIO Nº 016/2011", CEHAB). A linha do log traz a página,
 a coluna e o motivo: `Decreto 58509 Errata.pdf | p. 10, coluna 2 | errata de Decreto 58509.pdf | ERRATA (gravada em
 pendentes: Decreto 58509.pdf está na base)`. No manifesto a errata é anotada como espécie `Decreto Errata`.
 
@@ -257,8 +271,15 @@ lote compara a errata com cada arquivo de errata do ato na base: se um deles já
 ela é descartada como duplicata; senão, ganha a ordem seguinte à maior que existe. No `--separar`, "já existe na DBF"
 só quando uma errata da base traz o mesmo texto.
 
-**Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou não tem texto legível
-(imagem); a coluna não foi achada; um arquivo de errata do ato na base não tem texto legível (não dá para saber se é a
+**Original em imagem (decisão de 09/12/2026):** quando o decreto da base é imagem (escaneado, sem texto para
+reescrever, como o Decreto 32.020/2008, corrigido nas erratas de 19 e 21/02/2009), o arquivo da errata copia as páginas
+do PDF da base e acrescenta depois delas as páginas da errata (`ERRATA`, a nota da publicação e o texto), sem a nota
+`(Vide errata no final do texto.)`, que não dá para escrever na imagem. Para comparar com a errata seguinte e na
+conferência da gravação, um arquivo de errata que começa por páginas-imagem e termina em páginas de texto é lido pelas
+páginas de texto. Na simulação, a errata "gravada" fica na memória do lote: a seguinte do mesmo ato é comparada com ela
+(antes, ia para revisão porque o arquivo não existia).
+
+**Revisão manual (pasta `erros`):** o original da errata de decreto não está na base ou está corrompido; a coluna não foi achada; um arquivo de errata do ato na base não tem texto legível (não dá para saber se é a
 mesma errata); a errata não traz o ano do edital.
 
 ## Republicação
@@ -370,6 +391,10 @@ de 604 cadernos: só esses 7 decretos da DBF (6 números) mudaram de tipo e nenh
 da DBF (PJES, PETE etc.) ganharam o tipo, que para eles só aparece no catálogo. Com isso, 2010 inteiro (S3, 214
 cadernos do Executivo) fica com 246 decretos da DBF, nenhum reprovado.
 
+*Decisões de 09/12/2026 (decretos de 2009):* "Estabelece ..." sobre um programa sem empresa também é **alteração de
+norma** (`_NORMA_DE_PROGRAMA` aceita Regulamenta, Reduz, Estabelece, Dispõe): 32.994 ("Estabelece termo final..."). A
+**concessão** reconhece "fruição do estímulo" (32.997) e a **alteração** reconhece "que dispõe sobre a fruição" (32.999).
+
 *Decisão de 12/11/2026:* o decreto que cita o programa só nos considerandos (não na ementa) e cuja ementa não tem
 tipo reconhecido fica **fora do escopo da DBF**, com o aviso "cita um programa da DBF só nos considerandos e a ementa
 não tem tipo reconhecido; tratado como fora do escopo, confira" (`criterio.da_dbf`). Caso que motivou: o Decreto
@@ -429,8 +454,16 @@ decreto) e 37.015 (a leitura do nível 2 perdeu cerca de 1.400 palavras do anexo
 **A base decide (07/12/2026).** Se a base já tem o decreto com leituras divergentes, as duas leituras são comparadas com
 o arquivo da base. Se só uma tiver 95% ou mais de semelhança com ele (o mesmo limite do `lote_historico`), vale essa
 leitura: o decreto segue como aprovado ("já existe na DBF"), com um aviso que diz qual leitura valeu e a semelhança de
-cada uma. Se nenhuma conferir (ou as duas), continua a revisão manual, e o aviso traz as duas semelhanças. O decreto
-inédito com leituras divergentes continua indo para revisão manual.
+cada uma. Se nenhuma conferir (ou as duas), continua a revisão manual, e o aviso traz as duas semelhanças.
+
+**Regra da numeração (09/12/2026).** Antes da base, na própria leitura (`leitura/cascata.py`): vale sozinha a única das
+duas leituras cujos artigos vêm em sequência (1, 2, 3... sem pular nem repetir) e que tem pelo menos 90% das palavras
+dentro da outra leitura, na mesma ordem: é a versão limpa contida na versão misturada. Caso que motivou: o Decreto
+37.625/2011, inédito, em que a leitura normal emendou os artigos 9 a 18 de um decreto sobre estagiários aos artigos 1 a 3
+e perdeu os 4 e 5; a leitura por coluna (artigos 1 a 5) está certa. Nos 16 casos de leituras divergentes dos cadernos
+medidos, a regra decide só o 37.625 e o 36.810 (os dois pela leitura por coluna, conferidos à mão); nos outros 14 as duas
+leituras têm a numeração em sequência ou nenhuma tem, ou a limpa não está contida na outra (41.062 e 45.629 a 45.633,
+de 71% a 86%; no 45.633 as duas leituras estão erradas), e eles seguem para a base decidir ou para a revisão manual.
 
 **Leitura por coluna (nível 3):** em cada página, um bloco de texto mais largo que 60% da página (título, quadro largo)
 divide a página em trechos; dentro de cada trecho, as colunas são as faixas horizontais ocupadas pelos blocos, e os

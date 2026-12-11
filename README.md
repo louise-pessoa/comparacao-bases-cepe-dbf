@@ -71,15 +71,15 @@ mensagens e casos de erro de cada modo: [`docs/uso.md`](docs/uso.md).
 
 ### Lote histórico (meses anteriores a 2026)
 
-Um mês por vez, em ordem cronológica, cada mês na própria pasta e **sempre com `--fonte s3`**: o site atual da CEPE
-(a fonte padrão) só foi conferido para 2026, e o S3 tem os cadernos de 2005 a 2025. Exemplo, fevereiro de 2020
+Um mês por vez, em ordem cronológica, cada mês na própria pasta. A fonte sai da data (o S3 de 2004 a 05/2026, o site
+atual depois; antes de 2004, o acervo digitalizado, só pelo `ferramentas.lote_historico`). Exemplo, fevereiro de 2020
 (PowerShell):
 
 ```powershell
 $mes = "2020-02"; $de = "2020-02-01"; $ate = "2020-02-29"
 $pasta = "dados\historico\$($mes.Substring(0,4))\$mes"   # um ano por pasta: dados\historico\2020\2020-02
 $env:PASTA_CADERNOS = $pasta                                 # baixa na pasta do mês, não em dados\cadernos
-python main.py --baixar --fonte s3 --de $de --ate $ate
+python main.py --baixar --de $de --ate $ate
 Remove-Item Env:PASTA_CADERNOS
 python main.py --separar $pasta --comparar                   # lista e compara com a base (só lê)
 python main.py --separar $pasta --gravar
@@ -90,14 +90,43 @@ python main.py --limpar-cadernos $pasta --simular            # o que pode ser ap
 python main.py --limpar-cadernos $pasta                      # apaga a mesma lista
 ```
 
-Para vários meses de uma vez, parando no primeiro sinal de problema:
+Para vários meses de uma vez: baixa todos os meses e depois processa, parando o processamento no primeiro sinal de
+problema (o download dos outros meses não para):
 
 ```powershell
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12              # só simula
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # grava na base e apaga os cadernos processados
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa (ex.: o download diário)
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar --executar  # só processa o já baixado
+python -m ferramentas.lote_historico --automatico   # baixa os 3 próximos meses do histórico (para o agendador)
 ```
 
+O download do histórico roda sozinho, de manhã e à noite, pelo Agendador de Tarefas do Windows: cada rodada baixa os
+3 meses mais antigos que faltam, de 1999-01 até o mês anterior ao atual (com a rotina diária ligada, até o mês antes do
+primeiro dela). O processamento continua manual, mês a mês, com `--so-processar`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1  # agenda uma vez (07:30 e 19:30)
+```
+
+Detalhes: [`docs/uso.md`](docs/uso.md#download-automático-do-histórico---automatico).
+
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).
+
+### Rotina diária (automática)
+
+Com o histórico em dia, o Agendador de Tarefas do Windows roda a rotina de terça a sábado às 22h. Ela baixa, separa e
+grava na base os cadernos do dia, para no primeiro sinal de problema e mostra o resultado numa notificação e em
+`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`).
+
+Ela fica desligada até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Quando o histórico estiver em dia, é só trocar o `nao` por
+`sim`: ela começa sozinha no mês seguinte ao último que o `lote_historico --executar` concluiu.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1  # agenda uma vez (terça a sábado, 22h)
+```
+
+Detalhes: [`docs/uso.md`](docs/uso.md#rotina-diária-agendador-de-tarefas-do-windows).
 
 ## Testes
 
@@ -119,7 +148,7 @@ src/dbf_cepe/        o pacote: cli, config, proxy, captura, catalogo
   leitura/           leitura do PDF, separação dos atos do caderno e identificação
   pipeline/          duplicidade, normalização, gravação, comparação e os modos lote e relatório
   recursos/fontes/   fontes Liberation (SIL OFL)
-ferramentas/         fora do pipeline: levantamento de exemplos e regressão do separador
+ferramentas/         fora do pipeline: lote histórico, rotina diária, levantamento de exemplos e regressão do separador
 docs/                documentação
 tests/               testes automatizados
 ```

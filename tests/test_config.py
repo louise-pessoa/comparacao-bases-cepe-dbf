@@ -378,3 +378,15 @@ def test_periodo_ruim_do_ocr():
 
     cfg = ConfiguracaoOcr()
     assert cfg.em_periodo_ruim(2019) and not cfg.em_periodo_ruim(2021) and not cfg.em_periodo_ruim(None)
+
+
+def test_rotina_diaria_desligada_por_padrao(tmp_path):
+    assert carregar_configuracao(tmp_path / "nao_existe.env").rotina_diaria_ativa is False
+
+
+@pytest.mark.parametrize(("valor", "esperado"), [("sim", True), ("true", True), ("nao", False), ("false", False)])
+def test_rotina_diaria_ligada_no_env(tmp_path, monkeypatch, valor, esperado):
+    monkeypatch.delenv("ROTINA_DIARIA_ATIVA", raising=False)
+    env = tmp_path / ".env"
+    env.write_text(f"ROTINA_DIARIA_ATIVA={valor}\n", encoding="utf-8")
+    assert carregar_configuracao(env).rotina_diaria_ativa is esperado

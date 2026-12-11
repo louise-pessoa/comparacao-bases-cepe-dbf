@@ -140,7 +140,7 @@ _DECRETOS_DE_PROGRAMA = rf"{_DECRETO_N}(?:21\.?959|34\.?560|44\.?650|44\.?766)\b
 # Segurança"), o tipo é só informativo (catálogo): o escopo vem de regras/programas.py.
 _NORMA_DE_PROGRAMA = (
     rf"(?:Introduz\s+(?:altera[çc][õo]es|modi{_FI}ca[çc][õo]es)|Altera|Modi{_FI}ca|D[áa]\s+nova\s+reda[çc][ãa]o"
-    r"|Regulamenta|Reduz|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
+    r"|Regulamenta|Reduz|Estabelece|Disp[õo]e\s+sobre\s+(?!(?:(?:a|as|o|os)\s+)?(?:segund[ao]s?\s+|2\S*\s+)?"
     r"(?:prorroga|renova|concess|transfer|revoga|frui|migra)))\b"
     r"(?!.*\b(?:[àa]s?|pela|pelas|da|das|na|nas)\s+empresas?\b(?!\s+benefici[áa]ri))"
     r"(?!.*\b(?:que\s+conced(?:e|eu)|concedid[oa]s?\s+[àa](?!\s+estabelecimentos\b))\b)"
@@ -212,10 +212,11 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "CONCESSAO",
         # "Dispõe sobre a fruição de estímulo ... PRODEPE" (2010, Decreto 34.733: o art. 1º
-        # concede o estímulo) também é concessão. Decisão de 06/11/2026.
+        # concede o estímulo) também é concessão. Decisão de 06/11/2026. Também "fruição do
+        # estímulo" (32.997/2009).
         _inicio(
             r"(?:Concede\b|Disp[õo]e\s+sobre\s+a\s+concess[ãa]o\b"
-            r"|Disp[õo]e\s+sobre\s+a\s+frui[çc][ãa]o\s+de\s+est[íi]mulo\b)"
+            r"|Disp[õo]e\s+sobre\s+a\s+frui[çc][ãa]o\s+d[eo]\s+est[íi]mulo\b)"
         ),
         EVIDENCIA_AMOSTRA,
     ),
@@ -229,6 +230,8 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
     # 35.092 ("Dispõe sobre a taxa de administração devida por empresa beneficiária do
     # Programa [...] Automotivo") e 36.043 (modifica o Decreto nº 28.800, sobre as "empresas
     # beneficiárias do PRODEPE").
+    # "Estabelece termo final para apresentação de projeto relativo a fruição de incentivo do PRODEPE,
+    # concedido pelos Decretos nº 30.686 [...]" (32.994/2009): norma sem empresa (decisão de 09/12/2026).
     (
         "ALTERACAO_NORMA",
         _inicio(
@@ -243,13 +246,15 @@ TIPOS_DECRETO: tuple[tuple[str, re.Pattern[str], str], ...] = (
     # "Introduz modificações no Decreto nº 30.159 [...], que concede incentivo do PRODEPE
     # à empresa ..." (2010) também é alteração de empresa. Decisão de 06/11/2026. E também
     # "Introduz modificações nos Decretos nº 29.674 [...] e nº 35.334 [...], que dispõem sobre
-    # incentivos do PRODEPE concedidos à empresa ..." (35.947/2010). Decisão de 13/11/2026.
+    # incentivos do PRODEPE concedidos à empresa ..." (35.947/2010). Decisão de 13/11/2026. E
+    # "Introduz modificações no Decreto nº 19.891 [...], que dispõe sobre a fruição do incentivo
+    # do PRODEPE à empresa ..." (32.999/2009).
     (
         "ALTERACAO",
         _inicio(
             rf"Introduz\s+(?:altera[çc][õo]es\b"
             rf"|modi{_FI}ca[çc][õo]es\b(?=.{{0,300}}?\b(?:que\s+conced(?:e|eu)\s+(?:o\s+)?(?:incentivo|est[íi]mulo)"
-            rf"|concedid[oa]s?\s+[àa]\s+empresa\b)))"
+            rf"|concedid[oa]s?\s+[àa]\s+empresa\b|que\s+disp[õo]e\s+sobre\s+a\s+frui[çc][ãa]o\b)))"
         ),
         EVIDENCIA_AMOSTRA,
     ),
@@ -353,7 +358,7 @@ TIPOS_EDITAL: tuple[tuple[str, re.Pattern[str], str], ...] = (
 # Fecho do edital: a linha "Recife, 03 de julho de 2026." (todos os 48 editais da DBF/DBM dos
 # cadernos de 2010, 2019, 2020, 2025 e 2026 terminam assim, seguidos do nome e do cargo).
 FECHO_EDITAL = re.compile(
-    r"(?m)^[ \t]*Recife,?\s+\d{1,2}\s*[º°]?\s+de\s+[A-Za-zçÇ]{3,9}\s+de\s+\d{4}\.?[ \t]*$"
+    r"(?m)^[ \t]*Recife,?\s*\d{1,2}\s*[º°]?\s+de\s+[A-Za-zçÇ]{3,9}\s+de\s+\d{4}\.?[ \t]*$"
 )
 # Cargo de quem assina o edital, em linha própria: "Diretor", "DIRETOR", "Diretor em exercício".
 CARGO_ASSINANTE_EDITAL = re.compile(r"^(?:Diretora?|DIRETORA?)(?:\s+(?:em\s+exerc[íi]cio|EM\s+EXERC[ÍI]CIO))?$")
@@ -459,7 +464,7 @@ _DATA_EXTENSO = re.compile(
 )
 # Fecho do edital e de algumas portarias: "Recife, 22 de abril de 2026."
 _DATA_DO_FECHO = re.compile(
-    r"Recife,?\s+(?P<data>\d{1,2}\s*[º°]?\s*de\s+[A-Za-zçÇãÃ]{3,9}\s+de\s+\d{4})", re.IGNORECASE
+    r"Recife,?\s*(?P<data>\d{1,2}\s*[º°]?\s*de\s+[A-Za-zçÇãÃ]{3,9}\s+de\s+\d{4})", re.IGNORECASE
 )
 
 
@@ -508,10 +513,13 @@ NOMES_DE_MARCADOR = frozenset(
     set(NOMES_OUTRAS_ESPECIES)
     | {"DECRETO", "ATOS DO DIA", "ATO DO DIA", "EXTRATO", "AVISO", "DESPACHO"}
 )
+# Nome seguido de " / " é cabeçalho de tabela, não ato ("Nº PROCESSO / CONTRIBUINTE / CACEPE /" +
+# "DESPACHO / DATA.", no Edital PRODEAUTO DBM 005/2012 de 17/04/2012).
+NAO_E_CABECALHO_DE_TABELA = r"(?![ \t]+/)"
 MARCADOR_DE_ATO = re.compile(
     r"(?m)^[ \t]*(?:"
     + "|".join(re.escape(n) for n in sorted(NOMES_DE_MARCADOR, key=len, reverse=True))
-    + r"|Errata)\b"
+    + r"|Errata)\b" + NAO_E_CABECALHO_DE_TABELA
 )
 
 # Linha que continua uma frase quebrada: termina em vírgula ou em preposição/
@@ -531,7 +539,7 @@ _MAX_PALAVRAS_ASSINATURA = 12
 _FECHO_POR_ESPECIE = {
     "Decreto": FECHO_DECRETO,
     "Portaria": re.compile(r"\bentra(?:r[áa])?\s+em\s+vigor\b|\bRESOLVE\b|\bPublique-se\b", re.IGNORECASE),
-    "Edital": re.compile(r"Recife,?\s+\d", re.IGNORECASE),
+    "Edital": re.compile(r"Recife,?\s*\d", re.IGNORECASE),
 }
 
 _LIMITE_DATA_DO_FECHO = 3000  # caracteres do ato em que se procura "Recife, <data>"
