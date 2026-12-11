@@ -10,6 +10,7 @@ Situação: **em implementação**. Fases 0, 1, 2 e 5 no `main` (PR 28); melhori
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
 | 5 — base em imagem | implementada (23/11/2026) e testada na máquina da DBF (03/12/2026) |
 | Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
+| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); falta medir nos 49 pares de 2020 |
 | 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
 | 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
 | 6 — piloto e documentação | a fazer |
@@ -161,6 +162,43 @@ Medição da regra na mesma amostra de 2020 (`tessdata_best`, 300 dpi), 27/11/20
 - Teste na máquina da DBF (03/12/2026, `--separar --comparar`, `tessdata_best`): 2010-12, 13 decretos com a base em
   imagem, 8 duplicatas pelo OCR e 5 para conferir; 2020-01, 28 decretos, 2 duplicatas, 20 para conferir e 6 não
   comparados (só ruído). O resumo da comparação mostra o "não comparado" do período ruim numa linha própria.
+
+## Releitura dos números, 11/12/2026
+
+Com o período ruim, 2018 a 2020 ainda mandam uns 20 decretos por mês para conferir: o Tesseract lê a página e troca
+algarismos com confiança alta. Das alternativas estudadas (outros motores, treinar o Tesseract, recuperar o texto
+ilegível, APIs na nuvem), a DBF escolheu começar pelas duas que não mudam o resto do pipeline:
+
+1. **Releitura dirigida** (`leitura/releitura.py`): quando o número do caderno e o da base divergem com confiança
+   alta, o recorte do número (a caixa que o OCR deu, com margem) é redesenhado do PDF e lido de novo pelo Tesseract em
+   variantes (`VARIANTES_DO_TESSERACT`), numa linha só. Escolhidas com 48 números de decretos de amostra
+   digitalizados (acertos do recorte): 400 dpi 47/48 (com e sem a lista de algarismos), 300 dpi binarizado 47/48,
+   300 dpi sem tratamento 44/48, 600 dpi 44/48 (ampliar além da resolução da imagem piora). O RapidOCR acertou os 48.
+2. **RapidOCR como segundo motor** (`leitura/rapido.py`; pacote `rapidocr` com o `onnxruntime`, licença Apache-2.0):
+   os modelos PP-OCR do PaddleOCR. O multilíngue (com português) vem dentro do pacote: nada é baixado. Entra como mais
+   um voto na releitura e, na medição, lendo a página inteira (`medir_ocr --motor rapidocr`).
+
+Decisões de 11/12/2026:
+
+- **Unanimidade:** a diferença só é explicada se TODAS as releituras (as do Tesseract e a do RapidOCR) derem o número
+  do caderno, comparando só os algarismos. Releituras que discordam não mudam nada: o número continua lido com
+  confiança (no período ruim, vai para conferir). No teste de 11/12/2026, o Tesseract a 600 dpi leu "60.980" num
+  "60.930" limpo; se a discordância rebaixasse o número, um decreto diferente passaria como "não comparado".
+- **Dependência obrigatória:** `rapidocr` e `onnxruntime` no `requirements.txt`. O `--verificar-ocr` lê a página de
+  teste com ele.
+- **Desligada até medir:** `OCR_RELEITURA=nao`. Medir nos 49 pares de 2020 (`medir_ocr --parte base --releitura`,
+  sem baixar nada) e só ligar se o controle continuar sem nenhum par de números diferentes como duplicata.
+- **Motor inteiro só na medição:** `medir_ocr --motor rapidocr` compara o RapidOCR com o Tesseract nos mesmos pares; a
+  confiança dele está em outra escala (os limites 90/95 e 80 valem para o Tesseract). Trocar o motor do lote seria
+  outra decisão.
+- **Telemetria:** o `onnxruntime` traz um envio de eventos de uso para a Microsoft (`mobile.events.data.microsoft.com`).
+  Nos testes de 11/12/2026 houve tentativas de conexão (bloqueadas pelo proxy) e os eventos ficaram numa fila local
+  (`~/.cache/Microsoft/DeveloperTools/.onnxruntime/onnxruntime.db`, no Linux) para envio posterior. Os eventos trazem dados
+  da máquina e do processo (sistema operacional, versão), não texto nem imagem. Só `disable_telemetry_events()` não
+  bastou: o projeto define `ORT_DISABLE_TELEMETRY=1` antes do primeiro import do onnxruntime
+  (`leitura/rapido.py:desligar_telemetria`). Teste de controle: sem a variável, a fila foi criada numa única leitura;
+  com ela, nada foi gravado nem enviado. No Windows o onnxruntime usa o rastreamento do próprio Windows (ETW), que também
+  é desligado pela chamada; se a regra de rede for estrita, vale bloquear o endereço no firewall do DBF também.
 
 ## Objetivo e escopo
 

@@ -697,7 +697,23 @@ Nesses anos da publicação o OCR erra algarismos com confiança alta e não dec
 número diferente lido com confiança, `conferir duplicata`; só ruído, "já existe; não comparado" (como sem OCR). O
 `--conferir` sempre mostra as diferenças, em qualquer ano.
 
-O OCR roda só na máquina: nenhum texto vai para serviço externo, e não há rede envolvida depois da instalação.
+**Releitura dos números (em teste):** `OCR_RELEITURA=sim` relê o número que diverge do caderno com confiança alta: o
+recorte do número é lido de novo pelo Tesseract (só algarismos, em mais de uma resolução) e pelo RapidOCR, outro motor
+de OCR (pacote `rapidocr`, instalado pelo `requirements.txt`, com o modelo dentro do pacote: não baixa nada). Só quando
+**todas** as releituras dão o número do caderno a diferença é tida como erro do OCR; senão, nada muda. Padrão: `nao`,
+até a medição:
+
+```powershell
+python -m ferramentas.medir_ocr dados\historico\2020 --parte base --releitura      # com a releitura
+python -m ferramentas.medir_ocr dados\historico\2020 --parte base --motor rapidocr  # a página lida pelo RapidOCR
+```
+
+O `--verificar-ocr` mostra se o RapidOCR está instalado e lê a página de teste com ele.
+
+O OCR roda só na máquina: nenhum texto vai para serviço externo, e não há rede envolvida depois da instalação. O
+`onnxruntime`, que roda o modelo do RapidOCR, traz um envio de eventos de uso para a Microsoft
+(`mobile.events.data.microsoft.com`); o projeto o desliga (`ORT_DISABLE_TELEMETRY=1`) antes de carregar o modelo. Para
+garantia extra, o endereço pode ser bloqueado no firewall.
 
 ## Ferramentas (fora do pipeline)
 

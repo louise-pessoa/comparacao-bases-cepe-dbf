@@ -56,6 +56,10 @@ class ConfiguracaoOcr:
     # Anos (da publicação) com digitalização ruim na base: ali vale a regra do período ruim
     # (comparacao_ocr.decidir_em_periodo_ruim). Decisão de 26/11/2026, medida em 2020.
     periodo_ruim: tuple[tuple[int, int], ...] = ((2018, 2020),)
+    # Releitura dos números que divergem (OCR_RELEITURA): o recorte do número é lido de novo
+    # pelo Tesseract (só algarismos, mais resolução) e pelo RapidOCR (leitura/releitura.py).
+    # Desligada até a medição nos pares de 2020 (decisão de 11/12/2026).
+    releitura: bool = False
 
     def em_periodo_ruim(self, ano: int | None) -> bool:
         return ano is not None and any(inicio <= ano <= fim for inicio, fim in self.periodo_ruim)
@@ -326,6 +330,7 @@ def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
         gravar_na_base=_ler_booleano("OCR_GRAVAR_NA_BASE", valor("OCR_GRAVAR_NA_BASE"), False),
         pre_processamento=_ler_pre_processamento(valor("OCR_PRE_PROCESSAMENTO")),
         periodo_ruim=_ler_periodo_ruim(valores.get("OCR_PERIODO_RUIM")),
+        releitura=_ler_booleano("OCR_RELEITURA", valor("OCR_RELEITURA"), False),
     )
 
 
