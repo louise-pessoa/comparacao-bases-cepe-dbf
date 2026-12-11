@@ -119,7 +119,9 @@ Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md
 
 Com o histórico em dia, o Agendador de Tarefas do Windows roda a rotina de terça a sábado às 22h. Ela baixa, separa e
 grava na base os cadernos do dia, para no primeiro sinal de problema e mostra o resultado numa notificação e em
-`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`).
+`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`). Com o token do GitHub no `.env`, ela também
+comenta numa issue `Rotina diária` quando começa e quando termina, e a parada ou o erro chega como notificação no
+celular ([como configurar](docs/uso.md#notificação-no-github)).
 
 Ela fica desligada até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Quando o histórico estiver em dia, é só trocar o `nao` por
 `sim`: ela começa sozinha no mês seguinte ao último que o `lote_historico --executar` concluiu.

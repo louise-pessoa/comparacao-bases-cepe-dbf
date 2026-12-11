@@ -847,11 +847,11 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                      nomes[0], nomes[-1], ", ".join(escolhidos) or "nada (a fila acabou)")
             antes = fila.progresso(estado, nomes)
             if todos:
-                notificador.comecou(escolhidos, f"Histórico: {len(antes.baixados)} de {antes.total} mês(es) "
-                                    f"baixados; faltam {len(antes.faltam)}.",
+                notificador.comecou(f"Meses desta rodada: {', '.join(escolhidos)}\nHistórico: {len(antes.baixados)} "
+                                    f"de {antes.total} mês(es) baixados; faltam {len(antes.faltam)}.",
                                     rodada_anterior_morta=trava.dona if trava.vencida else "")
             else:
-                notificador.nada_a_baixar()
+                notificador.nada_a_fazer("✅ nada a baixar")
             _baixar_cada_mes(cfg, todos)
             if todos:
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo

@@ -24,8 +24,10 @@ encerra (sem ele, a rotina começa no mês de hoje e avisa). Devolve: código 0 
 gravado depois do problema), 2 (erro de uso, de configuração ou rotina já em andamento).
 
 Saída: o `logs/pipeline.log` de sempre, com os blocos de cada etapa; um resumo de poucas linhas
-por execução em `logs/rotina_diaria.log`; e, no Windows, uma notificação na tela que abre esse
-resumo ao ser clicada.
+por execução em `logs/rotina_diaria.log`; no Windows, uma notificação na tela que abre esse
+resumo ao ser clicada; e, com NOTIFICACAO_GITHUB_* no .env, um comentário numa issue do GitHub
+quando a execução começa e quando termina (ferramentas/notificacao_github.py, assunto ROTINA),
+para acompanhar de fora do PC: parada e erro chegam como notificação no celular.
 
 Decisões (11/12/2026):
   - às 22h do dia da publicação (o Diário sai de manhã); com o PC desligado nesse horário, o
@@ -52,7 +54,7 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
@@ -65,6 +67,7 @@ from dbf_cepe.pipeline.lote import listar_pdfs
 from dbf_cepe.pipeline.registro import ErroRegistro
 
 from ferramentas import lote_historico as lh
+from ferramentas import notificacao_github
 
 log = logging.getLogger("pipeline")
 
@@ -329,7 +332,8 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
     parser.add_argument("--iniciar", type=lh._mes_iso, metavar="AAAA-MM",
                         help="corrige o primeiro mês da rotina (normalmente o lote histórico o anota sozinho)")
     parser.add_argument("--situacao", action="store_true", help="mostra o estado da rotina (só lê)")
-    parser.add_argument("--sem-notificacao", action="store_true", help="não mostra a notificação na tela")
+    parser.add_argument("--sem-notificacao", action="store_true",
+                        help="não mostra a notificação na tela nem comenta no GitHub")
     args = parser.parse_args(argv)
     hoje = hoje or date.today()
 
@@ -365,12 +369,17 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
 
     execucao = Execucao(hoje)
     cfg: Configuracao | None = None
+    github: notificacao_github.Notificador | None = None
     try:
         cfg = carregar_configuracao()
+        lh._configurar_log(cfg.pasta_logs)  # antes do Notificador, que pode avisar de .env incompleto
+        github = notificacao_github.Notificador(
+            replace(cfg, github=None) if args.sem_notificacao else cfg, notificacao_github.ROTINA)
         if not cfg.rotina_diaria_ativa:
             print("Rotina diária desligada (ROTINA_DIARIA_ATIVA=nao no .env); nada a fazer.")
             gravar_resumo(cfg.pasta_logs, [f"{datetime.now():%Y-%m-%d %H:%M:%S} | DESLIGADA "
                                            "(ROTINA_DIARIA_ATIVA=nao no .env)"])
+            github.nada_a_fazer("⏸ desligada")
             return 0
         primeiro_mes = ler_estado()
         if primeiro_mes is None:
@@ -380,8 +389,8 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
                 "algum mês, rode python -m ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --executar"
             )
             gravar_estado(primeiro_mes)
-        lh._configurar_log(cfg.pasta_logs)
         with Trava():
+            github.comecou(f"De {primeiro_mes:%Y-%m} a {hoje:%Y-%m}, gravando na base.")
             _preparar(cfg)
             _rodar_com_log(cfg, primeiro_mes, hoje, execucao)
     except (ErroDeUso, ErroConfiguracao, ErroRegistro, PastaDbfIndisponivel, captura.ErroCaptura,
@@ -390,6 +399,8 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
         saida.erro_fatal(log, execucao.erro)
     except KeyboardInterrupt:
         saida.erro_fatal(log, "Interrompido (Ctrl+C). O mês em andamento pode ter PDFs em dados/pendentes.")
+        if github:
+            github.terminou(False, [], interrompido="Ctrl+C (o mês em andamento pode ter PDFs em dados/pendentes)")
         return 130
 
     pasta_logs = cfg.pasta_logs if cfg else Path("logs")
@@ -400,6 +411,12 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
         resumo = None
     if not args.sem_notificacao:
         notificar(*texto_da_notificacao(execucao), abrir=resumo)
+    if github:
+        linhas = [linha.strip() for linha in linhas_do_resumo(execucao)[1:]]
+        if execucao.erro:
+            github.terminou(False, linhas, interrompido=execucao.erro)
+        else:
+            github.terminou(not execucao.parada, linhas)
     return execucao.codigo
 
 
