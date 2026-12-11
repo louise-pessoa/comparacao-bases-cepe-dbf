@@ -19,6 +19,7 @@ Decisões e limites:
 
 from __future__ import annotations
 
+import os
 from importlib import metadata
 from pathlib import Path
 
@@ -39,9 +40,12 @@ def versao_do_rapidocr() -> str:
 
 def desligar_telemetria() -> None:
     """Desliga o envio de eventos de uso do onnxruntime para a Microsoft (mobile.events.data.
-    microsoft.com), ligado por padrão em algumas versões: num teste de 11/12/2026 houve uma
-    tentativa de conexão a esse endereço. Nenhum texto ou imagem vai nesses eventos, mas o
+    microsoft.com), ligado por padrão em algumas versões: em testes de 11/12/2026 houve tentativas
+    de conexão a esse endereço. Nenhum texto ou imagem vai nesses eventos, mas o
     projeto não manda nada para fora da máquina. Chamado antes de carregar o modelo."""
+    # O sistema de telemetria sobe quando a biblioteca é carregada: a variável tem de existir antes
+    # do primeiro import do onnxruntime (a chamada abaixo sozinha não bastou no teste de 11/12/2026).
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     try:
         import onnxruntime
     except ImportError:

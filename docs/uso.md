@@ -636,8 +636,9 @@ python -m ferramentas.medir_ocr dados\historico\2020 --parte base --motor rapido
 O `--verificar-ocr` mostra se o RapidOCR está instalado e lê a página de teste com ele.
 
 O OCR roda só na máquina: nenhum texto vai para serviço externo, e não há rede envolvida depois da instalação. O
-`onnxruntime`, que roda o modelo do RapidOCR, traz um envio de eventos de uso para a Microsoft; o projeto o desliga antes
-de carregar o modelo.
+`onnxruntime`, que roda o modelo do RapidOCR, traz um envio de eventos de uso para a Microsoft
+(`mobile.events.data.microsoft.com`); o projeto o desliga (`ORT_DISABLE_TELEMETRY=1`) antes de carregar o modelo. Para
+garantia extra, o endereço pode ser bloqueado no firewall.
 
 ## Ferramentas (fora do pipeline)
 
