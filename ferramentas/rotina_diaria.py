@@ -2,7 +2,8 @@
 dias de publicação do Diário (terça a sábado), para a base ficar em dia sem rodar nada no terminal.
 
 Em que etapa entra: todas (1 a 5) e a limpeza dos cadernos, depois de o histórico estar em dia
-(o `lote_historico` levou a base até o mês anterior a `--iniciar`). Cada execução faz, para o
+e de `ROTINA_DIARIA_ATIVA=sim` no .env (desligada, cada execução termina sem fazer nada). Cada
+execução faz, a partir do mês seguinte ao último que o `lote_historico --executar` concluiu, para o
 mês em andamento (e para o anterior, se ele ainda não foi encerrado), o mesmo que o
 `lote_historico --executar` faz com um mês (`rodar_mes`):
 
@@ -17,8 +18,9 @@ Rodar o mês de novo não grava nada duas vezes: o que já foi gravado está no 
 publicações ("já registrado"). O que vai para "conferir duplicata" não para a rotina e fica
 para o `python main.py --conferir`, como no lote histórico.
 
-Recebe: o .env (PASTA_DBF...) e o estado em `dados/rotina_diaria.json` (o primeiro mês
-ainda não encerrado). Devolve: código 0 (tudo em dia), 1 (parou num mês: nada mais foi
+Recebe: o .env (ROTINA_DIARIA_ATIVA, PASTA_DBF...) e `dados/rotina_diaria.json`, o primeiro mês
+ainda não encerrado, que o lote histórico anota a cada mês concluído e a rotina, a cada mês que
+encerra (sem ele, a rotina começa no mês de hoje e avisa). Devolve: código 0 (tudo em dia), 1 (parou num mês: nada mais foi
 gravado depois do problema), 2 (erro de uso, de configuração ou rotina já em andamento).
 
 Saída: o `logs/pipeline.log` de sempre, com os blocos de cada etapa; um resumo de poucas linhas
@@ -31,12 +33,13 @@ Decisões (11/12/2026):
   - grava na base como o `lote_historico --executar`; a conferência continua manual;
   - o mês é encerrado (limpeza dos cadernos e estado avançado) na primeira execução depois
     do último dia dele, sem problema;
-  - a rotina não começa sozinha: `--iniciar AAAA-MM` diz qual é o primeiro mês dela, depois
-    de o histórico estar em dia; um mês só é processado depois do anterior estar encerrado.
+  - a rotina não começa sozinha: só com ROTINA_DIARIA_ATIVA=sim no .env, que se liga depois
+    de o histórico estar em dia; um mês só é processado depois do anterior estar encerrado;
+  - o primeiro mês dela vem do lote histórico, sem comando; `--iniciar AAAA-MM` só corrige.
 
 Uso (da raiz do repositório):
-    python -m ferramentas.rotina_diaria --iniciar 2027-01   # uma vez: primeiro mês da rotina
-    python -m ferramentas.rotina_diaria --situacao          # mostra o estado (só lê)
+    python -m ferramentas.rotina_diaria --situacao          # ligada? de que mês começa? (só lê)
+    python -m ferramentas.rotina_diaria --iniciar 2027-01   # só para corrigir o primeiro mês
     python -m ferramentas.rotina_diaria                     # o que o Agendador roda
 Para agendar: ferramentas/agendar_rotina.ps1 (docs/uso.md, "Rotina diária").
 """
@@ -44,7 +47,6 @@ Para agendar: ferramentas/agendar_rotina.ps1 (docs/uso.md, "Rotina diária").
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import os
 import subprocess
@@ -66,7 +68,6 @@ from ferramentas import lote_historico as lh
 
 log = logging.getLogger("pipeline")
 
-ARQUIVO_ESTADO = Path("dados/rotina_diaria.json")
 ARQUIVO_TRAVA = Path("dados/rotina_diaria.lock")
 NOME_RESUMO = "rotina_diaria.log"
 # Trava mais velha que isto é de uma execução que morreu sem apagá-la (PC desligado no meio).
@@ -76,42 +77,11 @@ DIAS_DE_PUBLICACAO = (1, 2, 3, 4, 5)
 TITULO_NOTIFICACAO = "Rotina DBF/CEPE"
 
 
-class ErroDeUso(Exception):
-    pass
-
-
-# ----------------------------------------------------------------------------
-# Estado: o primeiro mês ainda não encerrado
-# ----------------------------------------------------------------------------
-
-
-def ler_estado(caminho: Path | None = None) -> date | None:
-    """O primeiro mês ainda não encerrado; None se a rotina não foi iniciada."""
-    caminho = caminho or ARQUIVO_ESTADO
-    if not caminho.exists():
-        return None
-    try:
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
-        return date.fromisoformat(dados["proximo_mes"] + "-01")
-    except (OSError, ValueError, KeyError, TypeError) as erro:
-        raise ErroDeUso(f"estado da rotina ilegível em {caminho}: {erro}") from erro
-
-
-def gravar_estado(proximo_mes: date, caminho: Path | None = None) -> None:
-    """Grava de forma atômica (arquivo temporário e troca)."""
-    caminho = caminho or ARQUIVO_ESTADO
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    temporario = caminho.with_suffix(".json.tmp")
-    temporario.write_text(
-        json.dumps({"proximo_mes": f"{proximo_mes:%Y-%m}", "atualizado_em": datetime.now().isoformat(timespec="seconds")},
-                   ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(temporario, caminho)
-
-
-def mes_seguinte(inicio: date) -> date:
-    return date(inicio.year + inicio.month // 12, inicio.month % 12 + 1, 1)
+# O estado (o primeiro mês ainda não encerrado) é o mesmo que o lote histórico anota.
+ErroDeUso = lh.ErroDeUso
+ler_estado = lh.ler_proximo_mes
+gravar_estado = lh.gravar_proximo_mes
+mes_seguinte = lh.mes_seguinte
 
 
 # ----------------------------------------------------------------------------
@@ -207,7 +177,7 @@ def rodar(cfg: Configuracao, primeiro_mes: date, hoje: date, caminho_estado: Pat
         if mes.parada:
             break
         if acabou:
-            gravar_estado(mes_seguinte(inicio), caminho_estado)
+            lh.anotar_mes_concluido(inicio, caminho_estado)
             execucao.encerrados.append(mes.nome)
     if not execucao.parada and hoje.weekday() in DIAS_DE_PUBLICACAO:
         if not caderno_do_dia_encontrado(lh.pasta_do_mes(f"{hoje:%Y-%m}"), hoje):
@@ -347,7 +317,8 @@ def _rodar_com_log(cfg: Configuracao, primeiro_mes: date, hoje: date, execucao: 
         log.info("Hoje %s; de %s ao mês de hoje; GRAVANDO NA BASE %s.",
                  f"{hoje:%d/%m/%Y}", f"{primeiro_mes:%Y-%m}", cfg.pasta_dbf)
         resultado = rodar(cfg, primeiro_mes, hoje)
-        execucao.meses, execucao.encerrados, execucao.avisos = resultado.meses, resultado.encerrados, resultado.avisos
+        execucao.meses, execucao.encerrados = resultado.meses, resultado.encerrados
+        execucao.avisos += resultado.avisos
         saida.fechar(log, "RESUMO DA ROTINA DIÁRIA")
         for linha in linhas_do_resumo(execucao)[1:]:
             log.log(logging.ERROR if execucao.parada else logging.INFO, "%s", linha.strip())
@@ -356,7 +327,7 @@ def _rodar_com_log(cfg: Configuracao, primeiro_mes: date, hoje: date, execucao: 
 def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--iniciar", type=lh._mes_iso, metavar="AAAA-MM",
-                        help="primeiro mês da rotina (o histórico já está na base até o mês anterior)")
+                        help="corrige o primeiro mês da rotina (normalmente o lote histórico o anota sozinho)")
     parser.add_argument("--situacao", action="store_true", help="mostra o estado da rotina (só lê)")
     parser.add_argument("--sem-notificacao", action="store_true", help="não mostra a notificação na tela")
     args = parser.parse_args(argv)
@@ -371,8 +342,14 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
             saida.imprimir_erro(str(erro))
             return 2
         if args.situacao:
+            try:
+                ligada = carregar_configuracao().rotina_diaria_ativa
+                print("Ligada (ROTINA_DIARIA_ATIVA=sim)." if ligada else
+                      "Desligada: troque para ROTINA_DIARIA_ATIVA=sim no .env quando o histórico estiver em dia.")
+            except ErroConfiguracao as erro:
+                saida.imprimir_aviso(f".env com problema: {erro}")
             if atual is None:
-                print("Rotina não iniciada: rode python -m ferramentas.rotina_diaria --iniciar AAAA-MM")
+                print(f"Nenhum mês anotado pelo lote histórico: a rotina começaria em {hoje:%Y-%m}.")
             else:
                 print(f"Primeiro mês ainda não encerrado: {atual:%Y-%m} (a próxima execução roda de "
                       f"{atual:%Y-%m} a {hoje:%Y-%m}).")
@@ -383,18 +360,26 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
         if atual is not None and atual != args.iniciar:
             print(f"A rotina estava em {atual:%Y-%m}; passa a começar em {args.iniciar:%Y-%m}.")
         gravar_estado(args.iniciar)
-        print(f"Rotina iniciada: a próxima execução roda de {args.iniciar:%Y-%m} até o mês de hoje. "
-              "O histórico até o mês anterior já deve estar na base.")
+        print(f"A próxima execução da rotina roda de {args.iniciar:%Y-%m} até o mês de hoje.")
         return 0
 
     execucao = Execucao(hoje)
     cfg: Configuracao | None = None
     try:
+        cfg = carregar_configuracao()
+        if not cfg.rotina_diaria_ativa:
+            print("Rotina diária desligada (ROTINA_DIARIA_ATIVA=nao no .env); nada a fazer.")
+            gravar_resumo(cfg.pasta_logs, [f"{datetime.now():%Y-%m-%d %H:%M:%S} | DESLIGADA "
+                                           "(ROTINA_DIARIA_ATIVA=nao no .env)"])
+            return 0
         primeiro_mes = ler_estado()
         if primeiro_mes is None:
-            raise ErroDeUso("rotina não iniciada: rode python -m ferramentas.rotina_diaria --iniciar AAAA-MM "
-                            "depois de o histórico estar em dia")
-        cfg = carregar_configuracao()
+            primeiro_mes = hoje.replace(day=1)
+            execucao.avisos.append(
+                f"nenhum mês anotado pelo lote histórico: a rotina começa em {primeiro_mes:%Y-%m}. Se faltou "
+                "algum mês, rode python -m ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --executar"
+            )
+            gravar_estado(primeiro_mes)
         lh._configurar_log(cfg.pasta_logs)
         with Trava():
             _preparar(cfg)

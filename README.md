@@ -105,9 +105,11 @@ Com o histórico em dia, o Agendador de Tarefas do Windows roda a rotina de ter�
 grava na base os cadernos do dia, para no primeiro sinal de problema e mostra o resultado numa notificação e em
 `logs\rotina_diaria.log`. A conferência continua manual (`--conferir`).
 
+Ela fica desligada até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Quando o histórico estiver em dia, é só trocar o `nao` por
+`sim`: ela começa sozinha no mês seguinte ao último que o `lote_historico --executar` concluiu.
+
 ```powershell
-python -m ferramentas.rotina_diaria --iniciar 2027-01                    # uma vez: primeiro mês da rotina
-powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1  # agenda (terça a sábado, 22h)
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1  # agenda uma vez (terça a sábado, 22h)
 ```
 
 Detalhes: [`docs/uso.md`](docs/uso.md#rotina-diária-agendador-de-tarefas-do-windows).

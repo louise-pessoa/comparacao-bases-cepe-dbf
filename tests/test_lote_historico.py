@@ -19,6 +19,12 @@ from dbf_cepe.pipeline.lote import Destino
 from dbf_cepe.pipeline.relatorio import ResumoRelatorio
 
 
+@pytest.fixture(autouse=True)
+def _numa_pasta_vazia(tmp_path, monkeypatch):
+    """dados/historico e dados/rotina_diaria.json são relativos: nada vai para o repositório."""
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture
 def cfg(tmp_path):
     c = Configuracao(
@@ -391,3 +397,31 @@ def test_mes_em_andamento_sem_caderno_nao_e_parada(cfg, monkeypatch):
     assert not mes.parada and mes.nota == "nenhum caderno de 01/12 a 01/12"
     assert [c.split()[0] for c in r.chamadas] == ["baixar"]
     assert "nenhum caderno de 01/12 a 01/12 | ok" in lh.resumo_do_mes(mes)
+
+
+# ----------------------------------------------------------------------------
+# Próximo mês da rotina diária
+# ----------------------------------------------------------------------------
+
+
+def test_anotar_mes_concluido_so_avanca(tmp_path):
+    caminho = tmp_path / "rotina.json"
+    assert lh.anotar_mes_concluido(date(2026, 11, 1), caminho) and lh.ler_proximo_mes(caminho) == date(2026, 12, 1)
+    assert not lh.anotar_mes_concluido(date(2020, 3, 1), caminho)  # um mês antigo rodado de novo
+    assert lh.ler_proximo_mes(caminho) == date(2026, 12, 1)
+    assert lh.anotar_mes_concluido(date(2026, 12, 1), caminho) and lh.ler_proximo_mes(caminho) == date(2027, 1, 1)
+
+
+@pytest.mark.parametrize(("extra", "anotado"), [(["--executar"], date(2020, 5, 1)), ([], None)])
+def test_main_executar_anota_o_ultimo_mes_concluido(cfg, monkeypatch, extra, anotado):
+    Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-04", *extra]) == 0
+    assert lh.ler_proximo_mes() == anotado
+
+
+def test_main_mes_com_problema_nao_anota(cfg, monkeypatch):
+    Roteiro(monkeypatch, lote=Counter({Destino.FALHA_AO_GRAVAR: 1}))
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-04", "--executar"]) == 1
+    assert lh.ler_proximo_mes() is None

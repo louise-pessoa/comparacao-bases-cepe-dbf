@@ -46,17 +46,23 @@ e nenhum caderno é apagado. Se o mês parar depois do --gravar e antes do lote 
 esvaziado, com ou sem --executar: nada daquilo foi para a base, e rodar o mês de novo
 gera tudo outra vez. Se parar no lote de verdade, o que sobrou em pendentes fica. Com --executar e --manter-cadernos, também não se apaga nada.
 Sai com código 0 se todos os meses terminaram, 1 se parou num mês, 2 em erro de uso.
+
+Com --executar, cada mês já acabado que termina sem problema fica anotado em
+dados/rotina_diaria.json (o mês seguinte a ele): é dali que a rotina diária começa
+(ferramentas/rotina_diaria.py, ligada por ROTINA_DIARIA_ATIVA no .env). A anotação só avança.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import os
 import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from dbf_cepe import captura, saida
@@ -78,6 +84,55 @@ SIMILARIDADE_MINIMA = 0.95
 
 class ErroDeUso(Exception):
     pass
+
+
+# ----------------------------------------------------------------------------
+# Próximo mês da rotina diária: o primeiro ainda não encerrado
+# ----------------------------------------------------------------------------
+
+# Escrito aqui (cada mês já acabado que o --executar conclui sem problema) e pela rotina diária
+# (ferramentas/rotina_diaria.py), que começa por ele quando ROTINA_DIARIA_ATIVA=sim.
+ARQUIVO_PROXIMO_MES = Path("dados/rotina_diaria.json")
+
+
+def mes_seguinte(inicio: date) -> date:
+    return date(inicio.year + inicio.month // 12, inicio.month % 12 + 1, 1)
+
+
+def ler_proximo_mes(caminho: Path | None = None) -> date | None:
+    """O primeiro mês ainda não encerrado; None se nenhum mês foi anotado."""
+    caminho = caminho or ARQUIVO_PROXIMO_MES
+    if not caminho.exists():
+        return None
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        return date.fromisoformat(dados["proximo_mes"] + "-01")
+    except (OSError, ValueError, KeyError, TypeError) as erro:
+        raise ErroDeUso(f"próximo mês da rotina ilegível em {caminho}: {erro}") from erro
+
+
+def gravar_proximo_mes(proximo_mes: date, caminho: Path | None = None) -> None:
+    """Grava de forma atômica (arquivo temporário e troca)."""
+    caminho = caminho or ARQUIVO_PROXIMO_MES
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    temporario = caminho.with_suffix(".json.tmp")
+    temporario.write_text(
+        json.dumps({"proximo_mes": f"{proximo_mes:%Y-%m}", "atualizado_em": datetime.now().isoformat(timespec="seconds")},
+                   ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporario, caminho)
+
+
+def anotar_mes_concluido(inicio: date, caminho: Path | None = None) -> bool:
+    """Depois de um mês já acabado gravado sem problema: o próximo mês passa a ser o seguinte a
+    ele. Só avança: rodar de novo um mês antigo não faz a rotina voltar. Devolve se mudou."""
+    seguinte = mes_seguinte(inicio)
+    atual = ler_proximo_mes(caminho)
+    if atual is not None and atual >= seguinte:
+        return False
+    gravar_proximo_mes(seguinte, caminho)
+    return True
 
 
 @dataclass
@@ -447,6 +502,7 @@ def main(argv: list[str] | None = None) -> int:
                 "rode antes: python -m ferramentas.lote_historico --reorganizar --executar"
             )
         lista = meses(args.de, args.ate)
+        ler_proximo_mes()  # ilegível: recusa antes de começar, não depois de gravar um mês
         cfg = carregar_configuracao()
         if cfg.pasta_dbf is None:
             raise ErroConfiguracao("PASTA_DBF não está definida no .env")
@@ -470,6 +526,8 @@ def main(argv: list[str] | None = None) -> int:
             for inicio in lista:
                 mes = rodar_mes(cfg, Mes(inicio), args.executar, limpar=not args.manter_cadernos)
                 feitos.append(mes)
+                if args.executar and not mes.parada and mes.fim < date.today():
+                    anotar_mes_concluido(inicio)  # a rotina diária começa no mês seguinte
                 saida.bloco(log, f"FIM DO MÊS {mes.nome}", chave=mes.nome)
                 log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, args.executar))
                 if mes.parada:

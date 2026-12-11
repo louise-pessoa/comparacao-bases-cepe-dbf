@@ -221,6 +221,8 @@ No fim, uma linha por mês: cadernos, decretos, inéditos, já existentes, para 
 ## Rotina diária (Agendador de Tarefas do Windows)
 
 Depois de o histórico estar em dia, a `ferramentas.rotina_diaria` mantém a base atualizada sem rodar nada no terminal.
+Ela fica **desligada** até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Enquanto estiver `nao` (o padrão), cada execução só
+anota "DESLIGADA" no resumo e termina. Por isso dá para agendar a tarefa antes e ligar a rotina depois.
 O Agendador do Windows a roda **de terça a sábado às 22h**, na noite do dia da publicação (o Diário sai de manhã).
 Cada execução faz com o mês em andamento o mesmo que o `lote_historico --executar` faz com um mês: baixa os cadernos do
 início do mês até hoje em `dados\historico\AAAA\AAAA-MM`, separa, compara, simula e grava na base. Ela **para antes de
@@ -242,11 +244,19 @@ gravar** nos mesmos sinais de problema ([lista acima](#vários-meses-de-uma-vez-
   manual ao mesmo tempo. Se o PC desligar no meio, a trava fica. Depois de 12 horas ela é ignorada, ou você pode
   apagá-la à mão.
 
-Para começar (uma vez só, depois de o histórico estar na base até o mês anterior):
+**De que mês ela começa:** do mês seguinte ao último que o `lote_historico --executar` concluiu sem problema. Ele
+anota cada mês já acabado em `dados\rotina_diaria.json`, e a rotina continua a partir dali, sem nenhum comando. Se não
+houver nada anotado (o histórico foi feito antes de 11/12/2026), ela começa no mês de hoje e avisa no resumo. Se faltou
+algum mês, rode o `lote_historico` para ele. O `--iniciar AAAA-MM` só serve para corrigir esse mês à mão.
+
+Para começar:
+
+1. Leve o histórico até o último mês acabado com o `lote_historico --executar`.
+2. Agende a tarefa (uma vez só; pode ser antes do passo 1, já que a rotina fica desligada).
+3. Troque para `ROTINA_DIARIA_ATIVA=sim` no `.env`.
 
 ```powershell
-python -m ferramentas.rotina_diaria --iniciar 2027-01     # primeiro mês da rotina
-python -m ferramentas.rotina_diaria --situacao            # mostra de que mês a próxima execução começa (só lê)
+python -m ferramentas.rotina_diaria --situacao            # ligada? de que mês a próxima execução começa? (só lê)
 python -m ferramentas.rotina_diaria                       # roda agora, como o Agendador (teste)
 powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1                # agenda: terça a sábado, 22h
 powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Hora 21:30    # outro horário
@@ -264,7 +274,7 @@ O que cada execução deixa:
 | notificação do Windows | o mesmo, em uma linha; clicada, abre o `rotina_diaria.log` |
 | `logs\pipeline.log` | os blocos completos de cada etapa, como no lote histórico |
 
-Código de saída: 0 tudo em dia, 1 parou num mês, 2 erro (rotina não iniciada, `.env`, base inacessível, sobra em
+Código de saída: 0 tudo em dia (ou desligada), 1 parou num mês, 2 erro (`.env`, base inacessível, sobra em
 `dados\pendentes`, outra execução em andamento).
 
 ## Etapa 1b: separar os decretos (`--separar`)
@@ -530,7 +540,7 @@ python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para 
 python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano, reprovam no critério da cascata
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
-python -m ferramentas.rotina_diaria [--iniciar AAAA-MM | --situacao]  # a rotina diária (ver acima)
+python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
 ```

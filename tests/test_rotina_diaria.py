@@ -8,6 +8,7 @@ import os
 import subprocess
 from collections import Counter
 from datetime import date
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,7 @@ def cfg(tmp_path, monkeypatch):
     c = Configuracao(
         pasta_temp=tmp_path / "pendentes", pasta_cadernos=tmp_path / "cadernos", pasta_erros=tmp_path / "erros",
         pasta_ocr=tmp_path / "ocr", pasta_normalizados=tmp_path / "normalizados", pasta_logs=tmp_path / "logs",
-        pasta_dbf=tmp_path / "dbf",
+        pasta_dbf=tmp_path / "dbf", rotina_diaria_ativa=True,
     )
     c.pasta_temp.mkdir()
     c.pasta_dbf.mkdir()
@@ -192,9 +193,11 @@ def notificacoes(monkeypatch):
     return lista
 
 
-def test_iniciar_e_situacao(cfg, capsys):
+def test_iniciar_e_situacao(cfg, monkeypatch, capsys):
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: cfg)
     assert rd.main(["--situacao"], hoje=TERCA) == 0
-    assert "não iniciada" in capsys.readouterr().out
+    saida = capsys.readouterr().out
+    assert "Ligada" in saida and "começaria em 2026-12" in saida
     assert rd.main(["--iniciar", "2027-01"], hoje=TERCA) == 0
     assert rd.ler_estado() == date(2027, 1, 1)
     assert rd.main(["--situacao"], hoje=TERCA) == 0
@@ -202,10 +205,28 @@ def test_iniciar_e_situacao(cfg, capsys):
     assert rd.main(["--iniciar", "2027-03"], hoje=TERCA) == 2  # longe demais
 
 
-def test_main_sem_iniciar_avisa_e_grava_o_resumo(cfg, notificacoes):
+def test_main_desligada_nao_faz_nada(cfg, monkeypatch, notificacoes):
+    m = Meses(monkeypatch)
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: replace(cfg, rotina_diaria_ativa=False))
+    assert rd.main([], hoje=TERCA) == 0
+    assert m.chamadas == [] and notificacoes == [] and rd.ler_estado() is None
+    assert "DESLIGADA" in (cfg.pasta_logs / rd.NOME_RESUMO).read_text(encoding="utf-8")
+
+
+def test_main_sem_mes_anotado_comeca_no_mes_de_hoje_e_avisa(cfg, monkeypatch, notificacoes):
+    m = Meses(monkeypatch, cadernos_de=(TERCA,))
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: cfg)
+    assert rd.main([], hoje=TERCA) == 0
+    assert [c[0] for c in m.chamadas] == ["2026-12"] and rd.ler_estado() == date(2026, 12, 1)
+    assert "nenhum mês anotado" in notificacoes[0][1]
+    assert "lote_historico" in (cfg.pasta_logs / rd.NOME_RESUMO).read_text(encoding="utf-8")
+
+
+def test_main_erro_de_configuracao_avisa_e_grava_o_resumo(cfg, monkeypatch, notificacoes):
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: replace(cfg, pasta_dbf=None))
     assert rd.main([], hoje=TERCA) == 2
-    assert "não iniciada" in notificacoes[0][1]
-    assert "| ERRO" in (Path("logs") / rd.NOME_RESUMO).read_text(encoding="utf-8")
+    assert "PASTA_DBF" in notificacoes[0][1]
+    assert "| ERRO" in (cfg.pasta_logs / rd.NOME_RESUMO).read_text(encoding="utf-8")
 
 
 def test_main_executa_grava_resumo_e_notifica(cfg, monkeypatch, notificacoes):
