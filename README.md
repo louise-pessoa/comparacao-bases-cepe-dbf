@@ -90,11 +90,14 @@ python main.py --limpar-cadernos $pasta --simular            # o que pode ser ap
 python main.py --limpar-cadernos $pasta                      # apaga a mesma lista
 ```
 
-Para vários meses de uma vez, parando no primeiro sinal de problema:
+Para vários meses de uma vez: baixa todos os meses e depois processa, parando o processamento no primeiro sinal de
+problema (o download dos outros meses não para):
 
 ```powershell
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12              # só simula
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # grava na base e apaga os cadernos processados
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa (ex.: o download diário)
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar --executar  # só processa o já baixado
 ```
 
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).

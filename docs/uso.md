@@ -189,7 +189,26 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # o
 python main.py --conferir                                                     # no fim, decide o que foi para conferência
 ```
 
-Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no primeiro sinal de problema:
+Primeiro **baixa todos os meses**; depois roda os outros passos acima mês a mês, em ordem. O download e o processamento
+são independentes: um problema no processamento (ou no download de um mês) não impede o download dos outros meses, e a
+data de sincronização dos cadernos não atrasa por causa de um mês travado. As duas fases também rodam separadas:
+
+```powershell
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar                  # só baixa (ex.: todo dia)
+python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar --executar    # só processa o que já foi baixado
+```
+
+- `--so-baixar` baixa cada mês nas pastas `dados\historico\AAAA\AAAA-MM` e **nunca para** num mês com problema: segue
+  para o próximo e, no fim, lista os meses com falha (código de saída 1; rode de novo, o manifesto não baixa o que já
+  veio). Não precisa de `PASTA_DBF` nem de `dados\pendentes` vazio, e não se combina com `--executar`.
+- `--so-processar` não acessa a rede: usa os cadernos que já estão na pasta de cada mês. Mês sem caderno na pasta para
+  a sequência ("baixe antes"). Como não sabe se o download do mês ficou completo, rode o `--so-baixar` até sair sem
+  falhas antes de processar.
+- Sem nenhum dos dois, um mês cujo download teve falha para o processamento nesse mês (os anteriores são processados).
+  Sobra em `dados\pendentes` ou falta de `PASTA_DBF` não impedem o download: só o processamento não começa.
+- Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
+
+O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
@@ -197,7 +216,7 @@ Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no
 - algum decreto não pôde ir para `dados\pendentes`;
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 
-Também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir duplicata" não
+O processamento também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir duplicata" não
 para a sequência: fica para o `--conferir`, no fim. A fonte é escolhida sozinha (`s3` até maio de 2026, o site atual
 depois). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
@@ -481,6 +500,7 @@ python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para 
 python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano, reprovam no critério da cascata
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
+python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
 ```

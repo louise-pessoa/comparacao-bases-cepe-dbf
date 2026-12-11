@@ -1,10 +1,18 @@
-"""Ferramenta auxiliar: roda o lote histórico de vários meses em sequência, um mês por vez,
-e para no primeiro sinal de problema.
+"""Ferramenta auxiliar: roda o lote histórico de vários meses, baixando primeiro todos os meses
+e depois processando um mês por vez, parando o processamento no primeiro sinal de problema.
 
-Para cada mês, em ordem cronológica, faz o mesmo que o passo a passo de docs/uso.md
-("Lote histórico"):
+Download e processamento são fases separadas: um problema no processamento (ou no download de
+um mês) não impede o download dos outros meses. As fases também rodam sozinhas:
+  --so-baixar     só baixa; segue para o próximo mês mesmo com falha (lista as falhas no fim);
+  --so-processar  só processa os cadernos que já estão nas pastas dos meses (não usa a rede).
 
-    1. baixa os cadernos em dados/historico/AAAA/AAAA-MM (--fonte s3 até 05/2026, resumo depois);
+Faz o mesmo que o passo a passo de docs/uso.md ("Lote histórico"):
+
+    1. baixa os cadernos de todos os meses em dados/historico/AAAA/AAAA-MM (--fonte s3 até
+       05/2026, resumo depois);
+
+e, para cada mês, em ordem cronológica:
+
     2. --separar --comparar (só lê);
     3. --separar --gravar (grava em dados/pendentes);
     4. lote simulado;
@@ -13,15 +21,17 @@ Para cada mês, em ordem cronológica, faz o mesmo que o passo a passo de docs/u
        ser apagado e apaga em seguida (pipeline/limpeza.py). O caderno com alguma pendência
        (conferir duplicata sem decisão, PDF em erros...) fica, com o motivo no log.
 
-Para ANTES de gravar qualquer coisa do mês quando:
-  - o download não trouxe nenhum caderno, ou houve falha / falta de conexão;
+O processamento para ANTES de gravar qualquer coisa do mês quando:
+  - o download não trouxe nenhum caderno, ou houve falha / falta de conexão (com --so-processar:
+    a pasta do mês não tem caderno);
   - algum decreto da DBF foi reprovado no critério da leitura em cascata (texto cortado ou
     misturado: revisão manual);
   - algum decreto da DBF que a base já tem ficou com similaridade abaixo de 95%;
   - algum decreto não pôde ser gravado em pendentes;
   - a simulação do lote mandaria algo para erros ou falharia ao gravar.
 
-E não começa se `dados/pendentes` já tiver PDFs (sobra de uma rodada anterior).
+E não começa se `dados/pendentes` já tiver PDFs (sobra de uma rodada anterior); o download
+roda assim mesmo.
 
 O que vai para "conferir duplicata" NÃO para a sequência: é anotado no resumo, e a
 conferência fica para o fim (`python main.py --conferir`).
@@ -29,6 +39,8 @@ conferência fica para o fim (`python main.py --conferir`).
 Uso (da raiz do repositório, com o .env apontando para a base certa):
     python -m ferramentas.lote_historico --de 2020-03 --ate 2020-06              # só simula
     python -m ferramentas.lote_historico --de 2020-03 --ate 2020-06 --executar   # grava na base
+    python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa
+    python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar [--executar]
     python -m ferramentas.lote_historico --reorganizar [--executar]  # AAAA-MM -> AAAA/AAAA-MM
 
 Pastas: um ano por pasta e, dentro dela, um mês por pasta (dados/historico/2020/2020-03;
@@ -45,7 +57,8 @@ e nenhum caderno é apagado. Se o mês parar depois do --gravar e antes do lote 
 (falha ao gravar em pendentes, simulação com problema), `dados/pendentes` também é
 esvaziado, com ou sem --executar: nada daquilo foi para a base, e rodar o mês de novo
 gera tudo outra vez. Se parar no lote de verdade, o que sobrou em pendentes fica. Com --executar e --manter-cadernos, também não se apaga nada.
-Sai com código 0 se todos os meses terminaram, 1 se parou num mês, 2 em erro de uso.
+Sai com código 0 se todos os meses terminaram, 1 se parou num mês (com --so-baixar: se algum
+mês teve falha no download), 2 em erro de uso.
 """
 
 from __future__ import annotations
@@ -88,7 +101,9 @@ class Mes:
     resumo_gravacao: ResumoRelatorio | None = None
     lote: Counter[Destino] = field(default_factory=Counter)
     limpeza: limpeza_dos_cadernos.ResultadoLimpeza | None = None
-    parada: str = ""  # motivo da parada; vazio = mês concluído
+    baixado: bool = False  # o download rodou nesta execução (sem --so-processar)
+    problema_no_download: str = ""  # vazio = download sem falha
+    parada: str = ""  # motivo da parada do processamento; vazio = mês concluído
 
     @property
     def nome(self) -> str:
@@ -137,6 +152,17 @@ def motivos_de_parada_no_lote(simulacao: Counter[Destino]) -> list[str]:
         if simulacao[destino]:
             motivos.append(f"{simulacao[destino]} PDF(s) com destino \"{destino.value}\" na simulação")
     return motivos
+
+
+def impedimento_para_processar(cfg: Configuracao) -> str:
+    """Por que o processamento não pode começar (vazio = pode). Não impede o download."""
+    if cfg.pasta_dbf is None:
+        return "PASTA_DBF não está definida no .env"
+    sobra = listar_pdfs(cfg.pasta_temp)
+    if sobra:
+        return (f"{cfg.pasta_temp} tem {len(sobra)} PDF(s) de uma rodada anterior; rode o lote "
+                "(python main.py) ou esvazie a pasta antes")
+    return ""
 
 
 def _esvaziar_pendentes(cfg: Configuracao) -> None:
@@ -326,19 +352,43 @@ def descrever(juncao: Juncao, feito: bool) -> list[str]:
     return [f"{juncao.antiga} juntada a {juncao.nova}{verbo}: {'; '.join(partes)}"]
 
 
-def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True) -> Mes:
+def baixar_mes(cfg: Configuracao, mes: Mes) -> Mes:
+    """Só o download do mês, na pasta do mês. Problema no download fica em
+    `mes.problema_no_download` (vazio = ok); nunca depende do processamento."""
+    pasta = pasta_do_mes(mes.nome)
+    saida.linha_em_branco(log)
+    log.info(saida.titulo(f"DOWNLOAD DO MÊS {mes.nome} (fonte {mes.fonte})", "="),
+             extra={"estrutura": True, "chave": mes.nome})
+    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte)
+    mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
+    if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
+        mes.problema_no_download = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
+    elif not mes.cadernos_baixados:
+        mes.problema_no_download = "nenhum caderno no mês: confira a rede, o proxy e a fonte"
+    mes.baixado = True
+    return mes
+
+
+def cadernos_na_pasta(pasta: Path) -> int:
+    return sum(1 for p in pasta.glob("*.pdf") if p.is_file()) if pasta.is_dir() else 0
+
+
+def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True) -> Mes:
+    """Separação, gravação em pendentes, simulação, lote e limpeza do mês, com os cadernos que
+    já estão na pasta do mês (não baixa nada). Para no primeiro sinal de problema."""
     pasta = pasta_do_mes(mes.nome)
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"MÊS {mes.nome} (fonte {mes.fonte})", "="), extra={"estrutura": True, "chave": mes.nome})
 
-    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.fim, False, mes.fonte)
-    mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
-    if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
-        mes.parada = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
+    if mes.problema_no_download:
+        mes.parada = mes.problema_no_download
         return mes
-    if not mes.cadernos_baixados:
-        mes.parada = "nenhum caderno no mês: confira a rede, o proxy e a fonte"
-        return mes
+    if not mes.baixado:
+        mes.cadernos_baixados = cadernos_na_pasta(pasta)
+        if not mes.cadernos_baixados:
+            mes.parada = (f"nenhum caderno em {pasta}: baixe antes "
+                          f"(python -m ferramentas.lote_historico --so-baixar --de {mes.nome} --ate {mes.nome})")
+            return mes
 
     mes.resumo_separacao = relatorio_dos_cadernos(cfg, pasta, comparar=True)
     motivos = motivos_de_parada_na_separacao(mes.resumo_separacao)
@@ -372,6 +422,16 @@ def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bo
     return mes
 
 
+def rodar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True) -> Mes:
+    """Download e processamento de um mês, em sequência."""
+    return processar_mes(cfg, baixar_mes(cfg, mes), executar_de_verdade, limpar)
+
+
+def resumo_do_download(mes: Mes) -> str:
+    estado = f"FALHA NO DOWNLOAD: {mes.problema_no_download}" if mes.problema_no_download else "ok"
+    return f"{mes.nome}: {mes.cadernos_baixados} caderno(s) | {estado}"
+
+
 def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
     s = mes.resumo_gravacao or mes.resumo_separacao
     situacoes = s.situacoes if s else Counter()
@@ -401,9 +461,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="grava na base da DBF (sem isto, cada mês só é baixado, separado e simulado)")
     parser.add_argument("--manter-cadernos", action="store_true",
                         help="com --executar: não apaga os cadernos processados no fim de cada mês")
+    etapa = parser.add_mutually_exclusive_group()
+    etapa.add_argument("--so-baixar", action="store_true",
+                       help="só baixa os cadernos dos meses; não separa, não roda o lote e não para num mês "
+                       "com problema (segue para o próximo)")
+    etapa.add_argument("--so-processar", action="store_true",
+                       help="só processa os cadernos que já estão nas pastas dos meses; não baixa nada")
     args = parser.parse_args(argv)
+    if args.so_baixar and (args.executar or args.manter_cadernos):
+        parser.error("--so-baixar não grava na base: não se combina com --executar nem --manter-cadernos")
     if args.reorganizar:
-        if args.de or args.ate or args.manter_cadernos:
+        if args.de or args.ate or args.manter_cadernos or args.so_baixar or args.so_processar:
             parser.error("--reorganizar só se combina com --executar")
         try:
             juncoes = reorganizar(mover=args.executar)
@@ -433,27 +501,30 @@ def main(argv: list[str] | None = None) -> int:
             )
         lista = meses(args.de, args.ate)
         cfg = carregar_configuracao()
-        if cfg.pasta_dbf is None:
-            raise ErroConfiguracao("PASTA_DBF não está definida no .env")
         _configurar_log(cfg.pasta_logs)
-        sobra = listar_pdfs(cfg.pasta_temp)
-        if sobra:
-            raise ErroDeUso(
-                f"{cfg.pasta_temp} tem {len(sobra)} PDF(s) de uma rodada anterior; rode o lote "
-                "(python main.py) ou esvazie a pasta antes"
-            )
+        impedimento = "" if args.so_baixar else impedimento_para_processar(cfg)
+        if impedimento and args.so_processar:
+            raise ErroDeUso(impedimento)
     except (ErroDeUso, ErroConfiguracao) as erro:
         saida.imprimir_erro(str(erro))
         return 2
+    todos = [Mes(inicio) for inicio in lista]
     feitos: list[Mes] = []
-    titulo = "LOTE HISTÓRICO" + ("" if args.executar else " (SIMULAÇÃO)")
     try:
+        if not args.so_processar:
+            _baixar_todos(cfg, todos)
+        if args.so_baixar:
+            return 1 if any(m.problema_no_download for m in todos) else 0
+        if impedimento:
+            saida.erro_fatal(log, f"Download feito, processamento não começou: {impedimento}")
+            return 2
+        titulo = "LOTE HISTÓRICO" + ("" if args.executar else " (SIMULAÇÃO)")
         with saida.rodada(log, titulo):
             log.info("De %s a %s: %d mês(es), %s; base: %s.",
                      lista[0].strftime("%Y-%m"), lista[-1].strftime("%Y-%m"), len(lista),
                      "GRAVANDO NA BASE" if args.executar else "nada vai para a base", cfg.pasta_dbf)
-            for inicio in lista:
-                mes = rodar_mes(cfg, Mes(inicio), args.executar, limpar=not args.manter_cadernos)
+            for mes in todos:
+                processar_mes(cfg, mes, args.executar, limpar=not args.manter_cadernos)
                 feitos.append(mes)
                 saida.bloco(log, f"FIM DO MÊS {mes.nome}", chave=mes.nome)
                 log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, args.executar))
@@ -467,6 +538,22 @@ def main(argv: list[str] | None = None) -> int:
         saida.erro_fatal(log, "Interrompido (Ctrl+C). O mês em andamento pode ter PDFs em dados/pendentes.")
         return 130
     return 1 if feitos and feitos[-1].parada else 0
+
+
+def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
+    """Baixa todos os meses antes de processar qualquer um: um problema no processamento (ou no
+    download de um mês) não impede o download dos outros."""
+    with saida.rodada(log, "LOTE HISTÓRICO — DOWNLOAD"):
+        for mes in todos:
+            baixar_mes(cfg, mes)
+            saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
+            log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+        saida.fechar(log, "RESUMO DO DOWNLOAD")
+        for mes in todos:
+            log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+        if any(m.problema_no_download for m in todos):
+            saida.linha_em_branco(log)
+            log.error("Rode o download de novo para os meses com falha (o manifesto não baixa o que já veio).")
 
 
 def _resumo_final(feitos: list[Mes], executado: bool, manter_cadernos: bool) -> None:
