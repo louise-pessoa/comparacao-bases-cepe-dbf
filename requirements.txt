@@ -3,3 +3,5 @@ fpdf2==2.9.0
 python-dotenv==1.2.4
 pytesseract==0.3.13
 pillow==13.0.0
+rapidocr==3.10.1
+onnxruntime==1.29.0
