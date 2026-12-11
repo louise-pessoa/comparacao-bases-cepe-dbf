@@ -41,7 +41,9 @@ Cuidados com o download (o leitor de PDF não detecta arquivo truncado):
 
 403 e 404 são lidos como "não houve edição nesse dia": o S3 responde 403 para
 objeto inexistente quando o bucket não permite listagem. Não há como distinguir
-isso de um bloqueio real; daí o aviso do log quando nada é encontrado.
+isso de um bloqueio real; daí os avisos do log: quando nada é encontrado e
+quando dias que deveriam ter edição (terça a sábado) respondem 403 em sequência
+ou em proporção alta (ver `LIMITE_403_SEGUIDOS` e `PROPORCAO_MAXIMA_403`).
 """
 
 from __future__ import annotations
@@ -86,6 +88,15 @@ ESPERA_ENTRE_TENTATIVAS = 2.0  # multiplicada pelo número da tentativa
 PAUSA_ENTRE_REQUISICOES = 0.5  # cortesia com o servidor da CEPE
 MAX_BYTES = 300 * 1024 * 1024  # limite por caderno (proteção de disco)
 MAX_DIAS = 366  # proteção contra período digitado errado
+# O Diário sai de terça a sábado (weekday 1 a 5); segunda e domingo não têm edição.
+DIAS_COM_EDICAO = frozenset({1, 2, 3, 4, 5})
+# Dias com edição seguidos respondendo só 403 que fazem o log avisar de possível
+# bloqueio. Feriados emendados (Natal, Carnaval) dão no máximo 2 seguidos.
+LIMITE_403_SEGUIDOS = 3
+# Fração dos dias com edição do período respondendo só 403 que também gera o aviso
+# (pega bloqueio intermitente); só vale a partir de MINIMO_DIAS_403 dias assim.
+PROPORCAO_MAXIMA_403 = 0.25
+MINIMO_DIAS_403 = 5
 TAMANHO_BLOCO = 1024 * 1024
 
 
@@ -517,9 +528,11 @@ def baixar_cadernos(
     resultados: list[ResultadoDownload] = []
     houve_requisicao = False
     sem_conexao_seguidos = 0
+    seguidos_403 = 0
     for dia in dias:
         if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
             break
+        inicio_do_dia = len(resultados)
         for caderno in cadernos:
             if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
                 break
@@ -552,6 +565,16 @@ def baixar_cadernos(
             )
             log.log(nivel, "%s | %s | %s", nome, res.status.value, res.detalhe or caderno.url(dia))
             resultados.append(res)
+        do_dia = resultados[inicio_do_dia:]
+        if do_dia and dia.weekday() in DIAS_COM_EDICAO:
+            seguidos_403 = seguidos_403 + 1 if _so_403(do_dia) else 0
+            if seguidos_403 == LIMITE_403_SEGUIDOS:
+                log.warning(
+                    "%d dias com edição seguidos (até %s) responderam só 403: pode ser bloqueio "
+                    "do servidor. Se continuar, interrompa (Ctrl+C) e tente de novo amanhã; "
+                    "esses dias não vão para o manifesto e serão consultados outra vez.",
+                    seguidos_403, dia,
+                )
 
     if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
         log.error(
@@ -563,7 +586,56 @@ def baixar_cadernos(
             sem_conexao_seguidos,
         )
     _avisar_se_nada_encontrado(resultados)
+    _avisar_se_muitos_403(resultados)
     return resultados
+
+
+_ENCONTRADO = (StatusDownload.BAIXADO, StatusDownload.JA_BAIXADO)
+
+
+def _so_403(do_dia: list[ResultadoDownload]) -> bool:
+    """O dia não trouxe nenhum caderno e o servidor respondeu 403 a pelo menos um."""
+    return not any(r.status in _ENCONTRADO for r in do_dia) and any(
+        r.status is StatusDownload.SEM_EDICAO and r.detalhe == "HTTP 403" for r in do_dia
+    )
+
+
+def dias_com_edicao_so_403(resultados: list[ResultadoDownload]) -> tuple[list[date], int, int]:
+    """Dias com edição esperada (terça a sábado) que só tiveram 403, quantos dias com
+    edição esperada foram consultados e a maior sequência seguida de dias só com 403."""
+    por_dia: dict[date, list[ResultadoDownload]] = {}
+    for r in resultados:
+        if r.dia.weekday() in DIAS_COM_EDICAO:
+            por_dia.setdefault(r.dia, []).append(r)
+    so_403: list[date] = []
+    maior = seguidos = 0
+    for dia in sorted(por_dia):
+        if _so_403(por_dia[dia]):
+            so_403.append(dia)
+            seguidos += 1
+            maior = max(maior, seguidos)
+        else:
+            seguidos = 0
+    return so_403, len(por_dia), maior
+
+
+def _avisar_se_muitos_403(resultados: list[ResultadoDownload]) -> None:
+    so_403, consultados, maior_sequencia = dias_com_edicao_so_403(resultados)
+    if not so_403:
+        return
+    proporcao = len(so_403) / consultados
+    if maior_sequencia < LIMITE_403_SEGUIDOS and (
+        len(so_403) < MINIMO_DIAS_403 or proporcao < PROPORCAO_MAXIMA_403
+    ):
+        return
+    log.warning(
+        "POSSÍVEL BLOQUEIO: %d de %d dias com edição (terça a sábado) responderam só 403 "
+        "(%.0f%%; maior sequência: %d dias seguidos). Feriados explicam 1 ou 2 por mês, não "
+        "isso. Espere algumas horas (ou até amanhã), reduza o volume e rode o mesmo período "
+        "de novo: esses dias não estão no manifesto. Dias: %s",
+        len(so_403), consultados, proporcao * 100, maior_sequencia,
+        ", ".join(f"{d:%d/%m/%Y}" for d in so_403),
+    )
 
 
 def _avisar_se_nada_encontrado(resultados: list[ResultadoDownload]) -> None:

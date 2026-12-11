@@ -107,7 +107,12 @@ nenhum decreto chega duas vezes.
   Nesse caso, copie o endereço do PDF de um caderno recente no site e ajuste `Caderno.modelo_url` em `captura.py`. Nem
   todo dia tem edição extra.
 - **403:** o S3 (e talvez o site da CEPE) responde 403 para arquivo inexistente. Por isso 403 é lido como "sem edição" e
-  não se distingue de um bloqueio real; o aviso acima cobre esse caso.
+  não se distingue de um bloqueio real. Além do aviso acima, o log avisa de **possível bloqueio** quando dias que
+  deveriam ter edição (terça a sábado) respondem só 403: na hora, ao chegar a 3 dias seguidos, e no fim do download,
+  se houver 3 ou mais seguidos ou se pelo menos 25% desses dias (no mínimo 5) derem só 403. Feriados explicam 1 ou 2
+  dias, não isso. Nesse caso, espere algumas horas (ou até o dia seguinte), reduza o volume e rode o mesmo período de
+  novo: dias sem edição não vão para o manifesto. Segunda e domingo não contam, e um dia com algum caderno encontrado
+  também não (a Extra e o Legislativo faltam com frequência).
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
@@ -191,7 +196,26 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # o
 python main.py --conferir                                                     # no fim, decide o que foi para conferência
 ```
 
-Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no primeiro sinal de problema:
+Primeiro **baixa todos os meses**; depois roda os outros passos acima mês a mês, em ordem. O download e o processamento
+são independentes: um problema no processamento (ou no download de um mês) não impede o download dos outros meses, e a
+data de sincronização dos cadernos não atrasa por causa de um mês travado. As duas fases também rodam separadas:
+
+```powershell
+python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar                  # só baixa (ex.: todo dia)
+python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar --executar    # só processa o que já foi baixado
+```
+
+- `--so-baixar` baixa cada mês nas pastas `dados\historico\AAAA\AAAA-MM` e **nunca para** num mês com problema: segue
+  para o próximo e, no fim, lista os meses com falha (código de saída 1; rode de novo, o manifesto não baixa o que já
+  veio). Não precisa de `PASTA_DBF` nem de `dados\pendentes` vazio, e não se combina com `--executar`.
+- `--so-processar` não acessa a rede: usa os cadernos que já estão na pasta de cada mês. Mês sem caderno na pasta para
+  a sequência ("baixe antes"). Como não sabe se o download do mês ficou completo, rode o `--so-baixar` até sair sem
+  falhas antes de processar.
+- Sem nenhum dos dois, um mês cujo download teve falha para o processamento nesse mês (os anteriores são processados).
+  Sobra em `dados\pendentes` ou falta de `PASTA_DBF` não impedem o download: só o processamento não começa.
+- Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
+
+O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
@@ -200,15 +224,17 @@ Roda os passos acima mês a mês, em ordem, e **para antes de gravar o mês** no
 - algum decreto não pôde ir para `dados\pendentes`;
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 
-Também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir duplicata" não
-para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de 10/12/2026): o
-acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do acervo (sem
-PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
-"Ferramentas"): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv`
-(os CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos
-números estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês
-ou se o Tesseract não estiver instalado (o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`, que só desliga o
-OCR da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
+O processamento também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir
+duplicata" não para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de
+10/12/2026): o acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do
+acervo (sem PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
+"Ferramentas"), os dois juntos na fase de download (também com `--so-baixar`; com `--so-processar` ele não tem o que
+processar): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv` (os
+CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos números
+estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês,
+se o site do acervo falhar ou se o Tesseract não estiver instalado (o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`,
+que só desliga o OCR da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
+partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
 Sem `--executar`, cada mês é baixado, separado e simulado, e `dados\pendentes` é esvaziado no fim do mês. Como nada é
@@ -490,6 +516,7 @@ python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para 
 python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano, reprovam no critério da cascata
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
+python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado

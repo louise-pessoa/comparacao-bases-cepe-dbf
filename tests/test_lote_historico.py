@@ -4,6 +4,7 @@ Sem rede: captura, separação e lote são trocados por versões controladas."""
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from datetime import date
 
 from pathlib import Path
@@ -73,7 +74,7 @@ class Roteiro:
     """Respostas controladas da captura, da separação e do lote, e o registro das chamadas."""
 
     def __init__(
-        self, monkeypatch, *, baixados=5, sem_conexao=0, separacao=None, gravacao=None, simulacao=None, lote=None,
+        self, monkeypatch, *, baixados=5, sem_conexao=0, sem_conexao_em=(), separacao=None, gravacao=None, simulacao=None, lote=None,
         limpeza=None,
     ):
         self.chamadas: list[str] = []
@@ -85,7 +86,8 @@ class Roteiro:
 
         def capturar(cfg, inicio, fim, simular, fonte):
             self.chamadas.append(f"baixar {inicio:%Y-%m} {fonte} em {cfg.pasta_cadernos.as_posix()}")
-            return Counter({captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: sem_conexao})
+            falhas = sem_conexao + (f"{inicio:%Y-%m}" in sem_conexao_em)
+            return Counter({captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: falhas})
 
         def relatorio(cfg, pasta, gravar=False, comparar=False):
             self.chamadas.append("gravar" if gravar else "comparar")
@@ -166,8 +168,66 @@ def test_main_para_no_mes_com_problema_e_nao_segue(cfg, monkeypatch, capsys):
     r = Roteiro(monkeypatch, separacao=reprovado)
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--de", "2020-03", "--ate", "2020-05", "--executar"]) == 1
-    assert [c for c in r.chamadas if c.startswith("baixar")] == ["baixar 2020-03 s3 em dados/historico/2020/2020-03"]
+    # O download de todos os meses vem antes: o problema no processamento de 2020-03 não o impede.
+    assert [c.split()[0] for c in r.chamadas] == ["baixar", "baixar", "baixar", "comparar"]
     assert "Parou em 2020-03" in capsys.readouterr().out
+
+
+def test_main_falha_no_download_de_um_mes_nao_impede_os_outros(cfg, monkeypatch, capsys):
+    r = Roteiro(monkeypatch, sem_conexao_em={"2020-04"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-05", "--executar"]) == 1
+    assert [c.split()[1] for c in r.chamadas if c.startswith("baixar")] == ["2020-03", "2020-04", "2020-05"]
+    # 2020-03 é processado; o processamento para em 2020-04, cujo download ficou incompleto.
+    assert [c.split()[0] for c in r.chamadas[3:]] == ["comparar", "gravar", "simular", "lote", "limpar"]
+    saida = capsys.readouterr().out
+    assert "Parou em 2020-04" in saida and "sem conexão" in saida
+
+
+def test_main_so_baixar_segue_apos_falha_e_nao_processa(cfg, monkeypatch, capsys):
+    (cfg.pasta_temp / "sobra.pdf").write_bytes(b"%PDF")  # sobra em pendentes não impede o download
+    r = Roteiro(monkeypatch, sem_conexao_em={"2020-03"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, pasta_dbf=None))
+    assert lh.main(["--de", "2020-03", "--ate", "2020-05", "--so-baixar"]) == 1
+    assert [c.split()[1] for c in r.chamadas] == ["2020-03", "2020-04", "2020-05"]
+    assert all(c.startswith("baixar") for c in r.chamadas)
+    assert "FALHA NO DOWNLOAD" in capsys.readouterr().out
+
+
+def test_main_so_baixar_ok(cfg, monkeypatch):
+    Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-04", "--so-baixar"]) == 0
+
+
+def test_main_so_baixar_nao_combina_com_executar():
+    with pytest.raises(SystemExit):
+        lh.main(["--de", "2020-03", "--ate", "2020-03", "--so-baixar", "--executar"])
+    with pytest.raises(SystemExit):
+        lh.main(["--de", "2020-03", "--ate", "2020-03", "--so-baixar", "--so-processar"])
+
+
+def test_main_so_processar_usa_os_cadernos_da_pasta(cfg, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    pasta = lh.pasta_do_mes("2020-03")
+    pasta.mkdir(parents=True)
+    (pasta / "20200302_PoderExecutivo.pdf").write_bytes(b"%PDF")
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-04", "--so-processar"]) == 1
+    assert not any(c.startswith("baixar") for c in r.chamadas)
+    assert [c.split()[0] for c in r.chamadas] == ["comparar", "gravar", "simular"]
+    saida = capsys.readouterr().out
+    assert "2020-03: 1 caderno(s)" in saida and "nenhum caderno em" in saida and "Parou em 2020-04" in saida
+
+
+def test_main_padrao_baixa_mesmo_com_sobra_em_pendentes(cfg, monkeypatch, capsys):
+    (cfg.pasta_temp / "sobra.pdf").write_bytes(b"%PDF")
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-04"]) == 2
+    assert [c.split()[0] for c in r.chamadas] == ["baixar", "baixar"]
+    assert "processamento não começou" in capsys.readouterr().err
 
 
 def test_main_varios_meses_ok(cfg, monkeypatch, capsys):
@@ -181,7 +241,7 @@ def test_main_varios_meses_ok(cfg, monkeypatch, capsys):
 def test_main_recusa_pendentes_com_sobra(cfg, monkeypatch, capsys):
     (cfg.pasta_temp / "sobra.pdf").write_bytes(b"%PDF")
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
-    assert lh.main(["--de", "2020-03", "--ate", "2020-03"]) == 2
+    assert lh.main(["--de", "2020-03", "--ate", "2020-03", "--so-processar"]) == 2
     assert "rodada anterior" in capsys.readouterr().err
 
 
@@ -189,7 +249,7 @@ def test_main_sem_pasta_dbf_ou_mes_invalido(cfg, monkeypatch, capsys):
     from dataclasses import replace
 
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, pasta_dbf=None))
-    assert lh.main(["--de", "2020-03", "--ate", "2020-03"]) == 2
+    assert lh.main(["--de", "2020-03", "--ate", "2020-03", "--so-processar"]) == 2
     with pytest.raises(SystemExit):
         lh.main(["--de", "2020-13", "--ate", "2020-03"])
 
@@ -424,3 +484,38 @@ def test_main_do_acervo_ao_s3_sem_escolher_a_fonte(cfg, monkeypatch, capsys):
     assert [c for c in r.chamadas if c.startswith("baixar")] == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
     saida = capsys.readouterr().out
     assert "MÊS 2003-12 (fonte acervo)" in saida and "Meses do acervo digitalizado (2003-12)" in saida
+
+
+# O mês do acervo roda inteiro (download e OCR) na fase de download: o acervo precisa da rede para
+# achar os dias, e nada dele vai para a base.
+def test_acervo_com_so_baixar_baixa_e_faz_o_ocr(cfg, monkeypatch, capsys):
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2003-12", "--ate", "2004-01", "--so-baixar"]) == 0
+    assert a.chamadas == ["acervo 2003-12 em dados/historico/2003/2003-12"]
+    assert r.chamadas == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
+    assert "2003-12: acervo digitalizado, 1 dia(s), 32 página(s)" in capsys.readouterr().out
+
+
+def test_acervo_com_so_processar_nao_usa_a_rede_e_nao_para(cfg, monkeypatch, tmp_path, capsys):
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    monkeypatch.chdir(tmp_path)
+    pasta = lh.pasta_do_mes("2004-01")
+    pasta.mkdir(parents=True)
+    (pasta / "20040102_PoderExecutivo.pdf").write_bytes(b"%PDF")
+    assert lh.main(["--de", "2003-12", "--ate", "2004-01", "--so-processar"]) == 0
+    assert a.chamadas == [] and "comparar" in r.chamadas
+    assert "2003-12: acervo digitalizado, nada a processar (o OCR roda no download) | ok" in capsys.readouterr().out
+
+
+def test_falha_no_acervo_nao_impede_o_download_do_mes_seguinte(cfg, monkeypatch, capsys):
+    r = Roteiro(monkeypatch)
+    AcervoFalso(monkeypatch, erro="HTTP Error 500")
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2003-12", "--ate", "2004-01"]) == 1
+    assert [c for c in r.chamadas if c.startswith("baixar")] == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
+    assert "comparar" not in r.chamadas  # o processamento para no mês do acervo
+    saida = capsys.readouterr().out
+    assert "FALHA NO DOWNLOAD: acervo digitalizado: HTTP Error 500" in saida
+    assert "PAROU: acervo digitalizado: HTTP Error 500" in saida
