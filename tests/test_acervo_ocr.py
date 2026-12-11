@@ -1,0 +1,266 @@
+"""Conferência do OCR do acervo digitalizado (ferramentas/acervo_ocr.py), sem Tesseract. Os números
+são das páginas de 30/11/1999 conferidos na imagem (teste de 10/12/2026)."""
+
+from __future__ import annotations
+
+import pytest
+
+from ferramentas import acervo_ocr as ao
+from ferramentas.acervo_ocr import CACEPE, CARIMBO, CNPJ, CONFERE, CORRIGIDO, REVISAR, LeituraDaPagina, Linha
+
+CNPJS = ["01297552000176", "00185368000171", "01340982000123", "03134633000180", "03095118000139"]
+CACEPES = ["18104002284227", "18117102058003", "18100102641262", "18100102586393", "18117002594086",
+           "18191502116265", "18112000106674", "18100102010696", "18100101757747"]
+
+
+@pytest.mark.parametrize("numero", CNPJS)
+def test_cnpj_valido(numero):
+    assert ao.cnpj_valido(numero)
+    for i in range(14):  # qualquer algarismo trocado é pego
+        trocado = numero[:i] + str((int(numero[i]) + 5) % 10) + numero[i + 1:]
+        assert not ao.cnpj_valido(trocado)
+
+
+@pytest.mark.parametrize("numero", CACEPES)
+def test_cacepe_valido(numero):
+    assert ao.cacepe_valido(numero)
+    for i in range(14):
+        trocado = numero[:i] + str((int(numero[i]) + 3) % 10) + numero[i + 1:]
+        assert not ao.cacepe_valido(trocado)
+
+
+@pytest.mark.parametrize("numero", ["", "0129755200017", "00000000000000", "1810400228422X"])
+def test_numero_mal_formado_nao_valida(numero):
+    assert not ao.cnpj_valido(numero) and not ao.cacepe_valido(numero)
+
+
+def test_formatar():
+    assert ao.formatar(CNPJ, "01297552000176") == "01.297.552/0001-76"
+    assert ao.formatar(CACEPE, "18104002284227") == "18.1.040.0228422-7"
+    assert ao.formatar(CNPJ, "0129755") == "0129755"
+
+
+def test_numeros_no_texto_com_os_erros_do_ocr():
+    texto = ("Rua Santana, sinf - Araripina — PE, CNPJ nº 001.297.552/00C1-76, CACEPE nº 18,1,040.0228422-7, o\n"
+             "Recife - PE, CNPY nº 01.340.982/0001-23, GACEPE nº 18.1,001.0264126:2, à estímuto de\n"
+             "LTDA. CACEPE: 18.1.090.010.3580-2. processo 1.234.567/1999-00")
+    lidos = [(n.tipo, n.algarismos) for n in ao.numeros_no_texto(texto)]
+    assert lidos == [
+        (CNPJ, "01297552000176"),  # 15 algarismos em 1999: o 0 a mais sai; "C" vira 0
+        (CACEPE, "18104002284227"),
+        (CNPJ, "01340982000123"),
+        (CACEPE, "18100102641262"),
+        (CACEPE, "18109001035802"),  # impresso com um ponto a mais
+    ]
+
+
+@pytest.mark.parametrize(("linha", "esperado"), [
+    ("DECRETO Nº 21.882, DE 29 DE NOVEMBRO DE 1999.", "21.882"),
+    ("— DECRETO Nº 21.884, DE 29 DE NOVEMBRO DE 1999,", "21.884"),
+    ("DECRETO Nº 2l.88S, DE 29 DE NOVEMBRO DE 1999.", ao.SEM_NUMERO),
+    ("DECRETO nº 14.876/91, todos os documentos fiscais emitidos", None),  # citação, não título
+    ("Decreto nº 19.085, de 28 de abril de 1996", None),
+    ("O GOVERNADOR DO ESTADO, no uso das atribuições", None),
+])
+def test_titulo_de_decreto(linha, esperado):
+    assert ao.titulo_de_decreto(linha) == esperado
+
+
+def test_linhas_do_tsv():
+    cabecalho = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+    tsv = cabecalho + (
+        "4\t1\t1\t1\t1\t0\t100\t200\t300\t20\t-1\t\n"
+        "5\t1\t1\t1\t1\t1\t100\t200\t80\t20\t96\tDECRETO\n"
+        "5\t1\t1\t1\t1\t2\t190\t202\t40\t22\t95\tNº\n"
+        "5\t1\t1\t1\t2\t1\t100\t240\t60\t20\t90\tArt.\n"
+        "5\t1\t2\t1\t1\t1\t900\t40\t60\t20\t90\t \n"
+    )
+    assert ao.linhas_do_tsv(tsv, escala=2) == (
+        Linha(0, 50, 100, 115, 112, "DECRETO Nº"),
+        Linha(1, 50, 120, 80, 130, "Art."),
+    )
+
+
+# ----------------------------------------------------------------------------
+# Conferência de um dia (leituras montadas à mão)
+# ----------------------------------------------------------------------------
+
+ALTURA = 2000
+CARIMBO_DA_CEPE = [
+    "Página do Diário Oficial emitida pela Companhia Editora de Pernambuco - CEPE, CNPJ: 10.921.252/0001-07",
+    "A CEPE atesta a autenticidade do presente documento na data de 18/05/2005",
+]
+
+
+def pagina(numero: int, textos: list[str], carimbo: bool = True, ate_o_pe: bool = False) -> LeituraDaPagina:
+    """Uma página com as linhas de `textos` de 20 px, uma embaixo da outra (com `ate_o_pe`, a
+    última encosta no carimbo) e, com `carimbo`, o carimbo em letra grande no pé."""
+    linhas = [Linha(i, 100, 100 + 30 * i, 800, 120 + 30 * i, t) for i, t in enumerate(textos)]
+    if ate_o_pe:
+        ultima = linhas[-1]
+        linhas[-1] = Linha(ultima.ordem, 100, 1880, 800, 1900, ultima.texto)
+    if carimbo:
+        linhas += [Linha(len(linhas) + k, 100, 1910 + 40 * k, 1600, 1945 + 40 * k, t)
+                   for k, t in enumerate(CARIMBO_DA_CEPE)]
+    return LeituraDaPagina(numero, "\n".join(linha.texto for linha in linhas), tuple(linhas), ALTURA)
+
+
+DECRETO = [
+    "DECRETO Nº 21.886, DE 29 DE NOVEMBRO DE 1999.",
+    "Art. 1º Fica concedido à empresa ASA BRANCA MINERAL LTDA, CNPJ nº 03.095.118/0001-39,",
+    "CACEPE nº 18.1.170.0259408-8, o estímulo de que trata o art. 11",
+    "PALÁCIO DO CAMPO DAS PRINCESAS, em 29 de novembro de 1999.",
+    "AVISO: CACEPE 18.1.001.0201069-6 com documentos inidôneos",
+]
+
+
+def itens(leituras, releituras):
+    return {(i.tipo, i.escolhido): i for i in ao.conferir_dia("1999/11/30", leituras, releituras)}
+
+
+def test_confere_corrige_e_ignora_o_que_nao_e_de_decreto():
+    leitura = pagina(1991, DECRETO)
+    releituras = {0: {1: ["CNPJ nº 03.095.118/0001-39"] * 6,
+                      2: ["CACEPE nº 18.1.170.0259408-6"] * 4 + ["CACEPE nº 18.1.170.0259408-8"] * 2,
+                      4: ["CACEPE 18.1.001.0201069-6"] * 6}}
+    achados = itens([leitura], releituras)
+    assert set(achados) == {(CNPJ, "03.095.118/0001-39"), (CACEPE, "18.1.170.0259408-6")}
+    cnpj, cacepe = achados[(CNPJ, "03.095.118/0001-39")], achados[(CACEPE, "18.1.170.0259408-6")]
+    assert (cnpj.decreto, cnpj.situacao, cnpj.lido) == ("21.886", CONFERE, "03.095.118/0001-39")
+    assert (cacepe.situacao, cacepe.lido) == (CORRIGIDO, "18.1.170.0259408-8")
+    assert "18.1.170.0259408-8" in cacepe.motivo and "(4x)" in cacepe.leituras
+    # O CACEPE depois do fecho (outro ato) e o CNPJ da CEPE no carimbo não entram.
+
+
+def test_numero_que_o_ocr_da_pagina_nao_achou():
+    leitura = pagina(1991, [DECRETO[0], "Art. 1º Fica concedido à empresa X, CNPJ nº 03.O9S.ll8/OOOl-3g"])
+    achados = itens([leitura], {0: {1: ["CNPJ nº 03.095.118/0001-39"] * 2}})
+    item = achados[(CNPJ, "03.095.118/0001-39")]
+    assert (item.situacao, item.lido) == (CORRIGIDO, "")
+
+
+@pytest.mark.parametrize(("releituras", "motivo"), [
+    (["CACEPE nº 18.1.170.0259408-5"] * 6, "nenhuma das 7 leituras"),
+    (["CACEPE nº 18.1.170.0259408-6"] + ["CACEPE nº 18.1.170.0259408-5"] * 5, "só uma leitura passa"),
+    (["CACEPE nº 18.1.170.0259408-6"] * 3 + ["CACEPE nº 18.1.170.0259403-5"] * 3, "leituras diferentes"),
+])
+def test_cacepe_sem_leitura_segura_vai_para_revisao(releituras, motivo):
+    leitura = pagina(1991, [DECRETO[0], DECRETO[2]])
+    [item] = ao.conferir_dia("1999/11/30", [leitura], {0: {1: releituras}})
+    assert item.situacao == REVISAR and item.a_revisar and motivo in item.motivo
+
+
+def test_decreto_que_chega_ao_carimbo():
+    texto = [DECRETO[0], DECRETO[1], "III - bens produzidos: água mineral natural - NBM/SH 2201.10.00 - até"]
+    leitura = pagina(1990, texto, ate_o_pe=True)
+    achados = ao.conferir_dia("1999/11/30", [leitura], {0: {}})
+    assert [(i.tipo, i.decreto, i.situacao) for i in achados if i.tipo == CARIMBO] == [(CARIMBO, "21.886", REVISAR)]
+    # Decreto que termina antes do pé (o fecho vem depois): nada a revisar por causa do carimbo.
+    fechado = pagina(1990, [DECRETO[0], DECRETO[3], "JARBAS DE ANDRADE VASCONCELOS"], ate_o_pe=True)
+    assert not [i for i in ao.conferir_dia("1999/11/30", [fechado], {0: {}}) if i.tipo == CARIMBO]
+
+
+def test_decreto_continua_na_pagina_seguinte_mas_nao_duas_paginas_depois():
+    paginas = [pagina(1990, [DECRETO[0]]), pagina(1991, [DECRETO[1]]), pagina(1992, [DECRETO[1]])]
+    releituras = {1: {0: []}, 2: {0: []}}
+    achados = ao.conferir_dia("1999/11/30", paginas, releituras)
+    assert [(i.pagina, i.decreto) for i in achados] == [(1991, "21.886")]
+
+
+def test_paginas_da_fase_2():
+    paginas = [pagina(1, ["CNPJ nº 03.095.118/0001-39"]), pagina(2, DECRETO[:3]), pagina(3, [DECRETO[2]]),
+               pagina(4, [DECRETO[2]]), pagina(5, [DECRETO[0]])]
+    alvo = ao.paginas_da_fase_2(paginas)
+    assert sorted(alvo) == [1, 2]  # a do título e a seguinte; a 5 não tem número para reler
+    assert [linha.ordem for linha in alvo[1]] == [1, 2]  # nem o título, nem o carimbo
+    assert ao.paginas_da_fase_2([pagina(1, ["DECRETO nº 14.876/91, todos", DECRETO[2]])]) == {}
+
+
+def test_rotulo_no_fim_da_linha_rele_a_seguinte():
+    leitura = pagina(1, ["empresa X LTDA, estabelecida na Rua Y, CNPJ nº", "03.O95.118/OOO1-39, CACE-"])
+    assert [linha.ordem for linha in ao.linhas_para_reler(leitura)] == [0, 1]
+
+
+# ----------------------------------------------------------------------------
+# Arquivos
+# ----------------------------------------------------------------------------
+
+
+def test_conferencia_do_dia_e_csv_do_mes(tmp_path):
+    item = ao.ItemDeConferencia("1999/11/30", 1991, "21.886", CACEPE, "18.1.170.0259408-8",
+                                "18.1.170.0259408-6", CORRIGIDO, "motivo; com ponto e vírgula", "x (4x)")
+    revisar = ao.ItemDeConferencia("1999/11/29", 1900, "21.870", CARIMBO, "linha", "", REVISAR, "carimbo")
+    ao.gravar_conferencia_do_dia([item], tmp_path / "19991130_PoderExecutivo.conferencia.json")
+    ao.gravar_conferencia_do_dia([revisar], tmp_path / "19991129_PoderExecutivo.conferencia.json")
+    assert ao.ler_conferencia_do_dia(tmp_path / "19991130_PoderExecutivo.conferencia.json") == [item]
+    assert ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv") == 1
+    linhas = (tmp_path / "conferencia.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert linhas[0] == ";".join(ao.COLUNAS_DO_CSV)
+    assert linhas[1].startswith("1999/11/29;1900") and linhas[2].startswith("1999/11/30;1991")
+    assert '"motivo; com ponto e vírgula"' in linhas[2]
+
+
+@pytest.mark.parametrize("conteudo", ['{"versao": 0, "itens": []}', "{quebrado", '{"versao": 1}'])
+def test_conferencia_de_outra_versao_ou_quebrada_e_refeita(tmp_path, conteudo):
+    arquivo = tmp_path / "dia.conferencia.json"
+    arquivo.write_text(conteudo, encoding="utf-8")
+    assert ao.ler_conferencia_do_dia(arquivo) is None
+
+
+def test_texto_do_tsv_separa_os_blocos():
+    cabecalho = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+    tsv = cabecalho + (
+        "5\t1\t1\t1\t1\t1\t1\t1\t1\t1\t96\tDECRETO\n"
+        "5\t1\t1\t1\t1\t2\t1\t1\t1\t1\t95\tNº\n"
+        "5\t1\t1\t1\t2\t1\t1\t1\t1\t1\t90\tArt.\n"
+        "5\t1\t2\t1\t1\t1\t1\t1\t1\t1\t90\tPALÁCIO\n"
+    )
+    assert ao.texto_do_tsv(tsv) == "DECRETO Nº\nArt.\n\nPALÁCIO\n"
+
+
+@pytest.mark.parametrize("ativo", ["nao", "auto", "sim"])
+def test_o_acervo_procura_o_tesseract_mesmo_com_o_ocr_desligado(monkeypatch, tmp_path, ativo):
+    from dbf_cepe.config import ConfiguracaoOcr
+
+    executavel = tmp_path / "tesseract"
+    executavel.write_text("")
+    monkeypatch.setattr("shutil.which", lambda nome: str(executavel))
+    with ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)) as leitor:
+        assert leitor._pytesseract.pytesseract.tesseract_cmd == str(executavel)
+
+
+@pytest.mark.parametrize("ativo", ["nao", "auto"])
+def test_sem_tesseract_diz_o_que_fazer(monkeypatch, ativo):
+    from dbf_cepe.config import ConfiguracaoOcr
+
+    monkeypatch.setattr("shutil.which", lambda nome: None)
+    with pytest.raises(ao.ErroOcrDoAcervo, match="não foi encontrado no PATH") as erro, \
+            ao.abrir_leitor(ConfiguracaoOcr(ativo=ativo)):
+        pass
+    assert "--verificar-ocr" in str(erro.value) and "OCR_ATIVO=auto" in str(erro.value)
+
+
+def test_pdf_do_dia_com_o_jpeg_original_e_o_texto_pesquisavel(tmp_path):
+    import pymupdf
+    from PIL import Image
+
+    jpeg = tmp_path / "p1990.jpg"
+    Image.new("L", (1651, 2013), 235).save(jpeg, "JPEG")
+    palavras = (ao.Palavra(100, 200, 300, 230, "DECRETO"), ao.Palavra(320, 200, 380, 230, "Nº"),
+                ao.Palavra(400, 200, 560, 230, "21.884,"))
+    leitura = LeituraDaPagina(1990, "DECRETO Nº 21.884,\n", (), 2013, 1651, jpeg, palavras)
+    texto = ao.montar_pdf([leitura, leitura], tmp_path / "dia.pdf", tmp_path / "dia.txt")
+    assert texto == "DECRETO Nº 21.884,\n\n\fDECRETO Nº 21.884,\n" == (tmp_path / "dia.txt").read_text(encoding="utf-8")
+    with pymupdf.open(tmp_path / "dia.pdf") as pdf:
+        pagina = pdf[0]
+        assert pdf.page_count == 2 and round(pagina.rect.width) == 849  # 1651 px a 140 dpi
+        assert [img[-1] for img in pagina.get_images()] == ["DCTDecode"]  # o JPEG, sem recomprimir
+        assert "DECRETO Nº 21.884," in pagina.get_text()
+        [achado] = pagina.search_for("21.884")
+        assert abs(achado.x0 - 400 * 72 / 140) < 3  # no lugar da palavra na imagem
+
+
+def test_palavras_do_tsv():
+    cabecalho = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+    tsv = cabecalho + "4\t1\t1\t1\t1\t0\t0\t0\t9\t9\t-1\t\n5\t1\t1\t1\t1\t1\t200\t400\t160\t60\t96\tDECRETO\n"
+    assert ao.palavras_do_tsv(tsv, escala=2) == (ao.Palavra(100, 200, 180, 230, "DECRETO"),)

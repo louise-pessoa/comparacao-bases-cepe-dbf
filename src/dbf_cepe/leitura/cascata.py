@@ -238,6 +238,50 @@ AVISO_DE_DIVERGENCIA = (
 )
 
 
+# Regra da numeração (decisão de 09/12/2026, Decreto 37.625/2011): das duas leituras
+# divergentes, vale sozinha a única cujos artigos vêm em sequência (1, 2, 3... sem pular nem
+# repetir) e cujas palavras estão, nesta proporção, na outra leitura: é a versão limpa contida
+# na versão misturada (no 37.625, a leitura normal emendou os artigos 9 a 18 de outro decreto
+# aos artigos 1 a 3 e perdeu os artigos 4 e 5). Medição nos 16 casos de leituras divergentes
+# de 2011 a 2018: decide só o 37.625 e o 36.810, os dois certos; nos demais, as duas leituras
+# têm numeração em sequência ou nenhuma, ou a limpa não está contida (41.062, 45.629 a 45.633,
+# de 71% a 86%), e o ato continua em revisão manual.
+PROPORCAO_MINIMA_DA_LEITURA_CONTIDA = 0.90
+_ARTIGO = re.compile(r"^\s*Art\.?\s*(\d+)", re.MULTILINE)
+
+
+def artigos_em_sequencia(texto: str) -> bool:
+    """O texto tem artigos (no começo da linha) numerados 1, 2, 3... sem pular nem repetir."""
+    numeros = [int(n) for n in _ARTIGO.findall(texto)]
+    return bool(numeros) and numeros == list(range(1, len(numeros) + 1))
+
+
+def proporcao_contida(texto: str, outro: str) -> float:
+    """Proporção das palavras de `texto` que aparecem, na mesma ordem, em `outro` (0 a 1)."""
+    palavras = _PALAVRA.findall(texto.casefold())
+    if not palavras:
+        return 0.0
+    blocos = SequenceMatcher(None, palavras, _PALAVRA.findall(outro.casefold()), autojunk=False).get_matching_blocks()
+    return sum(b.size for b in blocos) / len(palavras)
+
+
+def leitura_pela_numeracao(normal: str, por_coluna: str) -> str | None:
+    """"normal" ou "coluna" pela regra da numeração (`PROPORCAO_MINIMA_DA_LEITURA_CONTIDA`), ou
+    None se ela não decide."""
+    limpas = {k: t for k, t in (("normal", normal), ("coluna", por_coluna)) if artigos_em_sequencia(t)}
+    if len(limpas) != 1:
+        return None
+    ((escolhida, limpa),) = limpas.items()
+    outra = por_coluna if escolhida == "normal" else normal
+    return escolhida if proporcao_contida(limpa, outra) >= PROPORCAO_MINIMA_DA_LEITURA_CONTIDA else None
+
+
+AVISO_PELA_NUMERACAO = (
+    "leituras divergentes ({similaridade:.0%} de palavras iguais): vale a {escolhida}, a única com os artigos em "
+    "sequência e contida na outra"
+)
+
+
 def similaridade_entre_leituras(a: str, b: str) -> float:
     """Proporção de palavras iguais entre dois textos (0 a 1)."""
     return SequenceMatcher(None, _PALAVRA.findall(a.casefold()), _PALAVRA.findall(b.casefold()), autojunk=False).ratio()
@@ -254,6 +298,13 @@ def _conferido_com_a_coluna(ato: AtoSeparado, caminho: Path, e_da_dbf: bool) -> 
     similaridade = similaridade_entre_leituras(ato.texto, relido.texto)
     if similaridade >= SIMILARIDADE_MINIMA_ENTRE_LEITURAS:
         return ato
+    escolhida = leitura_pela_numeracao(ato.texto, relido.texto)
+    if escolhida == "normal":
+        return replace(ato, avisos=(*ato.avisos, AVISO_PELA_NUMERACAO.format(
+            escolhida=f"leitura do nível {ato.nivel_de_leitura}", similaridade=similaridade)))
+    if escolhida == "coluna":
+        return replace(relido, nivel_de_leitura=3, avisos=(*ato.avisos, AVISO_PELA_NUMERACAO.format(
+            escolhida="leitura por coluna", similaridade=similaridade)))
     aviso = AVISO_DE_DIVERGENCIA.format(nivel=ato.nivel_de_leitura, similaridade=similaridade)
     return replace(ato, nivel_de_leitura=None, reprovacao=(LEITURAS_DIVERGENTES,), avisos=(*ato.avisos, aviso),
                    leitura_por_coluna=relido.texto)

@@ -1,4 +1,4 @@
-"""Leituras divergentes de um decreto que a base já tem: a base decide (decisão de 07/12/2026)."""
+"""Leituras divergentes: a base decide (decisão de 07/12/2026) e a regra da numeração (09/12/2026)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import pytest
 
 from conftest import criar_pdf_texto
 from dbf_cepe.config import Configuracao
-from dbf_cepe.leitura.cascata import LEITURAS_DIVERGENTES
+from dbf_cepe.leitura.cascata import LEITURAS_DIVERGENTES, artigos_em_sequencia, leitura_pela_numeracao
 from dbf_cepe.leitura.separador import AtoSeparado
 from dbf_cepe.pipeline.relatorio import ResumoRelatorio, _decidido_pela_base
 from dbf_cepe.regras.especies import DECRETO
@@ -58,3 +58,46 @@ def test_nenhuma_confere_continua_reprovado(cfg):
 def test_sem_o_decreto_na_base_continua_reprovado(cfg):
     ato = _decidido_pela_base(cfg, _divergente(TROCADO, CERTO), set(), ResumoRelatorio())
     assert ato.reprovacao == (LEITURAS_DIVERGENTES,)
+
+
+# Regra da numeração (decisão de 09/12/2026, Decreto 37.625/2011): sem a base para decidir.
+INICIO_37625 = (
+    "DECRETO Nº 37.625, DE 15 DE DEZEMBRO DE 2011.\nAutoriza a terceirização da industrialização.\nDECRETA:\n"
+    "Art. 1º Fica autorizada a terceirização da industrialização de parte dos produtos incentivados.\n"
+    "Art. 2º A autorização fica condicionada à observância das características do processo.\n"
+    "Art. 3º Os efeitos ficam condicionados à não-fruição de qualquer outro benefício.\n"
+)
+FIM_37625 = (
+    "Art. 4º Na hipótese de a Constituição Federal estabelecer condições diversas, prevalecem estas.\n"
+    "Art. 5º Este Decreto entra em vigor na data de sua publicação.\n"
+    "Palácio do Campo das Princesas, Recife, 15 de dezembro do ano de 2011.\n"
+)
+ESTAGIARIOS = "".join(
+    f"Art. {n}º O estagiário de nível superior cumprirá a jornada prevista no termo de compromisso {n}.\n"
+    for n in range(9, 19)
+) + "Revoga-se o Decreto nº 32.948.\n"
+LIMPA_37625 = INICIO_37625 + FIM_37625
+MISTURADA_37625 = INICIO_37625 + ESTAGIARIOS + FIM_37625
+
+
+@pytest.mark.parametrize(
+    ("normal", "coluna", "esperada"),
+    [
+        (MISTURADA_37625, LIMPA_37625, "coluna"),
+        (LIMPA_37625, MISTURADA_37625, "normal"),
+        (LIMPA_37625, LIMPA_37625.replace("benefício", "incentivo fiscal"), None),  # as duas em sequência
+        (MISTURADA_37625, MISTURADA_37625 + "x", None),  # nenhuma em sequência
+        # A única em sequência, mas fora da outra (45.633/2018: as duas erradas).
+        (MISTURADA_37625, INICIO_37625 + "Art. 4º Outro texto qualquer sem nada da outra leitura.\n"
+         + "".join(f"Art. {n}º Lista de produtos diferentes, item {n} de aço inox.\n" for n in range(5, 12)), None),
+    ],
+)
+def test_regra_da_numeracao(normal, coluna, esperada):
+    assert leitura_pela_numeracao(normal, coluna) == esperada
+
+
+def test_artigos_em_sequencia():
+    assert artigos_em_sequencia(LIMPA_37625)
+    assert not artigos_em_sequencia(MISTURADA_37625)
+    assert not artigos_em_sequencia("Art. 1º a.\nArt. 2º b.\nArt. 2º c.\n")  # repetido (45.631)
+    assert not artigos_em_sequencia("sem artigos")

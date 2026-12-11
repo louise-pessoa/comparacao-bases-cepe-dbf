@@ -58,18 +58,23 @@ Duração: 0.5 s
 ```bash
 python main.py --baixar --de 2026-10-01 --simular                       # mostra o que baixaria; sem rede
 python main.py --baixar --de 2026-10-01 --ate 2026-10-20
-python main.py --baixar --de 2026-04-01 --ate 2026-04-30 --fonte s3     # endereços históricos
+python main.py --baixar --de 2020-04-01 --ate 2020-04-30                # período antigo: a fonte sai da data
 ```
 
 Só o caderno completo do dia é baixado, não os arquivos isolados por órgão. Os decretos sempre estão no caderno, e assim
 nenhum decreto chega duas vezes.
 
 - `--ate` é opcional; o padrão é hoje.
-- `--fonte resumo` (padrão): site atual da CEPE (`diariooficial.cepe.com.br/.../resumoDiario/AAAA-MM-DD/`). Baixa o
-  caderno do dia e a edição extra como `AAAAMMDD_ResumoDiario.pdf` e `AAAAMMDD_ResumoDiarioExtra.pdf`.
-- `--fonte s3`: bucket histórico. Baixa Poder Executivo, Executivo Extra e Poder Legislativo
-  (`AAAAMMDD_PoderExecutivo.pdf` e assim por diante).
-- Não misture as duas fontes no mesmo período: o mesmo dia seria baixado duas vezes.
+- **A fonte sai da data** (decisão de 10/12/2026), sem precisar de `--fonte`; um período que atravessa um corte é
+  dividido e cada trecho usa a sua:
+  - de 01/2004 a 05/2026, `s3` (bucket histórico): Poder Executivo, Executivo Extra e Poder Legislativo
+    (`AAAAMMDD_PoderExecutivo.pdf` e assim por diante);
+  - de 06/2026 em diante, `resumo` (site atual, `diariooficial.cepe.com.br/.../resumoDiario/AAAA-MM-DD/`): o caderno do
+    dia e a edição extra (`AAAAMMDD_ResumoDiario.pdf`, `AAAAMMDD_ResumoDiarioExtra.pdf`);
+  - antes de 2004 não há PDF: o `--baixar` pula esses dias com um aviso (sai com 1 se o período for só deles) e indica o
+    `ferramentas.lote_historico`, que baixa do acervo digitalizado.
+- `--fonte s3` ou `--fonte resumo` força uma fonte para o período inteiro (para testes). Não misture as duas no mesmo
+  período: o mesmo dia seria baixado duas vezes.
 - `dados/cadernos/manifesto.json` registra o que já veio; rodar de novo não baixa outra vez. Um dia sem edição (resposta
   403 ou 404) não é registrado e é consultado de novo na próxima execução.
 - Ctrl+C interrompe sem deixar arquivo parcial.
@@ -112,6 +117,9 @@ nenhum decreto chega duas vezes.
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
   manifesto). Antes de 2020 há problemas de leitura: [`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite).
+- **Antes de 2004 não há PDF:** o S3 só tem cadernos a partir de 01/01/2004 (conferido em 10/12/2026: nenhum dia de
+  1999 a 2003). As edições antigas estão só no acervo digitalizado (páginas escaneadas, sem texto), que o
+  `lote_historico` usa sozinho nesses meses: ver `ferramentas.acervo_sdoe` em "Ferramentas".
 - **Caderno republicado no mesmo endereço** não é baixado de novo, porque o manifesto só guarda o que já veio. Para
   rebaixar, apague a entrada dele no manifesto.
 
@@ -121,8 +129,7 @@ Para gravar na base os decretos de meses anteriores a 2026:
 
 - **Um mês por vez, em ordem cronológica** (do mais antigo para o mais novo), para a publicação original chegar
   antes da republicação.
-- **Sempre `--fonte s3`.** O site atual da CEPE, a fonte padrão, só foi conferido para 2026. O S3 tem os cadernos
-  de 2005 a 2025, mas o pipeline só lê corretamente a partir de **2020**
+- **A fonte sai da data** (o S3 até 05/2026). O S3 tem os cadernos de 2004 a 2025, mas o pipeline só lê corretamente a partir de **2020**
   ([`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite)).
 - **Cada mês na própria pasta, dentro da pasta do ano** (`dados\historico\AAAA\AAAA-MM`, ex.: `dados\historico\2020\2020-02`),
   com `PASTA_CADERNOS` definido só para o download. Assim o mês não se mistura com `dados\cadernos`, cada pasta tem o
@@ -151,7 +158,7 @@ $mes = "2020-02"; $de = "2020-02-01"; $ate = "2020-02-29"
 $pasta = "dados\historico\$($mes.Substring(0,4))\$mes"   # dados\historico\2020\2020-02
 
 $env:PASTA_CADERNOS = $pasta
-python main.py --baixar --fonte s3 --de $de --ate $ate
+python main.py --baixar --de $de --ate $ate
 Remove-Item Env:PASTA_CADERNOS
 
 python main.py --separar $pasta --comparar
@@ -212,13 +219,22 @@ O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
-- um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade;
+- um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
+  OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
 - algum decreto não pôde ir para `dados\pendentes`;
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 
-O processamento também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir duplicata" não
-para a sequência: fica para o `--conferir`, no fim. A fonte é escolhida sozinha (`s3` até maio de 2026, o site atual
-depois). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a partir desse mês (`--de`). Os meses já
+O processamento também não começa se `dados\pendentes` tiver sobra de uma rodada anterior. O que vai para "conferir
+duplicata" não para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de
+10/12/2026): o acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do
+acervo (sem PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
+"Ferramentas"), os dois juntos na fase de download (também com `--so-baixar`; com `--so-processar` ele não tem o que
+processar): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv` (os
+CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos números
+estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês,
+se o site do acervo falhar ou se o Tesseract não estiver instalado (o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`,
+que só desliga o OCR da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
+partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
 Sem `--executar`, cada mês é baixado, separado e simulado, e `dados\pendentes` é esvaziado no fim do mês. Como nada é
@@ -503,6 +519,8 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # 
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
+python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
+python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Poder Executivo do dia e faz o OCR
 ```
 
 - `localizar_exemplos` só lê `dados/cadernos`. Copia cada página achada, uma por PDF, para `dados/exemplos` (sem
@@ -542,4 +560,28 @@ python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json
   conferir à mão se é OCR ou texto diferente. `--max-pares N` para antes; sem `--parte`, faz as duas. O OCR fica no cache, então
   rodar de novo é rápido. Leva alguns segundos por página lida. Não apague os cadernos de 2010 e 2020 antes de rodar:
   são o material da calibração.
-
+- `acervo_sdoe` (experimental, decisão de 10/12/2026; o `lote_historico` o chama sozinho nos meses antes de 2004, com
+  OCR e em `dados\historico`) baixa do acervo digitalizado da CEPE (`acervo.sdoe.com.br`) as
+  páginas de um caderno (padrão: Poder Executivo; `--caderno` muda) dos meses sem PDF no site (até 2003). Sem `--dia`,
+  faz todos os dias que o acervo tem no mês, que podem não ser todos os do mês (novembro de 1999 tem 18). Cada página
+  é um JPEG de cerca de 140 dpi, gravado em `dados/acervo_sdoe/AAAA-MM/AAAAMMDD_PoderExecutivo/` (`--saida` muda);
+  página já baixada não é baixada de novo, e há uma pausa entre páginas (`--pausa`, padrão 2 s). Com `--ocr`, gera
+  `AAAAMMDD_PoderExecutivo.pdf` (a imagem com o texto do Tesseract por cima, pesquisável) e o `.txt`, mostra os
+  números dos títulos de decreto achados e confere os CNPJs e CACEPEs dos decretos (abaixo). Usa o proxy, o SSL e o
+  Tesseract do `.env`. O OCR de cada página roda enquanto as seguintes são baixadas, e cada dia usa um só formulário
+  do visualizador (as páginas depois da primeira saem com um pedido a menos): um dia de 32 páginas leva uns
+  2 minutos, download e OCR juntos (4 núcleos; antes eram uns 3). Rodar de novo reaproveita o OCR do dia. O PDF
+  do dia leva o JPEG original de cada página com o texto por cima: uns 25 MB por dia de 32 páginas (antes, com a
+  imagem ampliada embutida, eram uns 130 MB). Dia feito com a versão anterior é refeito uma vez (falta a conferência).
+  **Conferência dos números (decisão de 10/12/2026):** nas páginas com título de decreto e na seguinte, cada linha com
+  CNPJ ou CACEPE é recortada e relida 6 vezes (ampliações e tratamentos diferentes), e cada número é decidido pelo
+  dígito verificador: `confere` (o OCR da página leu certo), `corrigido` (só uma das leituras passa no verificador; a
+  linha diz o que o OCR da página tinha lido) ou `revisar` (nenhuma passa, ou passam duas diferentes, ou o CACEPE —
+  que tem um só dígito verificador — passa numa leitura só). O decreto cujo texto chega ao pé da página também vai
+  para `revisar`: o carimbo de autenticação da CEPE (2005) foi impresso por cima das últimas linhas. Tudo fica no
+  `conferencia.csv` da pasta (abre no Excel; filtre a coluna `situacao`). Em 30/11/1999, os 10 números dos decretos
+  do PRODEPE saíram certos (8 confere e 2 corrigidos, conferidos na imagem) e 1 decreto foi para revisar pelo carimbo.
+  **Não grava nada na base e não serve ao lote.** O texto corrido sai quase todo certo (a imagem é ampliada 2x antes
+  do OCR), mas os outros números (códigos NBM, quantidades) continuam saindo com dígitos trocados e não têm
+  verificador: confira-os na imagem antes de levar qualquer coisa para a base. O layout desses anos (jornal em
+  colunas, capa com notícias) também não passa pelo separador do lote.

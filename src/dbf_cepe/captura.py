@@ -148,6 +148,36 @@ FONTES: dict[str, tuple[Caderno, ...]] = {
 FONTE_PADRAO = "resumo"
 CADERNOS_ATIVOS: tuple[Caderno, ...] = FONTES[FONTE_PADRAO]
 
+# A fonte sai da data (decisão de 10/12/2026: quem roda não precisa saber a fonte). O S3 tem
+# cadernos de 01/01/2004 (conferido em 10/12/2026: nenhum dia de 1999 a 2003) até 05/2026; o
+# site atual (resumo diário), de 06/2026 em diante. Antes de 2004 não há PDF: só o acervo
+# digitalizado (páginas escaneadas), que é baixado por ferramentas/acervo_sdoe.py e pelo
+# ferramentas/lote_historico, não por aqui.
+PRIMEIRO_DIA_DO_S3 = date(2004, 1, 1)
+ULTIMO_DIA_DO_S3 = date(2026, 5, 31)
+SEM_PDF = None  # a "fonte" dos dias antes de PRIMEIRO_DIA_DO_S3
+
+
+def fonte_do_dia(dia: date) -> str | None:
+    """A fonte dos cadernos de `dia`: "s3", "resumo" ou None (antes de 2004, sem PDF)."""
+    if dia < PRIMEIRO_DIA_DO_S3:
+        return SEM_PDF
+    return "s3" if dia <= ULTIMO_DIA_DO_S3 else "resumo"
+
+
+def trechos_por_fonte(inicio: date, fim: date) -> list[tuple[str | None, date, date]]:
+    """O período dividido nos trechos de mesma fonte, em ordem: (fonte, início, fim)."""
+    if inicio > fim:
+        raise ErroCaptura(f"período invertido: {inicio} é posterior a {fim}")
+    trechos: list[tuple[str | None, date, date]] = []
+    for corte_inicio, corte_fim in ((date.min, PRIMEIRO_DIA_DO_S3 - timedelta(days=1)),
+                                    (PRIMEIRO_DIA_DO_S3, ULTIMO_DIA_DO_S3),
+                                    (ULTIMO_DIA_DO_S3 + timedelta(days=1), date.max)):
+        de, ate = max(inicio, corte_inicio), min(fim, corte_fim)
+        if de <= ate:
+            trechos.append((fonte_do_dia(de), de, ate))
+    return trechos
+
 
 class StatusDownload(Enum):
     """Classifique o resultado de uma tentativa, inclusive ausência legítima de edição."""
