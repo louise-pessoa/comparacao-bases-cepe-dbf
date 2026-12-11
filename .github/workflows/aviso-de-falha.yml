@@ -1,11 +1,13 @@
-# Notificação de falha do download automático do lote histórico (ferramentas/notificacao_github.py).
+# Notificação de falha das execuções do Agendador: o download automático do lote histórico e a
+# rotina diária (ferramentas/notificacao_github.py).
 #
 # O PC da automação comenta numa issue com o token da própria dona do repositório, e o GitHub não
 # notifica ninguém do que a pessoa mesma fez. Quando o comentário é de falha (começa com ❌), este
 # workflow responde como github-actions: o comentário de outra conta chega como notificação (celular
-# e e-mail) para quem acompanha a issue. Só a issue das notificações (pelo título) e só comentário
-# de falha: os outros comentários do repositório nem iniciam o job (o `if` é avaliado antes).
-name: Aviso de falha no download
+# e e-mail) para quem acompanha a issue. Só as issues das notificações (pelo começo do título, o
+# `Assunto.titulo` de cada uma) e só comentário de falha: os outros comentários do repositório nem
+# iniciam o job (o `if` é avaliado antes).
+name: Aviso de falha (download e rotina diária)
 
 on:
   issue_comment:
@@ -18,7 +20,8 @@ jobs:
   avisar:
     if: >-
       !github.event.issue.pull_request &&
-      startsWith(github.event.issue.title, 'Download automático do histórico') &&
+      (startsWith(github.event.issue.title, 'Download automático do histórico') ||
+       startsWith(github.event.issue.title, 'Rotina diária')) &&
       startsWith(github.event.comment.body, '❌') &&
       github.event.comment.user.type != 'Bot'
     runs-on: ubuntu-latest
@@ -32,4 +35,4 @@ jobs:
           LINK: ${{ github.event.comment.html_url }}
         run: |
           gh api "repos/$REPOSITORIO/issues/$ISSUE/comments" \
-            -f body="🔔 O download automático do histórico teve um problema: $LINK"
+            -f body="🔔 Falha registrada nesta issue: $LINK"

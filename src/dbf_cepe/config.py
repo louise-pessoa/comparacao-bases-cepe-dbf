@@ -63,11 +63,13 @@ class ConfiguracaoOcr:
 
 @dataclass(frozen=True)
 class ConfiguracaoGithub:
-    """Variáveis NOTIFICACAO_GITHUB_* do .env: onde o download automático do lote histórico
-    comenta o começo e o fim de cada rodada (ferramentas/notificacao_github.py)."""
+    """Variáveis NOTIFICACAO_GITHUB_* do .env: onde o download automático do lote histórico e a
+    rotina diária comentam o começo e o fim de cada execução (ferramentas/notificacao_github.py),
+    cada um na sua issue."""
     repositorio: str  # dono/nome, ex.: louise-pessoa/comparacao-bases-cepe-dbf
     token: str = field(repr=False)  # nunca vai para o log nem para a tela
-    issue: int | None = None  # None: ainda não criada (--criar-issue)
+    issue: int | None = None  # download automático; None: ainda não criada (--criar-issue)
+    issue_rotina: int | None = None  # rotina diária; None: ainda não criada (--criar-issue --rotina)
 
 
 @dataclass(frozen=True)
@@ -224,13 +226,21 @@ def _ler_github(valores: dict[str, str | None]) -> ConfiguracaoGithub | None:
             "(ex.: louise-pessoa/comparacao-bases-cepe-dbf), ou apague NOTIFICACAO_GITHUB_TOKEN para "
             "desligar a notificação."
         )
-    bruto = (valores.get("NOTIFICACAO_GITHUB_ISSUE") or "").strip().lstrip("#")
+    return ConfiguracaoGithub(
+        repositorio=repositorio, token=token,
+        issue=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE", ""),
+        issue_rotina=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_ROTINA", " --rotina"),
+    )
+
+
+def _ler_issue(valores: dict[str, str | None], variavel: str, opcao: str) -> int | None:
+    bruto = (valores.get(variavel) or "").strip().lstrip("#")
     if bruto and not (bruto.isdigit() and int(bruto) > 0):
         raise ErroConfiguracao(
-            f"NOTIFICACAO_GITHUB_ISSUE={bruto!r} é inválido. Use o número da issue (ex.: 52), ou deixe em "
-            "branco e crie a issue com python -m ferramentas.notificacao_github --criar-issue."
+            f"{variavel}={bruto!r} é inválido. Use o número da issue (ex.: 52), ou deixe em branco e crie a "
+            f"issue com python -m ferramentas.notificacao_github --criar-issue{opcao}."
         )
-    return ConfiguracaoGithub(repositorio=repositorio, token=token, issue=int(bruto) if bruto else None)
+    return int(bruto) if bruto else None
 
 
 def _ler_proxy(valor: str) -> str | None:

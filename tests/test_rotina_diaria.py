@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dbf_cepe.config import Configuracao
+from dbf_cepe.config import Configuracao, ConfiguracaoGithub
 from dbf_cepe.pipeline.lote import Destino
 from dbf_cepe.pipeline.relatorio import ResumoRelatorio
 # Como o Agendador roda (python -m ferramentas.rotina_diaria): a rotina importa ferramentas.lote_historico.
@@ -256,3 +256,88 @@ def test_main_recusa_pendentes_com_sobra_e_execucao_em_andamento(cfg, monkeypatc
     assert rd.main(["--sem-notificacao"], hoje=TERCA) == 2
     assert len(notificacoes) == 1 and m.chamadas == []
     assert rd.ARQUIVO_TRAVA.exists()  # a trava é de quem está rodando
+
+
+# ----------------------------------------------------------------------------
+# Notificação no GitHub (issue da rotina diária)
+# ----------------------------------------------------------------------------
+
+GITHUB = ConfiguracaoGithub(repositorio="dona/repo", token="segredo", issue=52, issue_rotina=60)
+
+
+@pytest.fixture
+def github(cfg, monkeypatch):
+    chamadas: list[tuple[str, str, dict]] = []
+
+    def sem_rede(proxy, estrito):
+        pytest.fail("o teste tentou chamar a API do GitHub de verdade")
+
+    monkeypatch.setattr(rd.notificacao_github.captura, "criar_opener", sem_rede)
+    monkeypatch.setattr(rd.notificacao_github, "enviar_pela_rede",
+                        lambda cfg, gh: lambda metodo, caminho, corpo: chamadas.append((metodo, caminho, corpo)) or {})
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: replace(cfg, github=GITHUB))
+    return chamadas
+
+
+def _comentarios(chamadas) -> list[str]:
+    return [corpo["body"] for metodo, _, corpo in chamadas if metodo == "POST"]
+
+
+def _titulos(chamadas) -> list[str]:
+    return [corpo["title"] for metodo, _, corpo in chamadas if metodo == "PATCH"]
+
+
+def test_github_execucao_sem_falha_na_issue_da_rotina(cfg, monkeypatch, notificacoes, github):
+    Meses(monkeypatch, cadernos_de=(TERCA,))
+    rd.gravar_estado(date(2026, 11, 1))
+    assert rd.main([], hoje=TERCA) == 0
+    assert {caminho.split("/comments")[0] for _, caminho, _ in github} == {"/repos/dona/repo/issues/60"}
+    comeco, fim = _comentarios(github)
+    assert comeco.startswith("⏳ **Começou** a rotina diária") and "De 2026-11 a 2026-12, gravando na base." in comeco
+    assert fim.startswith("✅ **Terminou sem falha**")
+    assert "mês encerrado: 2026-11" in fim and "python main.py --conferir" in fim
+    assert _titulos(github)[0].startswith("Rotina diária — ⏳ em andamento desde")
+    assert _titulos(github)[-1].startswith("Rotina diária — ✅ ok em")
+
+
+def test_github_parada_num_mes_comeca_com_a_marca_de_falha(cfg, monkeypatch, notificacoes, github):
+    Meses(monkeypatch, paradas={"2026-11": "decreto da DBF reprovado no critério de leitura: Decreto 9.pdf"})
+    rd.gravar_estado(date(2026, 11, 1))
+    assert rd.main([], hoje=TERCA) == 1
+    fim = _comentarios(github)[-1]
+    assert fim.startswith("❌ **Terminou com falha**")
+    assert "PAROU: decreto da DBF reprovado" in fim and "resolva o problema de 2026-11" in fim
+    assert "❌ FALHA em" in _titulos(github)[-1]
+
+
+def test_github_erro_antes_de_rodar_vira_interrompido(cfg, monkeypatch, notificacoes, github):
+    Meses(monkeypatch)
+    rd.gravar_estado(date(2026, 12, 1))
+    (cfg.pasta_temp / "sobra.pdf").write_bytes(b"%PDF")
+    assert rd.main([], hoje=TERCA) == 2
+    fim = _comentarios(github)[-1]
+    assert fim.startswith("❌ **Interrompido**: ") and "rodada anterior" in fim
+
+
+def test_github_desligada_so_muda_o_titulo(cfg, monkeypatch, notificacoes, github):
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: replace(cfg, rotina_diaria_ativa=False, github=GITHUB))
+    assert rd.main([], hoje=TERCA) == 0
+    assert _comentarios(github) == []
+    assert _titulos(github)[0].startswith("Rotina diária — ⏸ desligada (conferido em")
+
+
+def test_github_sem_notificacao_nao_comenta(cfg, monkeypatch, notificacoes, github):
+    Meses(monkeypatch, cadernos_de=(TERCA,))
+    rd.gravar_estado(date(2026, 12, 1))
+    assert rd.main(["--sem-notificacao"], hoje=TERCA) == 0
+    assert github == [] and notificacoes == []
+
+
+def test_github_sem_a_issue_da_rotina_nao_comenta_e_avisa(cfg, monkeypatch, notificacoes, github, capsys):
+    Meses(monkeypatch, cadernos_de=(TERCA,))
+    monkeypatch.setattr(rd, "carregar_configuracao", lambda: replace(cfg, github=replace(GITHUB, issue_rotina=None)))
+    rd.gravar_estado(date(2026, 12, 1))
+    assert rd.main([], hoje=TERCA) == 0
+    assert github == []
+    saida = capsys.readouterr()
+    assert "NOTIFICACAO_GITHUB_ISSUE_ROTINA" in saida.out + saida.err and "--criar-issue --rotina" in saida.out + saida.err

@@ -73,7 +73,7 @@ def test_rodada_sem_falha_comenta_o_comeco_e_o_fim(github, monkeypatch):
     assert "Histórico: 0 de 275 mês(es) baixados" in comeco
     assert fim.startswith("✅ **Terminou sem falha**") and "2004-03: 5 caderno(s) | ok" in fim
     assert "Histórico: 3 de 275" in fim
-    assert github.titulos[0].startswith("Download automático do histórico — ⏳ baixando desde")
+    assert github.titulos[0].startswith("Download automático do histórico — ⏳ em andamento desde")
     assert github.titulos[-1].startswith("Download automático do histórico — ✅ ok em")
 
 
@@ -87,9 +87,10 @@ def test_rodada_com_falha_comeca_com_a_marca_que_o_workflow_procura(github, monk
 
 
 def test_a_marca_e_o_titulo_batem_com_o_workflow():
-    workflow = open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "aviso-download.yml"),
+    workflow = open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "aviso-de-falha.yml"),
                     encoding="utf-8").read()
-    assert f"startsWith(github.event.issue.title, '{ng.TITULO}')" in workflow
+    for assunto in ng.ASSUNTOS:
+        assert f"startsWith(github.event.issue.title, '{assunto.titulo}')" in workflow
     assert f"startsWith(github.event.comment.body, '{ng.MARCA_DE_FALHA}')" in workflow
 
 
@@ -206,3 +207,23 @@ def test_sem_token_o_comando_explica(cfg, monkeypatch, capsys):  # noqa: F811
     monkeypatch.setattr(ng, "carregar_configuracao", lambda: cfg)
     assert ng.main(["--testar"]) == 2
     assert "NOTIFICACAO_GITHUB_TOKEN" in capsys.readouterr().err
+
+
+def test_criar_issue_e_testar_da_rotina(cfg, monkeypatch, capsys):  # noqa: F811
+    chamadas = []
+
+    def enviar(metodo, caminho, corpo):
+        chamadas.append((caminho, corpo))
+        return {"number": 61, "html_url": "https://github.com/dona/repo/issues/61"}
+
+    monkeypatch.setattr(ng, "enviar_pela_rede", lambda cfg, github: enviar)
+    monkeypatch.setattr(ng, "carregar_configuracao", lambda: replace(cfg, github=GITHUB))
+    assert ng.main(["--criar-issue", "--rotina"]) == 0
+    assert chamadas[0][1]["title"] == "Rotina diária" and "rotina_diaria" in chamadas[0][1]["body"]
+    saida = capsys.readouterr().out
+    assert "NOTIFICACAO_GITHUB_ISSUE_ROTINA=61" in saida and "--testar --rotina" in saida
+    assert ng.main(["--testar", "--rotina"]) == 2  # a issue da rotina ainda não está no .env
+    monkeypatch.setattr(ng, "carregar_configuracao", lambda: replace(cfg, github=replace(GITHUB, issue_rotina=60)))
+    assert ng.main(["--testar", "--rotina"]) == 0
+    assert chamadas[-1][0] == "/repos/dona/repo/issues/60/comments"
+    assert chamadas[-1][1]["body"].startswith("❌ 🧪 **Teste da notificação** de a rotina diária")
