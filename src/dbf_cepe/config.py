@@ -62,6 +62,15 @@ class ConfiguracaoOcr:
 
 
 @dataclass(frozen=True)
+class ConfiguracaoGithub:
+    """Variáveis NOTIFICACAO_GITHUB_* do .env: onde o download automático do lote histórico
+    comenta o começo e o fim de cada rodada (ferramentas/notificacao_github.py)."""
+    repositorio: str  # dono/nome, ex.: louise-pessoa/comparacao-bases-cepe-dbf
+    token: str = field(repr=False)  # nunca vai para o log nem para a tela
+    issue: int | None = None  # None: ainda não criada (--criar-issue)
+
+
+@dataclass(frozen=True)
 class Configuracao:
     """Concentre pastas, proxy e política TLS usados pelas etapas do pipeline."""
     pasta_temp: Path  # área temporária: um ato por PDF, lido pela etapa 2
@@ -89,6 +98,8 @@ class Configuracao:
     # ROTINA_DIARIA_ATIVA: a rotina do Agendador (ferramentas/rotina_diaria.py) só roda com sim,
     # depois de o histórico estar em dia. Desligada, cada execução termina sem fazer nada.
     rotina_diaria_ativa: bool = False
+    # NOTIFICACAO_GITHUB_*: None (sem token) desliga a notificação.
+    github: ConfiguracaoGithub | None = None
 
     @property
     def cache_ocr(self) -> Path:
@@ -196,6 +207,30 @@ def validar_configuracao(cfg: Configuracao) -> None:
             "da DBF e levar o script a apagar decretos dela (o descarte é "
             "definitivo). Corrija o .env."
         )
+
+
+_REPOSITORIO_GITHUB = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+
+
+def _ler_github(valores: dict[str, str | None]) -> ConfiguracaoGithub | None:
+    """Sem NOTIFICACAO_GITHUB_TOKEN, a notificação fica desligada (as outras duas são ignoradas)."""
+    token = (valores.get("NOTIFICACAO_GITHUB_TOKEN") or "").strip()
+    if not token:
+        return None
+    repositorio = (valores.get("NOTIFICACAO_GITHUB_REPOSITORIO") or "").strip()
+    if not _REPOSITORIO_GITHUB.match(repositorio) or repositorio.endswith((".", "/")):
+        raise ErroConfiguracao(
+            f"NOTIFICACAO_GITHUB_REPOSITORIO={repositorio!r} é inválido. Use dono/nome "
+            "(ex.: louise-pessoa/comparacao-bases-cepe-dbf), ou apague NOTIFICACAO_GITHUB_TOKEN para "
+            "desligar a notificação."
+        )
+    bruto = (valores.get("NOTIFICACAO_GITHUB_ISSUE") or "").strip().lstrip("#")
+    if bruto and not (bruto.isdigit() and int(bruto) > 0):
+        raise ErroConfiguracao(
+            f"NOTIFICACAO_GITHUB_ISSUE={bruto!r} é inválido. Use o número da issue (ex.: 52), ou deixe em "
+            "branco e crie a issue com python -m ferramentas.notificacao_github --criar-issue."
+        )
+    return ConfiguracaoGithub(repositorio=repositorio, token=token, issue=int(bruto) if bruto else None)
 
 
 def _ler_proxy(valor: str) -> str | None:
@@ -350,6 +385,7 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
         proxy_https=_ler_proxy(valores.get("HTTPS_PROXY") or ""),
         ssl_estrito=_ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True),
         rotina_diaria_ativa=_ler_booleano("ROTINA_DIARIA_ATIVA", valores.get("ROTINA_DIARIA_ATIVA") or "", False),
+        github=_ler_github(valores),
         proxy_do_ambiente=(
             _sem_credenciais(do_ambiente)
             if do_ambiente and do_arquivo and do_ambiente.casefold() != do_arquivo.casefold()

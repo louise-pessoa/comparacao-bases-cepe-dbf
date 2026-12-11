@@ -28,6 +28,9 @@ def sem_variaveis_do_projeto(monkeypatch):
         "HTTPS_PROXY",
         "https_proxy",
         "SSL_ESTRITO",
+        "NOTIFICACAO_GITHUB_TOKEN",
+        "NOTIFICACAO_GITHUB_REPOSITORIO",
+        "NOTIFICACAO_GITHUB_ISSUE",
     ):
         monkeypatch.delenv(variavel, raising=False)
 
@@ -390,3 +393,37 @@ def test_rotina_diaria_ligada_no_env(tmp_path, monkeypatch, valor, esperado):
     env = tmp_path / ".env"
     env.write_text(f"ROTINA_DIARIA_ATIVA={valor}\n", encoding="utf-8")
     assert carregar_configuracao(env).rotina_diaria_ativa is esperado
+
+
+def test_notificacao_github_desligada_sem_token(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=7\n", encoding="utf-8")
+    assert carregar_configuracao(env).github is None
+
+
+def test_notificacao_github_ligada(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=github_pat_segredo\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo-x\n"
+                   "NOTIFICACAO_GITHUB_ISSUE=#52\n", encoding="utf-8")
+    cfg = carregar_configuracao(env)
+    assert (cfg.github.repositorio, cfg.github.issue, cfg.github.token) == ("dona/repo-x", 52, "github_pat_segredo")
+    assert "segredo" not in repr(cfg)  # o token nunca aparece num log da configuração
+
+
+def test_notificacao_github_sem_issue_ainda(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\n", encoding="utf-8")
+    assert carregar_configuracao(env).github.issue is None
+
+
+@pytest.mark.parametrize(("linhas", "trecho"), [
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=\n", "NOTIFICACAO_GITHUB_REPOSITORIO"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=https://github.com/dona/repo\n", "dono/nome"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=abc\n", "NOTIFICACAO_GITHUB_ISSUE"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=0\n", "--criar-issue"),
+])
+def test_notificacao_github_invalida(tmp_path, linhas, trecho):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\n" + linhas, encoding="utf-8")
+    with pytest.raises(ErroConfiguracao, match=trecho):
+        carregar_configuracao(env)
