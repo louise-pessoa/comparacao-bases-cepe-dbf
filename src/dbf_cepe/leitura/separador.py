@@ -58,12 +58,7 @@ import pymupdf
 
 from dbf_cepe.regras import especies as _regras_especies
 from dbf_cepe.regras.especies import Especie
-from dbf_cepe.regras.regras_atos import (  # uma fonte só
-    NAO_E_CABECALHO_DE_TABELA,
-    NOMES_DE_MARCADOR,
-    limpar_ligaduras,
-    limpar_texto,
-)
+from dbf_cepe.regras.regras_atos import NOMES_DE_MARCADOR, limpar_ligaduras, limpar_texto  # uma fonte só
 from dbf_cepe.regras.regras_atos import identificar as identificar_atos
 from dbf_cepe.leitura.reader import _ilegivel, _pagina_digitalizada
 
@@ -279,7 +274,7 @@ def _regex_marcadores(especies: tuple[Especie, ...]) -> re.Pattern[str]:
     # A lista fixa mora em regras_atos.py (uma fonte só); somam-se as espécies pedidas.
     nomes = set(NOMES_DE_MARCADOR) | {e.nome.upper() for e in especies}
     alternativas = "|".join(re.escape(n) for n in sorted(nomes, key=len, reverse=True))
-    return re.compile(rf"(?m)^[ \t]*(?:{alternativas})\b{NAO_E_CABECALHO_DE_TABELA}")
+    return re.compile(rf"(?m)^[ \t]*(?:{alternativas})\b")
 
 
 # Uma linha da página com a posição: (texto, caixa da linha, caixa do bloco, nº do bloco).
@@ -415,119 +410,14 @@ def _sem_topo(linhas: list[str]) -> list[str]:
     return [linha for i, linha in enumerate(linhas) if i not in topo]
 
 
-# Leitura por coluna (nível 3 da leitura em cascata, leitura/cascata.py). A página é lida por
-# cortes sucessivos (`_ordem_visual`):
-#   1. as colunas: faixas horizontais ocupadas por blocos de texto (a união das larguras deles,
-#      com `_FOLGA_ENTRE_COLUNAS` de tolerância) que nenhum bloco atravessa; cada uma é lida
-#      inteira, da esquerda para a direita, e cortada de novo por dentro;
-#   2. sem coluna livre, a ponte: a região é cortada na altura em que uma parte (acima ou abaixo)
-#      se divide em colunas livres e a outra começa (ou termina) com um bloco por cima do vão
-#      entre elas (título, cabeçalho da página, portaria que ocupa duas colunas, ou um bloco
-#      pequeno na emenda), desde que a linha do corte não atravesse nenhum bloco; as duas partes
-#      são lidas de cima para baixo e cortadas de novo por dentro. Um vão que por acaso coincide
-#      no meio das colunas não corta nada: o primeiro bloco depois dele não atravessa a emenda;
-#   3. sem corte possível, a leitura antiga (`_ordem_por_trechos`): o bloco mais largo que
-#      `_LARGURA_QUE_ATRAVESSA` da página divide a região em trechos, e cada trecho é lido coluna
-#      a coluna, de cima para baixo.
-# A ementa recuada dentro da coluna continua na coluna dela. O corte das pontes veio do caderno
-# de 17/04/2012, página 12: um bloco "SAÚDE" na emenda das duas colunas da esquerda e uma portaria
-# que ocupa as duas, mais abaixo, fundiam as colunas numa só, e a leitura por coluna intercalava a
-# tabela do Edital de Intimação 15/2012 no Edital de Credenciamento PRODEAUTO DBM 006/2012.
+# Leitura por coluna (nível 3 da leitura em cascata, leitura/cascata.py). Um bloco de texto
+# mais largo que esta fração da página atravessa as colunas (título, tabela larga) e divide
+# a página em trechos; dentro de cada trecho, as colunas são as faixas horizontais ocupadas
+# por blocos (a união das larguras deles, com `_FOLGA_ENTRE_COLUNAS` de tolerância), e os
+# blocos são lidos coluna a coluna, de cima para baixo. A ementa recuada dentro da coluna
+# continua na coluna dela.
 _LARGURA_QUE_ATRAVESSA = 0.6
 _FOLGA_ENTRE_COLUNAS = 2.0
-_FOLGA_DO_CORTE = 1.0
-
-_Caixa = tuple[float, float, float, float]
-_Bloco = tuple[_Caixa, list[str]]
-
-
-def _colunas_livres(blocos: list[_Bloco]) -> list[list[_Bloco]]:
-    """Os blocos agrupados nas faixas horizontais que nenhum bloco atravessa, da esquerda
-    para a direita."""
-    faixas: list[tuple[float, list[_Bloco]]] = []
-    for bloco in sorted(blocos, key=lambda b: (b[0][0], b[0][2])):
-        if faixas and bloco[0][0] <= faixas[-1][0] + _FOLGA_ENTRE_COLUNAS:
-            faixas[-1] = (max(faixas[-1][0], bloco[0][2]), faixas[-1][1] + [bloco])
-        else:
-            faixas.append((bloco[0][2], [bloco]))
-    return [grupo for _, grupo in faixas]
-
-
-def _atravessa_a_emenda(caixa: _Caixa, colunas: list[list[_Bloco]]) -> bool:
-    """O bloco passa por cima do vão entre duas colunas vizinhas."""
-    for esquerda, direita in zip(colunas, colunas[1:]):
-        fim_da_esquerda = max(b[0][2] for b in esquerda)
-        inicio_da_direita = min(b[0][0] for b in direita)
-        if caixa[0] < fim_da_esquerda and caixa[2] > inicio_da_direita:
-            return True
-    return False
-
-
-def _corte_na_ponte(blocos: list[_Bloco]) -> float | None:
-    """A altura em que a região se divide numa parte com colunas livres e outra que começa (ou
-    termina) com um bloco por cima do vão entre elas; None se não houver. A linha do corte não
-    atravessa nenhum bloco."""
-    for y in sorted({b[0][1] for b in blocos} | {b[0][3] for b in blocos}):
-        if any(b[0][1] < y - _FOLGA_DO_CORTE and b[0][3] > y + _FOLGA_DO_CORTE for b in blocos):
-            continue
-        acima = [b for b in blocos if b[0][3] <= y + _FOLGA_DO_CORTE]
-        abaixo = [b for b in blocos if b[0][3] > y + _FOLGA_DO_CORTE]
-        if not acima or not abaixo:
-            continue
-        colunas = _colunas_livres(acima)
-        if len(colunas) > 1:
-            topo = min(b[0][1] for b in abaixo)
-            if any(b[0][1] <= topo + _FOLGA_DO_CORTE and _atravessa_a_emenda(b[0], colunas) for b in abaixo):
-                return y
-        colunas = _colunas_livres(abaixo)
-        if len(colunas) > 1:
-            base = max(b[0][3] for b in acima)
-            if any(b[0][3] >= base - _FOLGA_DO_CORTE and _atravessa_a_emenda(b[0], colunas) for b in acima):
-                return y
-    return None
-
-
-def _ordem_por_trechos(blocos: list[_Bloco], limite: float) -> list[_Bloco]:
-    """A leitura antiga: o bloco mais largo que `limite` divide a região em trechos; dentro de
-    cada trecho, as colunas são as faixas ocupadas pelos blocos, lidas de cima para baixo."""
-    largos = sorted((b for b in blocos if b[0][2] - b[0][0] > limite), key=lambda b: b[0][1])
-    estreitos = [b for b in blocos if b[0][2] - b[0][0] <= limite]
-    cortes = [b[0][1] for b in largos]
-    trechos: dict[int, list[_Bloco]] = {}
-    for bloco in estreitos:
-        trechos.setdefault(sum(1 for c in cortes if c <= bloco[0][1]), []).append(bloco)
-    ordem: list[_Bloco] = []
-    for k in range(len(largos) + 1):
-        if k:
-            ordem.append(largos[k - 1])
-        do_trecho = trechos.get(k, [])
-        colunas: list[list[float]] = []
-        for x0, x1 in sorted((b[0][0], b[0][2]) for b in do_trecho):
-            if colunas and x0 <= colunas[-1][1] + _FOLGA_ENTRE_COLUNAS:
-                colunas[-1][1] = max(colunas[-1][1], x1)
-            else:
-                colunas.append([x0, x1])
-
-        def coluna(bloco: _Bloco, colunas: list[list[float]] = colunas) -> int:
-            return next(i for i, (x0, x1) in enumerate(colunas) if x0 - _FOLGA_ENTRE_COLUNAS <= bloco[0][0] <= x1)
-
-        ordem += sorted(do_trecho, key=lambda b: (coluna(b), b[0][1]))
-    return ordem
-
-
-def _ordem_visual(blocos: list[_Bloco], limite: float) -> list[_Bloco]:
-    """Os blocos na ordem de leitura (ver o comentário de `_LARGURA_QUE_ATRAVESSA`)."""
-    if len(blocos) <= 1:
-        return blocos
-    colunas = _colunas_livres(blocos)
-    if len(colunas) > 1:
-        return [b for coluna in colunas for b in _ordem_visual(coluna, limite)]
-    corte = _corte_na_ponte(blocos)
-    if corte is not None:
-        acima = [b for b in blocos if b[0][3] <= corte + _FOLGA_DO_CORTE]
-        abaixo = [b for b in blocos if b[0][3] > corte + _FOLGA_DO_CORTE]
-        return _ordem_visual(acima, limite) + _ordem_visual(abaixo, limite)
-    return _ordem_por_trechos(blocos, limite)
 
 
 def linhas_por_coluna(pagina: pymupdf.Page) -> list[str] | None:
@@ -542,12 +432,34 @@ def linhas_por_coluna(pagina: pymupdf.Page) -> list[str] | None:
     quadro = (
         _quadro_do_expediente(itens) if any(MARCAS_DO_EXPEDIENTE["cepe"].match(t) for t in texto) else None
     )
-    blocos: dict[int, _Bloco] = {}
+    blocos: dict[int, tuple[tuple[float, float, float, float], list[str]]] = {}
     for linha, caixa_da_linha, caixa_do_bloco, numero in itens:
         if quadro is not None and _dentro(caixa_da_linha, quadro):
             continue
         blocos.setdefault(numero, (caixa_do_bloco, []))[1].append(linha)
-    ordem = _ordem_visual(list(blocos.values()), _LARGURA_QUE_ATRAVESSA * pagina.rect.width)
+    limite = _LARGURA_QUE_ATRAVESSA * pagina.rect.width
+    largos = sorted((b for b in blocos.values() if b[0][2] - b[0][0] > limite), key=lambda b: b[0][1])
+    estreitos = [b for b in blocos.values() if b[0][2] - b[0][0] <= limite]
+    cortes = [b[0][1] for b in largos]
+    trechos: dict[int, list] = {}
+    for bloco in estreitos:
+        trechos.setdefault(sum(1 for c in cortes if c <= bloco[0][1]), []).append(bloco)
+    ordem = []
+    for k in range(len(largos) + 1):
+        if k:
+            ordem.append(largos[k - 1])
+        do_trecho = trechos.get(k, [])
+        colunas: list[list[float]] = []
+        for x0, x1 in sorted((b[0][0], b[0][2]) for b in do_trecho):
+            if colunas and x0 <= colunas[-1][1] + _FOLGA_ENTRE_COLUNAS:
+                colunas[-1][1] = max(colunas[-1][1], x1)
+            else:
+                colunas.append([x0, x1])
+
+        def coluna(bloco, colunas=colunas) -> int:
+            return next(i for i, (x0, x1) in enumerate(colunas) if x0 - _FOLGA_ENTRE_COLUNAS <= bloco[0][0] <= x1)
+
+        ordem += sorted(do_trecho, key=lambda b: (coluna(b), b[0][1]))
     return _sem_topo([linha for _, linhas in ordem for linha in linhas])
 
 
