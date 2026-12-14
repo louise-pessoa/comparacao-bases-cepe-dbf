@@ -92,6 +92,7 @@ import logging
 import os
 import re
 import sys
+import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -698,9 +699,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     todos = [Mes(inicio) for inicio in lista]
     feitos: list[Mes] = []
+    duracao_do_download: float | None = None
     try:
         if not args.so_processar:
+            inicio_do_download = time.perf_counter()
             _baixar_todos(cfg, todos)
+            duracao_do_download = time.perf_counter() - inicio_do_download
         if args.so_baixar:
             return 1 if any(m.problema_no_download for m in todos) else 0
         if impedimento:
@@ -720,7 +724,7 @@ def main(argv: list[str] | None = None) -> int:
                 log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, args.executar))
                 if mes.parada:
                     break
-            _resumo_final(feitos, args.executar, args.manter_cadernos)
+            _resumo_final(feitos, args.executar, args.manter_cadernos, duracao_do_download)
     except (ErroRegistro, ErroConfiguracao, captura.ErroCaptura, limpeza_dos_cadernos.ErroLimpeza) as erro:
         saida.erro_fatal(log, str(erro))
         return 2
@@ -894,10 +898,29 @@ def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
                  "ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-processar [--executar]")
 
 
-def _resumo_final(feitos: list[Mes], executado: bool, manter_cadernos: bool) -> None:
+def duracao_legivel(segundos: float) -> str:
+    """"45 s", "12 min 05 s", "2 h 03 min"."""
+    total = round(segundos)
+    horas, resto = divmod(total, 3600)
+    minutos, segs = divmod(resto, 60)
+    if horas:
+        return f"{horas} h {minutos:02d} min"
+    return f"{minutos} min {segs:02d} s" if minutos else f"{segs} s"
+
+
+def _resumo_final(
+    feitos: list[Mes], executado: bool, manter_cadernos: bool, duracao_do_download: float | None = None,
+) -> None:
     saida.fechar(log, "RESUMO DO LOTE HISTÓRICO")
     for mes in feitos:
         log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, executado))
+    if duracao_do_download is not None:
+        # A "Duração" do fim é só a do processamento; o download (com o OCR dos meses do acervo,
+        # que roda nessa fase) teve a rodada dele, acima.
+        saida.linha_em_branco(log)
+        com_acervo = any(m.fonte == FONTE_ACERVO for m in feitos)
+        log.info("Tempo do download%s: %s (ver RESUMO DO DOWNLOAD, acima). A duração abaixo é só a do processamento.",
+                 " e do OCR do acervo" if com_acervo else "", duracao_legivel(duracao_do_download))
     conferir = sum((m.resumo_gravacao.situacoes["CONFERIR DUPLICATA"] if m.resumo_gravacao else 0) for m in feitos)
     if conferir and executado:
         saida.linha_em_branco(log)

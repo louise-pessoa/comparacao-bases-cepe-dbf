@@ -9,7 +9,7 @@ import re
 import pytest
 
 from acervo_sdoe import (
-    Acervo, Caderno, ErroAcervo, _mes, cadernos_do_dia, campos_do_formulario, decretos_no_texto, dias_do_mes,
+    Acervo, Caderno, ErroAcervo, _mes, caderno_pedido, cadernos_do_dia, campos_do_formulario, decretos_no_texto, dias_do_mes,
     imagem_confere, imagem_da_resposta, processar_mes,
 )
 
@@ -55,6 +55,62 @@ def test_cadernos_do_dia():
     assert cadernos[2].nome == "PODER JUDICIÁRIO" and (cadernos[2].primeira, cadernos[2].ultima) == (2009, 2106)
     assert cadernos[-1].ultima is None  # o último do dia: o fim não aparece nos marcadores
     assert cadernos[0].nome_de_arquivo == "PoderExecutivo"
+
+
+def test_cadernos_do_dia_com_edicao_de_dois_dias():
+    # 07/01/1999: o caderno do município traz "1999/01/06_07" (a edição dos dias 6 e 7).
+    marcadores = MARCADORES.replace("1999/11/30;XI-59;LEG. MUN.", "1999/11/29_30;XXIX-02;MUNIC&#205;PIO PMR")
+    data, cadernos = cadernos_do_dia(marcadores)
+    assert data == "1999/11/30" and len(cadernos) == 4
+    assert cadernos[-1] == Caderno("MUNICÍPIO PMR", "XXIX-02", 2107, None)
+    # Só a edição de dois dias no dia: a data é o dia da pasta.
+    so_ela = MARCADORES.replace("1999/11/30;LXXVI-223", "1999/11/29_30;LXXVI-223")
+    assert cadernos_do_dia(so_ela)[0] == "1999/11/30"
+    # 01/06/1999: "1999/06/01_", sem o segundo dia.
+    sublinhado = MARCADORES.replace("1999/11/30;XI-59", "1999/11/30_;XI-59")
+    assert cadernos_do_dia(sublinhado)[1][-1].nome == "LEG. MUN."
+
+
+def test_edicao_com_ponto_e_virgula_a_mais():
+    # 13/08/1999: "1999/08/13;LXXVI;151;PODER EXECUTIVO".
+    data, cadernos = cadernos_do_dia(MARCADORES.replace("1999/11/30;LXXVI-223;PODER EXECUTIVO",
+                                                        "1999/11/30;LXXVI;223;PODER EXECUTIVO"))
+    assert cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVI;223", 1969, 2000)
+
+
+@pytest.mark.parametrize("nome", ["PODER EXECUTIVO", "Poder Executivo", "PODER EXCUTIVO", "P0DER EXECUTIVO",
+                                  "PODER  EXECUTIVO."])
+def test_caderno_pedido_tolera_erro_de_digitacao(nome):
+    cadernos = [Caderno(nome, "LXXVI-1", 1, 10), Caderno("PODER LEGISLATIVO", "LXXVI-1", 11, 12),
+                Caderno("PODER JUDICIARIO", "LXXVI-1", 13, None)]
+    escolhido = caderno_pedido(cadernos, "PODER EXECUTIVO")
+    assert (escolhido.primeira, escolhido.nome, escolhido.nome_de_arquivo) == (1, "PODER EXECUTIVO", "PoderExecutivo")
+    assert caderno_pedido(cadernos, "PODER JUDICIÁRIO").primeira == 13
+
+
+def test_caderno_pedido_nao_confunde_os_cadernos():
+    cadernos = [Caderno("PODER LEGISLATIVO", "x", 1, 2), Caderno("PODER JUDICIÁRIO", "x", 3, None)]
+    assert caderno_pedido(cadernos, "PODER EXECUTIVO") is None
+    # Dois parecidos (nenhum igual): nenhum é escolhido.
+    dois = [Caderno("PODER EXCUTIVO", "x", 1, 2), Caderno("PODER EXECUTIVOS", "x", 3, None)]
+    assert caderno_pedido(dois, "PODER EXECUTIVO") is None
+
+
+def test_data_dd_mm_aa_e_virgula_antes_do_caderno():
+    # Setembro de 2001: "04/09/01;LXXVIII-167;PODER EXECUTIVO"; 22/02/2003: "LXXX-39,PODER EXECUTIVO".
+    marcadores = (MARCADORES.replace("1999/11/30;", "30/11/99;")
+                  .replace("30/11/99;LXXVI-223;PODER EXECUTIVO", "30/11/99;LXXVI-223,PODER EXECUTIVO"))
+    data, cadernos = cadernos_do_dia(marcadores)
+    assert data == "1999/11/30" and cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVI-223", 1969, 2000)
+    assert cadernos_do_dia(MARCADORES.replace("1999/11/30;", "04/09/01;"))[0] == "2001/09/04"
+
+
+def test_linha_fora_do_formato_nao_desalinha_os_cadernos():
+    data, cadernos = cadernos_do_dia(MARCADORES.replace("1999/11/30;XI-59;LEG. MUN.", "SUPLEMENTO"))
+    assert data == "1999/11/30" and [c.nome for c in cadernos][-1] == "SUPLEMENTO"
+    assert cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVI-223", 1969, 2000)
+    with pytest.raises(ErroAcervo, match="nenhum|legíveis"):
+        cadernos_do_dia(MARCADORES.replace("1999/11/30;", "x;"))
 
 
 def test_cadernos_do_dia_ilegiveis():
@@ -293,3 +349,44 @@ def test_erro_do_servidor_do_acervo_diz_que_e_do_site(monkeypatch):
     monkeypatch.setattr(acervo._opener, "open", abrir)
     with pytest.raises(ErroAcervo, match=r"erro HTTP 500: The current identity .* não do lote: tente mais tarde"):
         acervo.dias("1999-11")
+
+
+class AcervoComCadernoUnico(AcervoDoMes):
+    """O dia 29 só tem o Poder Executivo (como em 15/06/2001): o fim vem do dia 30."""
+
+    def cadernos(self, mes, dia):
+        if dia == 29:
+            return "1999/11/29", [Caderno("PODER EXECUTIVO", "LXXVI", 1966, None)]
+        return super().cadernos(mes, dia)
+
+
+def test_ultimo_caderno_do_dia_termina_antes_do_dia_seguinte(tmp_path):
+    resultado = processar_mes(AcervoComCadernoUnico(), "1999-11", tmp_path, ocr=False)
+    assert resultado.dias == ["1999/11/29", "1999/11/30"] and not resultado.avisos
+    assert sorted(p.name for p in (tmp_path / "19991129_PoderExecutivo").iterdir()) == ["p1966.jpg", "p1967.jpg",
+                                                                                       "p1968.jpg"]
+
+
+def test_ultimo_caderno_no_ultimo_dia_do_mes_e_pulado(tmp_path):
+    class SoNoDia30(AcervoDoMes):
+        def cadernos(self, mes, dia):
+            return "1999/11/30", [Caderno("PODER EXECUTIVO", "LXXVI", 1969, None)]
+
+    resultado = processar_mes(SoNoDia30(), "1999-11", tmp_path, dias=[30], ocr=False)
+    assert resultado.dias == [] and "último caderno do dia" in resultado.avisos[0]
+
+
+def test_resposta_sem_marcadores_e_pedida_de_novo(monkeypatch):
+    acervo, respostas = Acervo(pausa=0), [ErroAcervo("marcadores do dia ilegíveis (0 linhas, 0 legíveis, 0 páginas)")]
+
+    def cadernos(mes, dia):
+        if respostas:
+            raise respostas.pop()
+        return "1999/11/30", [Caderno("PODER EXECUTIVO", "x", 1, None)]
+
+    monkeypatch.setattr(acervo, "_cadernos", cadernos)
+    assert acervo.cadernos("1999-11", 30)[0] == "1999/11/30"
+    # Outro erro de marcador (o formato) não é pedido de novo.
+    respostas.append(ErroAcervo("marcadores do dia ilegíveis (4 linhas, 0 legíveis, 4 páginas)"))
+    with pytest.raises(ErroAcervo):
+        acervo.cadernos("1999-11", 30)

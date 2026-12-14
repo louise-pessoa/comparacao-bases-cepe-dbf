@@ -554,6 +554,21 @@ def test_falha_no_acervo_nao_impede_o_download_do_mes_seguinte(cfg, monkeypatch,
     assert "PAROU: acervo digitalizado: HTTP Error 500" in saida
 
 
+@pytest.mark.parametrize(("segundos", "texto"), [(4.6, "5 s"), (725, "12 min 05 s"), (7380, "2 h 03 min")])
+def test_duracao_legivel(segundos, texto):
+    assert lh.duracao_legivel(segundos) == texto
+
+
+def test_resumo_final_mostra_o_tempo_do_download(cfg, monkeypatch, capsys):
+    Roteiro(monkeypatch)
+    AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2003-12", "--ate", "2004-01"]) == 0
+    saida = capsys.readouterr().out
+    assert "Tempo do download e do OCR do acervo:" in saida
+    assert saida.index("Tempo do download") > saida.index("RESUMO DO LOTE HISTÓRICO")
+
+
 # ----------------------------------------------------------------------------
 # Mês até um dia (rotina diária)
 # ----------------------------------------------------------------------------
