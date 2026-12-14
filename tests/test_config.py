@@ -11,6 +11,7 @@ from dbf_cepe.config import (
     Configuracao,
     ErroConfiguracao,
     carregar_configuracao,
+    configuracao_para_avisar,
     validar_configuracao,
 )
 
@@ -417,6 +418,28 @@ def test_notificacao_github_sem_issue_ainda(tmp_path):
     env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\n", encoding="utf-8")
     assert carregar_configuracao(env).github.issue is None
     assert carregar_configuracao(env).github.issue_rotina is None
+
+
+def test_configuracao_para_avisar_le_o_token_mesmo_com_o_resto_invalido(tmp_path):
+    """O .env recusado pelo carregar_configuracao ainda serve para avisar da recusa no GitHub."""
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=52\n"
+                   f"PASTA_TEMP={tmp_path}\nPASTA_CADERNOS={tmp_path}\nOCR_DPI=abc\nHTTPS_PROXY=http://10.0.0.1:9000\n"
+                   f"PASTA_LOGS={tmp_path / 'meus logs'}\n", encoding="utf-8")
+    with pytest.raises(ErroConfiguracao):
+        carregar_configuracao(env)
+    cfg = configuracao_para_avisar(env)
+    assert (cfg.github.repositorio, cfg.github.issue) == ("dona/repo", 52)
+    assert cfg.proxy_https == "http://10.0.0.1:9000" and cfg.pasta_logs == tmp_path / "meus logs"
+
+
+def test_configuracao_para_avisar_usa_o_padrao_no_que_esta_invalido(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=nao vale\nHTTPS_PROXY=ftp://x\n"
+                   "SSL_ESTRITO=talvez\n", encoding="utf-8")
+    cfg = configuracao_para_avisar(env)
+    assert cfg.github is None and cfg.proxy_https is None and cfg.ssl_estrito is True
+    assert cfg.pasta_logs == RAIZ / "logs"
 
 
 @pytest.mark.parametrize(("linhas", "trecho"), [

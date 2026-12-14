@@ -319,6 +319,21 @@ def test_github_erro_antes_de_rodar_vira_interrompido(cfg, monkeypatch, notifica
     assert fim.startswith("❌ **Interrompido**: ") and "rodada anterior" in fim
 
 
+def test_github_env_recusado_vira_nao_comecou(cfg, monkeypatch, notificacoes, github):
+    """carregar_configuracao recusou o .env: o token ainda é lido, e a falha chega na issue."""
+    def recusa():
+        raise rd.ErroConfiguracao("SSL_ESTRITO='talvez' é inválido")
+
+    monkeypatch.setattr(rd, "carregar_configuracao", recusa)
+    monkeypatch.setattr(rd, "configuracao_para_avisar", lambda: replace(cfg, github=GITHUB))
+    assert rd.main([], hoje=TERCA) == 2
+    assert _comentarios(github) == [_comentarios(github)[0]]
+    assert _comentarios(github)[0].startswith("❌ **Não começou**: .env com problema: SSL_ESTRITO=")
+    assert "❌ NÃO COMEÇOU em" in _titulos(github)[-1]
+    assert "SSL_ESTRITO" in notificacoes[0][1]
+    assert "| ERRO" in (cfg.pasta_logs / rd.NOME_RESUMO).read_text(encoding="utf-8")
+
+
 def test_github_desligada_so_muda_o_titulo(cfg, monkeypatch, notificacoes, github):
     monkeypatch.setattr(rd, "carregar_configuracao", lambda: replace(cfg, rotina_diaria_ativa=False, github=GITHUB))
     assert rd.main([], hoje=TERCA) == 0

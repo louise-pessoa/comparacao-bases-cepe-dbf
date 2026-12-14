@@ -128,7 +128,42 @@ def test_erro_antes_de_comecar_tambem_notifica(github, monkeypatch):
     lh.PASTA_HISTORICO.mkdir(parents=True)
     (lh.PASTA_HISTORICO / fila.NOME_ESTADO).write_text("{", encoding="utf-8")
     assert lh.main(["--automatico"]) == 2
-    assert github.comentarios[-1].startswith("❌ **Interrompido**") and "não pôde ser lido" in github.comentarios[-1]
+    assert github.comentarios == [github.comentarios[-1]]  # sem o "Começou"
+    assert github.comentarios[-1].startswith("❌ **Não começou**") and "não pôde ser lido" in github.comentarios[-1]
+    assert "❌ NÃO COMEÇOU em" in github.titulos[-1]
+
+
+def test_env_recusado_tambem_notifica(github, cfg, monkeypatch, capsys):  # noqa: F811
+    """carregar_configuracao recusou o .env (uma pasta inválida, por exemplo): o token ainda é lido."""
+    def recusa():
+        raise lh.ErroConfiguracao("PASTA_DBF='G:\\base' é um caminho do Windows")
+
+    monkeypatch.setattr(lh, "carregar_configuracao", recusa)
+    minima = replace(cfg, github=GITHUB)
+    monkeypatch.setattr(lh, "configuracao_para_avisar", lambda: minima)
+    monkeypatch.setattr(ng, "configuracao_para_avisar", lambda: minima)
+    assert lh.main(["--automatico"]) == 2
+    assert len(github.comentarios) == 1
+    assert github.comentarios[0].startswith("❌ **Não começou**: .env com problema: PASTA_DBF=")
+    assert "caminho do Windows" in capsys.readouterr().err
+
+
+def test_pastas_no_formato_antigo_tambem_notificam(github, monkeypatch):
+    Roteiro(monkeypatch)
+    (lh.PASTA_HISTORICO / "2004-01").mkdir(parents=True)
+    assert lh.main(["--automatico"]) == 2
+    assert github.comentarios[-1].startswith("❌ **Não começou**") and "--reorganizar" in github.comentarios[-1]
+
+
+def test_outra_rodada_em_andamento_so_atualiza_o_titulo(github, monkeypatch):
+    """Sem comentário (não é falha), mas com a hora no título: o vigia vê que o PC está rodando."""
+    Roteiro(monkeypatch)
+    with fila.Trava(lh.PASTA_HISTORICO) as livre:
+        assert livre
+        assert lh.main(["--automatico", "--de", "2004-01"]) == 0
+    assert github.comentarios == []
+    assert github.titulos[-1].startswith("Download automático do histórico — ⏳ outra rodada ainda em andamento "
+                                         "(conferido em ")
 
 
 def test_desligada_nao_chama_o_github(cfg, monkeypatch):  # noqa: F811
