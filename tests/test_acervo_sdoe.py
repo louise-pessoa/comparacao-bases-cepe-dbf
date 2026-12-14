@@ -57,6 +57,28 @@ def test_cadernos_do_dia():
     assert cadernos[0].nome_de_arquivo == "PoderExecutivo"
 
 
+def test_cadernos_do_dia_com_edicao_de_dois_dias():
+    # 07/01/1999: o caderno do município traz "1999/01/06_07" (a edição dos dias 6 e 7).
+    marcadores = MARCADORES.replace("1999/11/30;XI-59;LEG. MUN.", "1999/11/29_30;XXIX-02;MUNIC&#205;PIO PMR")
+    data, cadernos = cadernos_do_dia(marcadores)
+    assert data == "1999/11/30" and len(cadernos) == 4
+    assert cadernos[-1] == Caderno("MUNICÍPIO PMR", "XXIX-02", 2107, None)
+    # Só a edição de dois dias no dia: a data é o dia da pasta.
+    so_ela = MARCADORES.replace("1999/11/30;LXXVI-223", "1999/11/29_30;LXXVI-223")
+    assert cadernos_do_dia(so_ela)[0] == "1999/11/30"
+    # 01/06/1999: "1999/06/01_", sem o segundo dia.
+    sublinhado = MARCADORES.replace("1999/11/30;XI-59", "1999/11/30_;XI-59")
+    assert cadernos_do_dia(sublinhado)[1][-1].nome == "LEG. MUN."
+
+
+def test_linha_fora_do_formato_nao_desalinha_os_cadernos():
+    data, cadernos = cadernos_do_dia(MARCADORES.replace("1999/11/30;XI-59;LEG. MUN.", "SUPLEMENTO"))
+    assert data == "1999/11/30" and [c.nome for c in cadernos][-1] == "SUPLEMENTO"
+    assert cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVI-223", 1969, 2000)
+    with pytest.raises(ErroAcervo, match="nenhum|legíveis"):
+        cadernos_do_dia(MARCADORES.replace("1999/11/30;", "x;"))
+
+
 def test_cadernos_do_dia_ilegiveis():
     with pytest.raises(ErroAcervo):
         cadernos_do_dia(MARCADORES.replace('"PagFis":"2107"', ""))

@@ -99,7 +99,10 @@ _PAGINA_ATUAL = re.compile(r'id="hPagFis" value="(\d+)"')
 _INICIOS = re.compile(r'"_clientKeyValues":\{(.*?)\}\}', re.DOTALL)
 _PAGFIS = re.compile(r'"PagFis":"(\d+)"')
 _LINHA_DO_GRID = re.compile(r'<tr[^>]*class="rg(?:Alt)?Row[^"]*"[^>]*>(.*?)</tr>', re.DOTALL)
-_MARCADOR = re.compile(r"(\d{4})/(\d{2})/(\d{2});([^;]*);(.+)")
+# "AAAA/MM/DD;edição;caderno". O campo do dia varia no caderno do município: "06_07" (a edição dos
+# dias 6 e 7, na pasta do dia 07/01/1999) e "01_" (01/06/1999). Vale o último dia escrito.
+_MARCADOR = re.compile(r"(\d{4})/(\d{2})/([\d_]*\d{2}[\d_]*);([^;]*);(.+)")
+_DIA_DO_MARCADOR = re.compile(r"\d{2}")
 _IMAGEM = re.compile(r"cache/\d+/I(\d+)-[0-9A-Z]-\d-(\d+)-(\d+)-(\d+)-(\d+)\.JPG")
 
 
@@ -136,15 +139,21 @@ def dias_do_mes(pagina: str) -> list[int]:
 def cadernos_do_dia(resposta: str) -> tuple[str, list[Caderno]]:
     """A data ("1999/11/30") e os cadernos do dia, dos marcadores da resposta."""
     linhas = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", x)).split()) for x in _LINHA_DO_GRID.findall(resposta)]
-    marcadores = [m for m in (_MARCADOR.fullmatch(linha) for linha in linhas) if m]
+    marcadores = [_MARCADOR.fullmatch(linha) for linha in linhas]
+    legiveis = [m for m in marcadores if m]
     bloco = _INICIOS.search(resposta)
     inicios = [int(p) for p in _PAGFIS.findall(bloco.group(1))] if bloco else []
-    if not marcadores or len(marcadores) != len(inicios):
-        raise ErroAcervo(f"marcadores do dia ilegíveis ({len(marcadores)} linhas, {len(inicios)} páginas)")
-    data = "/".join(marcadores[0].group(1, 2, 3))
+    if not legiveis or len(linhas) != len(inicios):
+        raise ErroAcervo(f"marcadores do dia ilegíveis ({len(linhas)} linhas, {len(legiveis)} legíveis, "
+                         f"{len(inicios)} páginas)")
+    primeiro = legiveis[0]
+    data = f"{primeiro.group(1)}/{primeiro.group(2)}/{_DIA_DO_MARCADOR.findall(primeiro.group(3))[-1]}"
+    # Cada linha da tabela é um caderno, na ordem das páginas de início; a linha fora do formato
+    # entra com o texto dela como nome (o alinhamento com as páginas não depende do formato).
     cadernos = [
-        Caderno(m.group(5).strip(), m.group(4).strip(), inicio, proximo - 1 if proximo else None)
-        for m, inicio, proximo in zip(marcadores, inicios, [*inicios[1:], None], strict=True)
+        Caderno(m.group(5).strip() if m else linha, m.group(4).strip() if m else "", inicio,
+                proximo - 1 if proximo else None)
+        for linha, m, inicio, proximo in zip(linhas, marcadores, inicios, [*inicios[1:], None], strict=True)
     ]
     return data, cadernos
 
