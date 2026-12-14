@@ -296,6 +296,7 @@ class Par:
     nao_explicadas: tuple[str, ...] = ()  # diferenças que o OCR não explica
     periodo_ruim: str = ""  # decisão pela regra do período ruim (comparacao_ocr.decidir_em_periodo_ruim)
     releitura: tuple[int, int, int] = (0, 0, 0)  # números relidos: conferem, confirmam a base, divergentes
+    relidos: tuple[tuple[str, str, tuple[str, ...]], ...] = ()  # (caderno, base, cada releitura)
 
 
 def medir_par(texto_ato: str, texto_base: str) -> tuple[float, float, tuple[str, ...]]:
@@ -363,7 +364,7 @@ def pares_da_base(
                     f"{caderno.name} p. {ato.pagina_inicial} | {ato.especie.nome} {ato.numero}{f'/{ano}' if ano else ''}", nome,
                     ato.texto, texto, confianca, similaridade, cobertura, trechos, palavras_base,
                     tuple(str(d) for d in resultado.nao_explicadas), decidir_em_periodo_ruim(resultado),
-                    _releitura(resultado),
+                    _releitura(resultado), resultado.relidos,
                 ))
                 if max_pares is not None and len(pares) >= max_pares:
                     return pares
@@ -374,7 +375,9 @@ def controles(pares: list[Par], confianca_critica: float = 90.0, releitor=None) 
     """Cada decreto contra o OCR da base do par SEGUINTE (outro número), nas três medidas
     ("nao_explicadas": quantas diferenças o OCR não explica; "exemplos_controle": o par de
     controle com menos diferenças não explicadas e quais são)."""
-    resultado: dict[str, list] = {medida: [] for medida in (*MEDIDAS, "nao_explicadas", "periodo_ruim", "releitura")}
+    resultado: dict[str, list] = {
+        medida: [] for medida in (*MEDIDAS, "nao_explicadas", "periodo_ruim", "releitura", "relidos")
+    }
     if len(pares) < 2:
         return resultado
     menor: tuple[int, str, list[str]] | None = None
@@ -384,6 +387,7 @@ def controles(pares: list[Par], confianca_critica: float = 90.0, releitor=None) 
         comparado = comparar_com_ocr(par.texto_ato, outro.palavras_base, confianca_critica, releitor)
         diferencas = comparado.nao_explicadas
         resultado["releitura"].append(_releitura(comparado))
+        resultado["relidos"].extend(comparado.relidos)
         resultado["periodo_ruim"].append(decidir_em_periodo_ruim(comparado))
         resultado["similaridade"].append(similaridade)
         resultado["cobertura"].append(cobertura)
@@ -432,6 +436,32 @@ def _linha_da_releitura(rotulo: str, releituras: list[tuple[int, int, int]]) -> 
             f"caderno, {base} confirmam a leitura da base, {divergentes} divergentes")
 
 
+def _linha_por_releitura(rotulo: str, relidos: list) -> str | None:
+    """Quantas vezes cada releitura deu o número do caderno e o que o OCR leu (só os
+    algarismos), e quantas vezes a maioria deu o do caderno: para ver qual leitor erra."""
+    from dbf_cepe.leitura.releitura import VARIANTES_DO_TESSERACT, nomes_das_releituras
+    from dbf_cepe.pipeline.comparacao_ocr import _algarismos
+
+    if not relidos:
+        return None
+    quantas = max(len(leituras) for _, _, leituras in relidos)
+    nomes = nomes_das_releituras(quantas > len(VARIANTES_DO_TESSERACT))
+    caderno, base = [0] * quantas, [0] * quantas
+    maioria = 0
+    for numero_caderno, lido, leituras in relidos:
+        do_caderno, da_base = _algarismos(numero_caderno), _algarismos(lido)
+        iguais = 0
+        for i, leitura in enumerate(leituras):
+            algarismos = _algarismos(leitura)
+            caderno[i] += algarismos == do_caderno
+            base[i] += algarismos == da_base
+            iguais += algarismos == do_caderno
+        maioria += iguais * 2 > len(leituras)
+    partes = "; ".join(f"{nome} {caderno[i]}/{base[i]}" for i, nome in enumerate(nomes))
+    return (f"  cada releitura, {rotulo} ({len(relidos)}), dá o caderno/dá a base: {partes}; "
+            f"a maioria dá o caderno: {maioria}")
+
+
 def tabela_diferencas(pares: list[Par], diferentes: dict[str, list]) -> str:
     """A medida que decide: diferenças que o OCR não explica, no mesmo número e no controle."""
     linhas = ["\n  DIFERENÇAS NÃO EXPLICADAS PELO OCR (a medida da fase 5; ver pipeline/comparacao_ocr.py)"]
@@ -444,6 +474,10 @@ def tabela_diferencas(pares: list[Par], diferentes: dict[str, list]) -> str:
     for rotulo, releituras in (("mesmo número", [p.releitura for p in pares]),
                                ("controle", diferentes.get("releitura", []))):
         if (linha := _linha_da_releitura(rotulo, releituras)) is not None:
+            linhas.append(linha)
+    for rotulo, relidos in (("mesmo número", [r for p in pares for r in p.relidos]),
+                            ("controle", diferentes.get("relidos", []))):
+        if (linha := _linha_por_releitura(rotulo, relidos)) is not None:
             linhas.append(linha)
     for quantas, rotulo, exemplos in diferentes.get("exemplos_controle", []):
         linhas.append(f"  controle com menos diferenças ({quantas}): {rotulo}")
@@ -600,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
             "pares": [{"rotulo": p.rotulo, "arquivo": p.arquivo_base, "similaridade": p.similaridade,
                        "cobertura": p.cobertura, "confianca": p.confianca_base, "trechos": list(p.trechos),
                        "nao_explicadas": list(p.nao_explicadas), "periodo_ruim": p.periodo_ruim,
-                       "releitura": list(p.releitura)}
+                       "releitura": list(p.releitura), "relidos": [list(r) for r in p.relidos]}
                       for p in pares],
             "diferentes": diferentes,
             "limiar_sugerido": {medida: sugerir_limiar(diferentes[medida]) for medida in MEDIDAS},

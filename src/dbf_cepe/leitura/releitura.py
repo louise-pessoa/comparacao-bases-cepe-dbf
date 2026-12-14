@@ -40,6 +40,15 @@ VARIANTES_DO_TESSERACT: tuple[tuple[int, str, bool], ...] = (
     (400, "nenhum", True), (300, "binarizar", True), (400, "nenhum", False),
 )
 DPI_DO_RAPIDOCR = 400
+
+
+def nomes_das_releituras(com_rapidocr: bool = True) -> tuple[str, ...]:
+    """O nome de cada releitura, na ordem em que o `Releitor` as devolve."""
+    nomes = tuple(
+        f"Tesseract {dpi}{' binarizado' if tratamento != 'nenhum' else ''}{'' if so_algarismos else ' sem lista'}"
+        for dpi, tratamento, so_algarismos in VARIANTES_DO_TESSERACT
+    )
+    return nomes + (("RapidOCR",) if com_rapidocr else ())
 ALGARISMOS = "0123456789.,/-"
 # Margem em volta da caixa, em frações da altura da linha (horizontal, vertical).
 MARGEM = (0.25, 0.35)

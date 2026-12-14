@@ -10,7 +10,7 @@ Situação: **em implementação**. Fases 0, 1, 2 e 5 no `main` (PR 28); melhori
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
 | 5 — base em imagem | implementada (23/11/2026) e testada na máquina da DBF (03/12/2026) |
 | Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
-| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); falta medir nos 49 pares de 2020 |
+| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); 1ª medição em 2020 (14/12/2026): a unanimidade quase nunca se forma; falta ver o que cada releitura leu |
 | 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
 | 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
 | 6 — piloto e documentação | a fazer |
@@ -199,6 +199,24 @@ Decisões de 11/12/2026:
   (`leitura/rapido.py:desligar_telemetria`). Teste de controle: sem a variável, a fila foi criada numa única leitura;
   com ela, nada foi gravado nem enviado. No Windows o onnxruntime usa o rastreamento do próprio Windows (ETW), que também
   é desligado pela chamada; se a regra de rede for estrita, vale bloquear o endereço no firewall do DBF também.
+
+**Primeira medição na máquina da DBF, 14/12/2026** (`medir_ocr dados\historico\2020 --parte base --releitura`, 58 pares;
+o `--verificar-ocr` da mesma sessão mostrou o modelo padrão `dados\tessdata`, não o `tessdata_best`):
+
+| | relidos | conferem com o caderno | confirmam a base | divergentes |
+|---|---|---|---|---|
+| mesmo número | 46 | 3 | 0 | 43 |
+| controle (números diferentes) | 279 | 2 | 123 | 154 |
+
+- Nenhum par do controle virou duplicata; regra do período ruim: mesmo número 14/25/19 (duplicata/conferir/não comparado),
+  controle 0/55/3.
+- A unanimidade dos 4 leitores quase nunca se forma no mesmo número: a releitura, como está, pouco ajuda. Os erros
+  típicos são 9/8, 3/8, 2019/2018, 198º/193º.
+- A medição passou a mostrar o que cada releitura leu (na lista de diferenças) e quantas vezes cada leitor dá o número do
+  caderno e o da base (`cada releitura, ...`), para escolher outra regra (por exemplo, a maioria ou um leitor só) com
+  base nos dados. No controle, "conferem com o caderno" pode ser legítimo (o mesmo "1999" da Lei 11.675 nos dois decretos).
+- Ao lado: o cabeçalho das páginas da base ("Diário Oficial do Estado de Pernambuco Poder Executivo Recife ...") entra no
+  meio do texto e vira diferença (Decretos 49358, 49361, 49359, 49798, 48556).
 
 ## Objetivo e escopo
 
