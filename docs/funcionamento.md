@@ -119,8 +119,9 @@ Não foi alterado, para a comparação com a base não regredir; o catálogo mar
 
 **Limitações:**
 
-- O OCR ainda não lê nada no pipeline: os PDFs de imagem só são separados na pasta `leitura tesseract`. A leitura das
-  páginas digitalizadas dos cadernos e dos PDFs em imagem da base está em implementação ([`plano_ocr.md`](plano_ocr.md)).
+- O OCR só lê o PDF da base em imagem ou ilegível, na comparação com o caderno (ver "Republicação"). Os PDFs de imagem
+  da pasta de pendentes continuam só separados em `leitura tesseract`, e as páginas digitalizadas dos cadernos ainda
+  não são lidas (fase 3 do [plano do OCR](plano_ocr.md), a fazer).
 - PDF com cabeçalho em texto (20 caracteres ou mais) e corpo em imagem não é detectado como digitalizado: é lido como
   texto, não casa com nenhum cabeçalho e vai para `dados/erros`.
 
@@ -520,8 +521,8 @@ recuperação; a regressão do separador (nível 1) segue idêntica.
 ## Catálogo
 
 Reconhece decretos, editais, portarias, erratas e republicações no texto dos cadernos. As RegEx ficam em
-`regras/regras_atos.py`, a fonte única das regras de reconhecimento: `especies.py`, `separador.py`, `programas.py` e a
-ferramenta de levantamento importam dele. A tabela de exemplos (entrada -> resultado esperado) fica em
+`regras/regras_atos.py`, a fonte única das regras de reconhecimento: `especies.py`, `separador.py`, `programas.py` e
+`pipeline/errata.py` importam dele. A tabela de exemplos (entrada -> resultado esperado) fica em
 `tests/test_regras_atos.py`.
 
 *Decisão de 11/11/2026:* não há mais envio de arquivos à CEPE. O `regras_atos.py` deixou de ser mantido só com a

@@ -123,9 +123,10 @@ python main.py --separar "$v\cad19" --gravar
 Os textos de 22/03/2019 vêm cortados (problema de leitura dos cadernos anteriores a 2020), por isso eles diferem do
 original e viram republicação; o teste serve para conferir os nomes, não o conteúdo.
 
-## 8. OCR (branch `claude/plano-ocr-tesseract`)
+## 8. OCR
 
-Fases 0 e 1 do [plano do OCR](plano_ocr.md). Só leem: nada muda na base nem nos cadernos.
+Instalação do Tesseract (ver [`uso.md`](uso.md#ocr-tesseract-instalação-e-verificação)). Só lê: nada muda na base nem
+nos cadernos.
 
 ```powershell
 python main.py --verificar-ocr
@@ -135,17 +136,17 @@ python main.py --verificar-ocr
 - [ ] `pytest -q -rs` não pula os testes marcados `ocr` (se pular, o Tesseract não foi achado pelo PATH).
 - [ ] Nada mudou no G: nem em `dados\historico`; só apareceu `dados\cache ocr`.
 
-Fase 2 (calibração; não baixa nada):
+Medição da comparação com a base lida por OCR (não baixa nada; só quando a mudança mexe no OCR ou na comparação):
 
 ```powershell
-python -m ferramentas.medir_ocr dados\historico\2010 dados\historico\2020 --json calibracao.json
+python -m ferramentas.medir_ocr dados\historico\2020 --json medicao.json
 ```
 
-- [ ] A parte A mostra, por ano, o acerto de palavras e de números e as duas sugestões de confiança.
-- [ ] A parte B mostra quantos pares de mesmo número e de números diferentes foram comparados e a sugestão de
-      `OCR_SIMILARIDADE_DUPLICATA`; abra dois ou três pares listados abaixo do limiar (o PDF da base e a página do
-      caderno) e anote se a diferença é do OCR ou do texto.
-- [ ] Guarde o `calibracao.json`.
+- [ ] Na linha `números diferentes (..., controle)`, nenhum par tem 0 diferenças não explicadas (não aparece
+      `ATENÇÃO: há par de números diferentes sem nenhuma diferença não explicada`).
+- [ ] Na regra do período ruim, o controle não tem nenhuma `duplicata`.
+- [ ] Abra dois ou três pares da lista `mesmo número com diferença não explicada` (o PDF da base e a página do caderno)
+      e anote se a diferença é do OCR ou do texto.
 
 Fase 5 (base em imagem lida por OCR), num mês já baixado de 2020, só simulando:
 

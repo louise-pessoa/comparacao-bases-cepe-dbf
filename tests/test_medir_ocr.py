@@ -1,4 +1,4 @@
-"""Ferramenta da fase 2 do OCR: calibração com páginas de texto (gabarito) e pares da base."""
+"""Ferramenta de medição do OCR: pares caderno x base (diferenças não explicadas, controle e releitura)."""
 
 from __future__ import annotations
 
@@ -17,43 +17,6 @@ def _lida(*palavras: tuple[str, float]) -> PaginaOcr:
         tuple(Palavra(t, c, (0, 0, 1, 1), (1, 1, 1)) for t, c in palavras),
         "5",
     )
-
-
-def test_comparar_pagina_nao_depende_da_ordem_e_conta_numeros():
-    gabarito = "Art. 1º Fica concedido\n o estímulo de 47,5%."
-    lida = _lida(("estímulo", 96), ("de", 97), ("47,6%.", 60), ("Art.", 95), ("1º", 92), ("Fica", 99),
-                 ("concedido", 98), ("o", 99))
-    medida = mo.comparar_pagina(gabarito, lida, "p. 1")
-    assert medida.elementos == len(mo.palavras(gabarito))
-    assert medida.erros_por_faixa == {50: 1}  # só "47,6%." errou
-    assert medida.palavras_por_faixa[95] == 6 and medida.palavras_por_faixa[90] == 1
-    assert 0 < medida.acerto_numeros < 1  # "1º" certo, "47" e "5"/"6" não todos
-    assert medida.por_pagina[0][0] == "p. 1"
-
-
-def test_amostrar_espalha_e_e_sempre_igual():
-    itens = list(range(100))
-    assert mo.amostrar(itens, 4) == [12, 37, 62, 87] == mo.amostrar(itens, 4)
-    assert mo.amostrar(itens[:3], 10) == [0, 1, 2]
-    assert mo.amostrar(itens, 0) == []
-
-
-def _gabarito(por_faixa, erros, paginas):
-    g = mo.Gabarito()
-    g.palavras_por_faixa.update(por_faixa)
-    g.erros_por_faixa.update(erros)
-    g.por_pagina = paginas
-    return g
-
-
-def test_sugestoes_de_confianca():
-    g = _gabarito({95: 1000, 90: 100, 85: 50, 70: 20}, {95: 3, 90: 2, 85: 5, 70: 4},
-                  [("a", 96.0, 0.995), ("b", 94.5, 0.99), ("c", 94.2, 0.95), ("d", 88.0, 0.97)])
-    assert mo.sugerir_confianca_critica(g) == 90  # 85 erra 10%
-    assert mo.sugerir_confianca_media(g) == 95.0  # logo acima da página ruim de maior confiança (94,2)
-    so_boas = _gabarito({}, {}, [("a", 96.0, 0.99), ("b", 91.0, 0.985)])
-    assert mo.sugerir_confianca_media(so_boas) == 91.0
-    assert mo.sugerir_confianca_media(mo.Gabarito()) is None
 
 
 # ----------------------------------------------------------------------------
@@ -109,19 +72,14 @@ def test_pares_da_base_so_com_arquivo_em_imagem_e_controle(tmp_path):
     pares = mo.pares_da_base([cadernos], base, leitor, None, falhas)
     assert falhas == []
     assert [p.arquivo_base for p in pares] == ["Decreto 60929.pdf", "Decreto 60930.pdf"]
-    assert pares[0].similaridade == pytest.approx(1.0)
-    assert 0.9 < pares[1].similaridade < 1.0 and any("doze" in t for t in pares[1].trechos)
     assert "Decreto 60931.pdf" not in leitor.lidos
     assert pares[0].nao_explicadas == ()
     assert len(pares[1].nao_explicadas) == 1 and "doze" in pares[1].nao_explicadas[0]
     diferentes = mo.controles(pares)
     assert min(diferentes["nao_explicadas"]) >= 2  # outra empresa, outro número
-    assert len(diferentes["similaridade"]) == 2 and max(diferentes["similaridade"]) < pares[1].similaridade
-    assert max(diferentes["cobertura"]) < pares[1].cobertura
-    limiar = mo.sugerir_limiar(diferentes["cobertura"])
-    assert limiar == round(min(max(diferentes["cobertura"]) + mo.MARGEM_DO_LIMIAR, 0.99), 2)
+    assert len(diferentes["nao_explicadas"]) == 2
     tabela = mo.tabela_base(pares, diferentes)
-    assert "mesmo número (2 pares)" in tabela and "COBERTURA" in tabela and "limiar sugerido" in tabela
+    assert "mesmo número (2 pares)" in tabela
     assert "DIFERENÇAS NÃO EXPLICADAS" in tabela and "1 de 2 pares de mesmo número ficam como duplicata" in tabela
     assert [p.periodo_ruim for p in pares] == ["duplicata", "não comparado"]  # "doze" -> "dez": palavra, não número
     assert "REGRA DO PERÍODO RUIM" in tabela and "mesmo número (2 pares): duplicata: 1; conferir: 0" in tabela
@@ -163,41 +121,29 @@ def test_tabela_da_base_sem_pares():
     assert "nenhum decreto da DBF" in mo.tabela_base([], {})
 
 
-def test_cobertura_ignora_o_que_sobra_na_base():
-    """Decretos 34732 e 34746 (2010): a base é um recorte da página do Diário, com o cabeçalho
-    da página e o fim do decreto vizinho."""
-    ato = decreto("34.746", "ALFA LTDA")
-    base = ("Recife, 19 de março de 2010 Diário Oficial do Estado de Pernambuco - Poder Executivo\n"
-            "Art. 3º Este Decreto entra em vigor na data de sua publicação.\n" + ato)
-    similaridade, cobertura, trechos = mo.medir_par(ato, base)
-    assert cobertura == pytest.approx(1.0) and similaridade < 0.9
-    assert trechos == ()  # nada do caderno falta na base
-    _, cobertura_com_erro, faltam = mo.medir_par(ato, base.replace("doze", "dez"))
-    assert cobertura_com_erro < 1.0 and any("doze" in t for t in faltam)
-
-
-def test_main_pasta_inexistente_e_dpi_invalido(tmp_path):
+def test_main_pasta_inexistente_e_opcoes_que_sairam(tmp_path):
     assert mo.main([str(tmp_path / "nao")]) == 2
-    with pytest.raises(SystemExit):
-        mo.main([str(tmp_path), "--dpi", "1200"])
+    for opcao in (["--parte", "paginas"], ["--dpi", "300"], ["--paginas-por-ano", "5"]):
+        with pytest.raises(SystemExit):
+            mo.main([str(tmp_path), *opcao])
 
 
 def test_tabela_mostra_a_releitura():
     pares = [
-        mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", "a", 90.0, nao_explicadas=(), releitura=(2, 0, 1)),
-        mo.Par("c p. 2 | Decreto 2", "Decreto 2.pdf", "b", "b", 90.0, nao_explicadas=("x",), releitura=(0, 1, 0)),
+        mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", 90.0, nao_explicadas=(), releitura=(2, 0, 1)),
+        mo.Par("c p. 2 | Decreto 2", "Decreto 2.pdf", "b", 90.0, nao_explicadas=("x",), releitura=(0, 1, 0)),
     ]
     tabela = mo.tabela_diferencas(pares, {"nao_explicadas": [5, 6], "releitura": [(0, 3, 0), (0, 0, 0)]})
     assert "releitura, mesmo número: 4 número(s) relido(s); 2 conferem com o caderno, 1 confirmam" in tabela
     assert "releitura, controle: 3 número(s) relido(s); 0 conferem com o caderno, 3 confirmam" in tabela
-    sem = mo.tabela_diferencas(pares[:1] and [mo.Par("c", "d", "a", "a", 90.0)], {"nao_explicadas": [5]})
+    sem = mo.tabela_diferencas(pares[:1] and [mo.Par("c", "d", "a", 90.0)], {"nao_explicadas": [5]})
     assert "releitura" not in sem
 
 
 def test_tabela_mostra_cada_releitura():
     relidos = (("48.565", "48.585", ("48.565", "48.585", "48.565", "48.565")),
                ("3º", "2º", ("30", "2", "3", "3º")))
-    pares = [mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", "a", 90.0, releitura=(1, 0, 1), relidos=relidos)]
+    pares = [mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", 90.0, releitura=(1, 0, 1), relidos=relidos)]
     controle = [("12", "15", ("15", "15", "15", "15"))]
     tabela = mo.tabela_diferencas(pares, {"nao_explicadas": [5], "releitura": [(0, 1, 0)], "relidos": controle})
     assert ("cada releitura, mesmo número (2), dá o caderno/dá a base: Tesseract 400 1/0; Tesseract 300 binarizado "

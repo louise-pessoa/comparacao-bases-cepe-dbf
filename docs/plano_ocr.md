@@ -1,7 +1,10 @@
 # Plano: leitura por OCR (Tesseract) dos cadernos da CEPE e da base da DBF
 
-Situação: **em implementação**. Fases 0, 1, 2 e 5 no `main` (PR 28); melhoria do OCR e período ruim na branch
-`claude/ocr-pre-processamento`. Escrito em 16/11/2026; atualizado em 01/12/2026.
+Situação: **em implementação**. Fases 0, 1, 2 e 5, melhoria do OCR, período ruim e releitura no `main`. Escrito em
+16/11/2026; atualizado em 14/12/2026.
+
+As seções a partir de "Objetivo e escopo" são o plano original (16/11/2026). Onde a implementação mudou (a medida que
+decide a duplicata, os limites de confiança, as variáveis do `.env`), valem as seções datadas logo abaixo da tabela.
 
 | Fase | Situação |
 |---|---|
@@ -9,7 +12,7 @@ Situação: **em implementação**. Fases 0, 1, 2 e 5 no `main` (PR 28); melhori
 | 1 — `leitura/ocr.py`, configuração e cache | pronta |
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
 | 5 — base em imagem | implementada (23/11/2026) e testada na máquina da DBF (03/12/2026) |
-| Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
+| Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais; saiu em 14/12/2026); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
 | Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); 1ª medição em 2020 (14/12/2026): a unanimidade quase nunca se forma; falta ver o que cada releitura leu |
 | 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
 | 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
@@ -120,7 +123,7 @@ imitar uma digitalização ruim (150 dpi, desfoque, fundo acinzentado, pontinhos
 código: o modelo `por.traineddata` do repositório `tesseract-ocr/tessdata_best` (mais preciso e mais lento), apontado
 por `OCR_TESSDATA`.
 
-Medição nas digitalizações reais de 2020 (`medir_ocr --parte base`, 49 pares do mesmo número e 49 de controle),
+Medição nas digitalizações reais de 2020 (`medir_ocr`, 49 pares do mesmo número e 49 de controle),
 25-26/11/2026:
 
 | Combinação | Sem diferença | Até 1 diferença | Controle: mínimo de diferenças |
@@ -133,7 +136,8 @@ Medição nas digitalizações reais de 2020 (`medir_ocr --parte base`, 49 pares
 | 300 dpi, `limpar` | não medido (a rodada usou o código antigo) | | |
 
 - O tratamento da imagem ajuda nas degradações artificiais, mas não nas digitalizações reais, que já são quase preto e
-  branco: `binarizar` piora; `limpar` binariza no fim e não deve ser melhor.
+  branco: `binarizar` piora; `limpar` binariza no fim e não deve ser melhor. A opção `OCR_PRE_PROCESSAMENTO` e o
+  `limpar` saíram em 14/12/2026; o `binarizar` ficou só para os recortes da releitura (`leitura/releitura.py`).
 - O melhor é o `tessdata_best` a 300 dpi; somar os 400 dpi não ajuda.
 - Mesmo assim, só 8 de 49 (16%) viram duplicata; os outros iriam para conferir. O controle continua seguro: nenhum par
   de números diferentes ficou com menos de 3 diferenças, e o mais parecido mostra o número lido com confiança
@@ -186,7 +190,7 @@ Decisões de 11/12/2026:
   "60.930" limpo; se a discordância rebaixasse o número, um decreto diferente passaria como "não comparado".
 - **Dependência obrigatória:** `rapidocr` e `onnxruntime` no `requirements.txt`. O `--verificar-ocr` lê a página de
   teste com ele.
-- **Desligada até medir:** `OCR_RELEITURA=nao`. Medir nos 49 pares de 2020 (`medir_ocr --parte base --releitura`,
+- **Desligada até medir:** `OCR_RELEITURA=nao`. Medir nos 49 pares de 2020 (`medir_ocr --releitura`,
   sem baixar nada) e só ligar se o controle continuar sem nenhum par de números diferentes como duplicata.
 - **Motor inteiro só na medição:** `medir_ocr --motor rapidocr` compara o RapidOCR com o Tesseract nos mesmos pares; a
   confiança dele está em outra escala (os limites 90/95 e 80 valem para o Tesseract). Trocar o motor do lote seria
@@ -200,7 +204,7 @@ Decisões de 11/12/2026:
   com ela, nada foi gravado nem enviado. No Windows o onnxruntime usa o rastreamento do próprio Windows (ETW), que também
   é desligado pela chamada; se a regra de rede for estrita, vale bloquear o endereço no firewall do DBF também.
 
-**Primeira medição na máquina da DBF, 14/12/2026** (`medir_ocr dados\historico\2020 --parte base --releitura`, 58 pares;
+**Primeira medição na máquina da DBF, 14/12/2026** (`medir_ocr dados\historico\2020 --releitura`, 58 pares;
 o `--verificar-ocr` da mesma sessão mostrou o modelo padrão `dados\tessdata`, não o `tessdata_best`):
 
 | | relidos | conferem com o caderno | confirmam a base | divergentes |
@@ -260,7 +264,7 @@ pipeline/limpeza.py      muda  caderno com páginas digitalizadas pode ser apaga
 config.py                muda  variáveis OCR_*, pasta do cache na checagem de pastas sobrepostas
 cli.py                   muda  --verificar-ocr
 ferramentas/levantar_digitalizadas.py  NOVO  fase 0 (removida em 14/12/2026, depois de rodada)
-ferramentas/medir_ocr.py               NOVO  calibração dos limiares
+ferramentas/medir_ocr.py               NOVO  calibração dos limiares (hoje: só a medição dos pares com a base)
 ```
 
 O OCR é **opcional em tempo de execução**: sem Tesseract (ou com `OCR_ATIVO=nao`), o pipeline se comporta exatamente
@@ -412,6 +416,10 @@ para a `main` num PR só, depois de testada.
   entre confiança e erro. Isso define `OCR_CONFIANCA_MEDIA`, `OCR_CONFIANCA_CRITICA` e qual nível resolve o quê.
 - Com as amostras da fase 0 (base em imagem), mede a similaridade de pares que são o mesmo decreto e de pares diferentes
   para escolher `OCR_SIMILARIDADE_DUPLICATA` com margem.
+- **Como ficou:** rodada em 19 e 23/11/2026 (resultado acima). A similaridade não separou o mesmo decreto de outro do
+  mesmo modelo e deu lugar às diferenças não explicadas; `OCR_SIMILARIDADE_DUPLICATA` saiu. Em 14/12/2026 o `medir_ocr`
+  perdeu a calibração com páginas de texto (já usada) e as medidas de similaridade e cobertura: ficou só a medição dos
+  pares caderno x base, com a releitura.
 
 ### Fase 3 — cadernos: separador e cascata de OCR
 

@@ -288,7 +288,7 @@ def test_sem_variavel_de_ambiente_nao_ha_sinalizacao(tmp_path):
 
 _VARIAVEIS_OCR = (
     "OCR_ATIVO", "TESSERACT_CMD", "OCR_IDIOMA", "OCR_DPI", "OCR_TIMEOUT", "OCR_CONFIANCA_MEDIA",
-    "OCR_CONFIANCA_CRITICA", "OCR_SIMILARIDADE_DUPLICATA", "OCR_GRAVAR_NA_BASE", "PASTA_CACHE_OCR", "OCR_TESSDATA",
+    "OCR_CONFIANCA_CRITICA", "OCR_GRAVAR_NA_BASE", "PASTA_CACHE_OCR", "OCR_TESSDATA",
 )
 
 
@@ -309,12 +309,12 @@ def test_ocr_le_o_env(tmp_path, sem_ocr_no_ambiente):
     env = tmp_path / ".env"
     env.write_text(
         "OCR_ATIVO=Não\nOCR_IDIOMA=por+eng\nOCR_DPI=400\nOCR_CONFIANCA_MEDIA=90,5\n"
-        "OCR_SIMILARIDADE_DUPLICATA=0.97\nOCR_GRAVAR_NA_BASE=sim\n",
+        "OCR_GRAVAR_NA_BASE=sim\n",
         encoding="utf-8",
     )
     cfg = carregar_configuracao(env).ocr
     assert (cfg.ativo, cfg.idioma, cfg.dpi, cfg.confianca_media) == ("nao", "por+eng", 400, 90.5)
-    assert cfg.similaridade_duplicata == 0.97 and cfg.gravar_na_base is True
+    assert cfg.gravar_na_base is True
 
 
 @pytest.mark.parametrize(
@@ -324,7 +324,7 @@ def test_ocr_le_o_env(tmp_path, sem_ocr_no_ambiente):
         "OCR_DPI=1200",
         "OCR_DPI=abc",
         "OCR_CONFIANCA_MEDIA=101",
-        "OCR_SIMILARIDADE_DUPLICATA=nan",
+        "OCR_CONFIANCA_CRITICA=nan",
         "OCR_IDIOMA=por --tessdata-dir x",  # nada além do nome do idioma vai para o Tesseract
         "OCR_IDIOMA=../por",
     ],
@@ -359,15 +359,12 @@ def test_pasta_de_mes_fora_da_pasta_do_ano_e_recusada(tmp_path):
     assert carregar_configuracao(env).pasta_cadernos == RAIZ / "dados/historico/2010/2010-09"
 
 
-def test_ocr_pre_processamento(tmp_path, sem_ocr_no_ambiente, monkeypatch):
-    monkeypatch.delenv("OCR_PRE_PROCESSAMENTO", raising=False)
+def test_env_antigo_com_variaveis_de_ocr_que_sairam_continua_valendo(tmp_path, sem_ocr_no_ambiente):
+    """OCR_PRE_PROCESSAMENTO e OCR_SIMILARIDADE_DUPLICATA saíram em 14/12/2026; o .env de quem
+    ainda as tem carrega igual (são ignoradas, com qualquer valor)."""
     env = tmp_path / ".env"
-    assert carregar_configuracao(tmp_path / "nao.env").ocr.pre_processamento == "nenhum"
-    env.write_text("OCR_PRE_PROCESSAMENTO=Limpar\n", encoding="utf-8")
-    assert carregar_configuracao(env).ocr.pre_processamento == "limpar"
-    env.write_text("OCR_PRE_PROCESSAMENTO=magica\n", encoding="utf-8")
-    with pytest.raises(ErroConfiguracao):
-        carregar_configuracao(env)
+    env.write_text("OCR_PRE_PROCESSAMENTO=magica\nOCR_SIMILARIDADE_DUPLICATA=nan\nOCR_DPI=400\n", encoding="utf-8")
+    assert carregar_configuracao(env).ocr.dpi == 400
 
 
 def test_periodo_ruim_do_ocr():

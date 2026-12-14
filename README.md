@@ -163,7 +163,7 @@ tests/               testes automatizados
 - [`docs/uso.md`](docs/uso.md): como rodar cada modo, o que ele mostra, e problemas de rede e de base.
 - [`docs/funcionamento.md`](docs/funcionamento.md): como funciona por dentro, decisões e limitações.
 - [`docs/roteiro_de_testes.md`](docs/roteiro_de_testes.md): o que conferir antes de aceitar uma mudança.
-- [`docs/plano_ocr.md`](docs/plano_ocr.md): plano da leitura por OCR com o Tesseract; em implementação (fases 0 e 1 prontas).
+- [`docs/plano_ocr.md`](docs/plano_ocr.md): plano da leitura por OCR com o Tesseract; em implementação (a base em imagem já é lida por OCR; as páginas dos cadernos ainda não).
 
 ## Como ler o código
 
