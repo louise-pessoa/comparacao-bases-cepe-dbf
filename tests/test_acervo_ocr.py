@@ -264,3 +264,34 @@ def test_palavras_do_tsv():
     cabecalho = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
     tsv = cabecalho + "4\t1\t1\t1\t1\t0\t0\t0\t9\t9\t-1\t\n5\t1\t1\t1\t1\t1\t200\t400\t160\t60\t96\tDECRETO\n"
     assert ao.palavras_do_tsv(tsv, escala=2) == (ao.Palavra(100, 200, 180, 230, "DECRETO"),)
+
+
+def _leitor_com_tesseract_lento(monkeypatch, erro: Exception):
+    """O LeitorDoAcervo com o pytesseract trocado por um que levanta `erro` (sem Tesseract)."""
+    import pytesseract
+
+    def falhar(*_, **__):
+        raise erro
+
+    monkeypatch.setattr(pytesseract.pytesseract, "run_tesseract", falhar)
+    monkeypatch.setattr(pytesseract, "image_to_string", falhar)
+    leitor = ao.LeitorDoAcervo.__new__(ao.LeitorDoAcervo)
+    leitor._pytesseract, leitor.idioma = pytesseract, "por"
+    return leitor
+
+
+def test_tempo_esgotado_na_pagina_e_na_releitura(monkeypatch, tmp_path):
+    from PIL import Image
+
+    jpeg = tmp_path / "p0994.jpg"
+    Image.new("L", (40, 48), 230).save(jpeg, "JPEG")
+    leitor = _leitor_com_tesseract_lento(monkeypatch, RuntimeError("Tesseract process timeout"))
+    with pytest.raises(ao.TempoEsgotado, match="página 994"):
+        leitor.fase_1(jpeg, 994)
+    # Na releitura de uma linha, a variante que passa do tempo vira leitura vazia (não para o dia).
+    assert leitor.fase_2(jpeg, [Linha(0, 1, 1, 30, 20, "CNPJ")]) == {0: [""] * len(ao.VARIANTES)}
+    # Outro erro do Tesseract continua sendo erro (não é tempo esgotado).
+    leitor = _leitor_com_tesseract_lento(monkeypatch, OSError("tesseract.exe sumiu"))
+    with pytest.raises(ao.ErroOcrDoAcervo) as erro:
+        leitor.fase_1(jpeg, 994)
+    assert not isinstance(erro.value, ao.TempoEsgotado)

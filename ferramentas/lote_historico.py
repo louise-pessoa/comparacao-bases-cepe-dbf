@@ -12,10 +12,12 @@ Faz o mesmo que o passo a passo de docs/uso.md ("Lote histórico"):
 
     1. baixa os cadernos de todos os meses em dados/historico/AAAA/AAAA-MM. A fonte sai do mês,
        sem opção: os PDFs do S3 de 01/2004 a 05/2026, o site atual depois. Antes de 2004 não há
-       PDF: o mês vem do acervo digitalizado (páginas escaneadas + OCR, ferramentas/acervo_sdoe.py),
-       e o download e o OCR dele andam juntos nesta fase (também com --so-baixar). O mês do
-       acervo fica só nisso, sem gravar nada na base: os passos 2 a 6 não valem para ele, e com
-       --so-processar ele não tem o que processar;
+       PDF: o mês vem do acervo digitalizado (páginas escaneadas + OCR, ferramentas/acervo_sdoe.py).
+       Nesta fase (também com --so-baixar), primeiro o download de todos os meses e depois o OCR
+       dos meses do acervo, só com o que está na pasta: um erro do OCR não para o download e não
+       é falha de download (fica "OCR pendente", refeito na rodada seguinte ou com --so-processar,
+       sem baixar de novo). O mês do acervo fica só nisso, sem gravar nada na base: os passos 2 a
+       6 não valem para ele;
 
 e, para cada mês, em ordem cronológica:
 
@@ -192,6 +194,8 @@ class Mes:
     bloqueio: bool = False  # o download indicou possível bloqueio do servidor
     parada: str = ""  # motivo da parada do processamento; vazio = mês concluído
     acervo: acervo_sdoe.ResultadoDoMes | None = None  # só nos meses do acervo digitalizado
+    ocr_rodou: bool = False  # acervo: o OCR do mês rodou nesta execução
+    problema_no_ocr: str = ""  # acervo: dias sem OCR (vazio = OCR completo); não é falha de download
     ate: date | None = None  # último dia a baixar (rotina diária: hoje); None = o fim do mês
     nota: str = ""  # observação que não para a sequência (rotina diária: mês ainda sem caderno)
 
@@ -496,7 +500,7 @@ def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"MÊS {mes.nome} (fonte {mes.fonte})", "="), extra={"estrutura": True, "chave": mes.nome})
     if mes.fonte == FONTE_ACERVO:
-        return processar_mes_do_acervo(mes)
+        return processar_mes_do_acervo(cfg, mes)
 
     if mes.problema_no_download:
         mes.parada = mes.problema_no_download
@@ -544,17 +548,15 @@ def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar
 
 def baixar_mes_do_acervo(cfg: Configuracao, mes: Mes, pasta: Path) -> Mes:
     """Mês antes de 2004, na fase de download: baixa do acervo digitalizado as páginas do Poder
-    Executivo de cada dia e faz o OCR (PDF pesquisável, .txt e conferência dos CNPJs/CACEPEs por
-    dia e o conferencia.csv, em `pasta`). O OCR anda junto com o download (acervo_sdoe.processar_mes)
-    e precisa da rede para achar os dias, por isso fica nesta fase. Nada vai para a base, com ou sem
-    --executar: o OCR dessas páginas troca dígitos (CNPJ, NBM, quantidades) e o layout não passa
-    pelo separador. O resumo mostra os decretos achados, para conferência na imagem."""
-    log.info("Mês sem PDF no site: páginas escaneadas do acervo digitalizado, com OCR. Nada deste mês "
-             "vai para a base; os decretos achados são para conferir na imagem.")
+    Executivo de cada dia, em `pasta`. O OCR vem depois do download de todos os meses
+    (`fazer_ocr_do_acervo`, decisão de 14/12/2026): um erro dele não para o download. Com erro no
+    meio, `mes.acervo` fica com os dias e as páginas já baixados."""
+    log.info("Mês sem PDF no site: páginas escaneadas do acervo digitalizado; o OCR vem depois do download "
+             "dos meses. Nada deste mês vai para a base; os decretos achados são para conferir na imagem.")
     mes.baixado = True
+    mes.acervo = acervo_sdoe.ResultadoDoMes()
     try:
-        mes.acervo = acervo_sdoe.processar_mes(
-            acervo_sdoe.abrir_acervo(cfg), mes.nome, pasta, cfg_ocr=cfg.ocr, registro=log)
+        acervo_sdoe.baixar_mes(acervo_sdoe.abrir_acervo(cfg), mes.nome, pasta, registro=log, resultado=mes.acervo)
     except (acervo_sdoe.ErroAcervo, OSError) as erro:
         mes.problema_no_download = f"acervo digitalizado: {erro}"
         return mes
@@ -565,14 +567,54 @@ def baixar_mes_do_acervo(cfg: Configuracao, mes: Mes, pasta: Path) -> Mes:
     return mes
 
 
-def processar_mes_do_acervo(mes: Mes) -> Mes:
-    """O mês do acervo não tem processamento: tudo (download e OCR) é feito na fase de download.
-    Com --so-processar, só avisa."""
+def fazer_ocr_do_acervo(cfg: Configuracao, mes: Mes) -> Mes:
+    """O OCR dos dias do mês do acervo que estão na pasta (não usa a rede): PDF pesquisável, .txt
+    e conferência por dia e o conferencia.csv. Dia já feito é reaproveitado. Dia que não termina
+    fica em `mes.problema_no_ocr` (OCR pendente), sem ser falha de download."""
+    pasta = pasta_do_mes(mes.nome)
+    if mes.acervo is None:
+        mes.acervo = acervo_sdoe.ResultadoDoMes()
+    avisos_antes = len(mes.acervo.avisos)
+    mes.ocr_rodou = True
+    try:
+        acervo_sdoe.fazer_ocr_do_mes(pasta, cfg_ocr=cfg.ocr, registro=log, resultado=mes.acervo)
+    except OSError as erro:
+        mes.problema_no_ocr = f"OCR do acervo: {erro}"
+        return mes
+    for aviso in mes.acervo.avisos[avisos_antes:]:
+        saida.aviso(log, "%s", aviso)
+    pendentes = mes.acervo.ocr_pendente
+    if pendentes:
+        primeiro = next(iter(pendentes.items()))
+        mes.problema_no_ocr = f"{len(pendentes)} dia(s) sem OCR ({primeiro[0]}: {primeiro[1]})"
+    return mes
+
+
+def _ocr_dos_meses_do_acervo(cfg: Configuracao, meses_do_acervo: list[Mes]) -> None:
+    """O OCR dos meses do acervo, depois do download de todos os meses (só lê as pastas)."""
+    com_dias = [m for m in meses_do_acervo if acervo_sdoe.dias_baixados(pasta_do_mes(m.nome))]
+    if not com_dias:
+        return
+    for mes in com_dias:
+        saida.bloco(log, f"OCR DO ACERVO {mes.nome} (depois do download dos meses)", chave=mes.nome)
+        fazer_ocr_do_acervo(cfg, mes)
+        log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))
+
+
+def processar_mes_do_acervo(cfg: Configuracao, mes: Mes) -> Mes:
+    """O mês do acervo não tem processamento: o download e o OCR rodam na fase de download. Com
+    --so-processar (sem download), faz o OCR que falta com o que está na pasta (sem rede)."""
     if mes.problema_no_download:
         mes.parada = mes.problema_no_download
-    elif not mes.baixado:
-        log.info("Mês do acervo digitalizado: o download e o OCR rodam na fase de download (sem "
-                 "--so-processar); nada a processar.")
+        return mes
+    if not mes.baixado:
+        if not acervo_sdoe.dias_baixados(pasta_do_mes(mes.nome)):
+            log.info("Mês do acervo digitalizado sem dias baixados na pasta (ou baixado antes de 14/12/2026, com o "
+                     "OCR junto): nada a processar.")
+            return mes
+        fazer_ocr_do_acervo(cfg, mes)
+    if mes.problema_no_ocr:
+        mes.parada = f"OCR PENDENTE: {mes.problema_no_ocr}"
     return mes
 
 
@@ -585,23 +627,38 @@ def rodar_mes(
 
 def _resumo_do_acervo(mes: Mes) -> str:
     a = mes.acervo or acervo_sdoe.ResultadoDoMes()
-    return (f"{mes.nome}: acervo digitalizado, {len(a.dias)} dia(s), {a.paginas} página(s) "
-            f"({a.baixadas} baixada(s) agora), {a.total_de_decretos} decreto(s) achados pelo OCR, "
-            f"CNPJ/CACEPE {a.conferidos} confere(m) e {a.corrigidos} corrigido(s), {a.a_revisar} a revisar, "
-            f"nada vai para a base")
+    texto = f"{mes.nome}: acervo digitalizado, {len(a.dias)} dia(s), {a.paginas} página(s) ({a.baixadas} baixada(s) agora)"
+    if not mes.ocr_rodou:
+        return f"{texto}, OCR depois do download dos meses"
+    texto += (f", {a.total_de_decretos} decreto(s) achados pelo OCR, CNPJ/CACEPE {a.conferidos} confere(m) e "
+              f"{a.corrigidos} corrigido(s), {a.a_revisar} a revisar")
+    if a.paginas_sem_ocr:
+        texto += f" ({a.paginas_sem_ocr} página(s) sem OCR)"
+    return f"{texto}, nada vai para a base"
 
 
 def resumo_do_download(mes: Mes) -> str:
-    estado = f"FALHA NO DOWNLOAD: {mes.problema_no_download}" if mes.problema_no_download else "ok"
+    if mes.problema_no_download:
+        estado = f"FALHA NO DOWNLOAD: {mes.problema_no_download}"
+    elif mes.problema_no_ocr:
+        estado = f"baixado; OCR PENDENTE: {mes.problema_no_ocr}"
+    else:
+        estado = "ok"
     if mes.fonte == FONTE_ACERVO:
         return f"{_resumo_do_acervo(mes)} | {estado}"
     return f"{mes.nome}: {mes.cadernos_baixados} caderno(s) | {estado}"
 
 
+def _nivel_do_download(mes: Mes) -> int:
+    if mes.problema_no_download:
+        return logging.ERROR
+    return logging.WARNING if mes.problema_no_ocr else logging.INFO
+
+
 def resumo_do_mes(mes: Mes, executado: bool = True) -> str:
     if mes.fonte == FONTE_ACERVO:
         if mes.acervo is None and not mes.parada:
-            return f"{mes.nome}: acervo digitalizado, nada a processar (o OCR roda no download) | ok"
+            return f"{mes.nome}: acervo digitalizado, nada a processar (sem dias baixados na pasta) | ok"
         estado = f"PAROU: {mes.parada}" if mes.parada else "ok"
         return f"{_resumo_do_acervo(mes)} | {estado}"
     s = mes.resumo_gravacao or mes.resumo_separacao
@@ -728,8 +785,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
-    """Baixa os meses em ordem. Com possível bloqueio do servidor num mês, não baixa os seguintes
-    (insistir só piora): eles ficam com o problema anotado, sem contar como falha na fila."""
+    """Baixa os meses em ordem e, depois de todos, faz o OCR dos meses do acervo (só com a pasta).
+    Com possível bloqueio do servidor num mês, não baixa os seguintes (insistir só piora): eles
+    ficam com o problema anotado, sem contar como falha na fila."""
     for i, mes in enumerate(todos):
         baixar_mes(cfg, mes)
         saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
@@ -740,7 +798,28 @@ def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
             if todos[i + 1:]:
                 log.error("Possível bloqueio do servidor em %s: os meses seguintes (%s) não foram baixados.",
                           mes.nome, ", ".join(m.nome for m in todos[i + 1:]))
-            return
+            break
+    # Também o mês do acervo com falha no meio: os dias completos ficam prontos.
+    _ocr_dos_meses_do_acervo(cfg, [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado])
+
+
+def meses_com_ocr_pendente(baixados: list[str], fora: list[str], limite: int) -> list[Mes]:
+    """Até `limite` meses do acervo já baixados (fora os de `fora`) com dias sem OCR na pasta, do
+    mais antigo para o mais novo. Pasta ilegível conta como pendente (o OCR avisa o motivo)."""
+    pendentes = []
+    for nome in sorted(baixados):
+        mes = Mes(date.fromisoformat(nome + "-01"))
+        if nome in fora or mes.fonte != FONTE_ACERVO:
+            continue
+        try:
+            falta = bool(acervo_sdoe.dias_sem_ocr(pasta_do_mes(nome)))
+        except OSError:
+            falta = True
+        if falta:
+            pendentes.append(mes)
+            if len(pendentes) >= limite:
+                break
+    return pendentes
 
 
 def _resultados_para_a_fila(todos: list[Mes]) -> list[fila.Resultado]:
@@ -821,7 +900,7 @@ def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
         _anotar_na_fila(todos)
         saida.fechar(log, "RESUMO DO DOWNLOAD")
         for mes in todos:
-            log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+            log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))
         if any(m.problema_no_download for m in todos):
             saida.linha_em_branco(log)
             log.error("Rode o download de novo para os meses com falha (o manifesto não baixa o que já veio).")
@@ -876,13 +955,19 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
                 fila.anotar(estado, _resultados_para_a_fila(todos), hoje, contar_falhas=True)
                 fila.gravar_estado(PASTA_HISTORICO, estado)
+            # O OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo).
+            anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos, quantidade)
+            _ocr_dos_meses_do_acervo(cfg, anteriores)
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
-                log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+                log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))
+            for mes in anteriores:
+                log.log(_nivel_do_download(mes), "OCR pendente de rodada anterior: %s", resumo_do_download(mes))
             depois = fila.progresso(estado, nomes)
-            _resumo_da_fila(depois, todos)
-            if todos:
-                meses_da_rodada = [resumo_do_download(m) for m in todos]
+            _resumo_da_fila(depois, todos + anteriores)
+            if todos or anteriores:
+                meses_da_rodada = [resumo_do_download(m) for m in todos] + [
+                    f"OCR pendente de rodada anterior: {resumo_do_download(m)}" for m in anteriores]
                 avisos = [a for a in saida_da_rodada() if _sem_o_mes(a) not in meses_da_rodada]
                 notificador.terminou(
                     not any(m.problema_no_download for m in todos),
@@ -908,6 +993,11 @@ def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
                   nome, fila.LIMITE_DE_TENTATIVAS, motivo, nome, nome)
     if todos and any(m.problema_no_download for m in todos):
         log.warning("Os meses com falha voltam na próxima rodada (o manifesto não baixa o que já veio).")
+    com_ocr_pendente = [m.nome for m in todos if m.problema_no_ocr and not m.problema_no_download]
+    if com_ocr_pendente:
+        log.warning("OCR pendente em %s: refeito na próxima rodada, sem baixar de novo (ou à mão, sem rede: "
+                    "python -m ferramentas.lote_historico --de %s --ate %s --so-processar).",
+                    ", ".join(com_ocr_pendente), com_ocr_pendente[0], com_ocr_pendente[-1])
     if any(not m.problema_no_download and m.fonte != FONTE_ACERVO for m in todos):
         log.info("Para processar (à mão, um mês por vez, em ordem cronológica): python -m "
                  "ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-processar [--executar]")

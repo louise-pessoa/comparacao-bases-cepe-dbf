@@ -28,9 +28,13 @@ página do dia pede o formulário duas vezes (para descobrir o tamanho original 
 seguintes reusam esse formulário trocando só hPagFis. O caminho traz o número da página
 ("I0001990-..."), conferido a cada página.
 
-Velocidade: o OCR de cada página começa assim que ela é baixada, em paralelo com o download das
-seguintes (a pausa entre páginas deixa o processador livre); o PDF e a conferência de um dia
-ficam prontos enquanto o dia seguinte é baixado.
+Download e OCR separados (decisão de 14/12/2026; antes andavam juntos, e um timeout do OCR na
+página 994 de 1999-04 parou o download do mês): `baixar_mes` só usa a rede e anota em
+dias_do_acervo.json cada dia com todas as páginas baixadas; `fazer_ocr_do_mes` só lê a pasta. No
+lote, o OCR roda depois do download de todos os meses da rodada, e um erro de OCR não é falha de
+download: o dia fica pendente e é refeito na vez seguinte, sem baixar de novo. No OCR, as páginas
+são lidas em paralelo (um Tesseract por núcleo) e a fase 1 de um dia roda enquanto o anterior
+termina; a página que passa do tempo é lida de novo no fim, sozinha.
 
 Uso (da raiz do repositório; usa o proxy e o SSL do .env, como a captura):
     python -m ferramentas.acervo_sdoe --mes 1999-11 --listar
@@ -49,6 +53,7 @@ from __future__ import annotations
 import argparse
 import html
 import http.cookiejar
+import json
 import logging
 import os
 import re
@@ -394,17 +399,20 @@ class Acervo:
 
 @dataclass
 class ResultadoDoMes:
-    """O que se fez num mês do acervo (usado também pelo lote_historico)."""
+    """O que se fez num mês do acervo (usado também pelo lote_historico). O download e o OCR
+    preenchem o mesmo objeto; com erro no meio, ele fica com o que já foi feito."""
 
-    dias: list[str] = field(default_factory=list)  # as datas processadas ("1999/11/30")
+    dias: list[str] = field(default_factory=list)  # as datas baixadas, ou lidas da pasta ("1999/11/30")
     paginas: int = 0
     baixadas: int = 0
     decretos: dict[str, list[str]] = field(default_factory=dict)  # data -> números no OCR
     avisos: list[str] = field(default_factory=list)
     conferidos: int = 0  # CNPJs e CACEPEs que passam no dígito verificador como lidos
     corrigidos: int = 0  # ... que a releitura corrigiu
-    a_revisar: int = 0  # números sem leitura segura e pés de decreto sob o carimbo
+    a_revisar: int = 0  # números sem leitura segura, pés de decreto sob o carimbo e páginas sem OCR
     conferencia: Path | None = None  # o conferencia.csv da pasta
+    ocr_pendente: dict[str, str] = field(default_factory=dict)  # data -> por que o OCR do dia não terminou
+    paginas_sem_ocr: int = 0  # páginas cujo OCR falhou duas vezes (no PDF sem texto, a revisar)
 
     @property
     def total_de_decretos(self) -> int:
@@ -415,6 +423,8 @@ class ResultadoDoMes:
         self.conferidos += sum(i.situacao == acervo_ocr.CONFERE for i in itens)
         self.corrigidos += sum(i.situacao == acervo_ocr.CORRIGIDO for i in itens)
         self.a_revisar += sum(i.a_revisar for i in itens)
+        self.paginas_sem_ocr += sum(i.tipo == acervo_ocr.PAGINA for i in itens)
+        self.ocr_pendente.pop(data, None)
 
 
 @dataclass(frozen=True)
@@ -422,6 +432,49 @@ class _Dia:
     data: str
     nome: str  # AAAAMMDD_PoderExecutivo
     paginas: list[Path]
+
+
+# ----------------------------------------------------------------------------
+# Os dias baixados de um mês (o que liga o download ao OCR)
+# ----------------------------------------------------------------------------
+# Decisão de 14/12/2026: no lote, o download do mês não espera o OCR, e o OCR não precisa da rede.
+# O download grava aqui cada dia com todas as páginas baixadas; o OCR lê só a pasta.
+
+NOME_DOS_DIAS = "dias_do_acervo.json"
+VERSAO_DOS_DIAS = 1
+
+
+def dias_baixados(saida: Path) -> list[_Dia]:
+    """Os dias que o download completou na pasta, em ordem; [] sem o arquivo (pasta de antes de
+    14/12/2026, ou nada baixado). Arquivo ilegível: OSError."""
+    arquivo = saida / NOME_DOS_DIAS
+    if not arquivo.exists():
+        return []
+    try:
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+        if dados.get("versao") != VERSAO_DOS_DIAS:
+            raise ValueError(f"versão {dados.get('versao')!r}")
+        return [_Dia(d["data"], d["nome"], [saida / d["nome"] / f"p{n:04d}.jpg"
+                                            for n in range(d["primeira"], d["ultima"] + 1)])
+                for d in sorted(dados["dias"], key=lambda d: d["data"])]
+    except (ValueError, KeyError, TypeError) as erro:
+        raise OSError(f"{arquivo} ilegível ({erro}): apague-o e baixe o mês de novo (as páginas já baixadas "
+                      "não são baixadas outra vez)") from erro
+
+
+def _anotar_dia_baixado(saida: Path, dia: _Dia) -> None:
+    arquivo = saida / NOME_DOS_DIAS
+    try:
+        anteriores = json.loads(arquivo.read_text(encoding="utf-8")).get("dias", []) if arquivo.exists() else []
+    except ValueError:
+        anteriores = []
+    paginas = [int(p.stem[1:]) for p in dia.paginas]
+    novo = {"data": dia.data, "nome": dia.nome, "primeira": paginas[0], "ultima": paginas[-1]}
+    dias = sorted([d for d in anteriores if d.get("data") != dia.data] + [novo], key=lambda d: d["data"])
+    parcial = arquivo.with_name(arquivo.name + ".part")
+    parcial.write_text(json.dumps({"versao": VERSAO_DOS_DIAS, "dias": dias}, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+    parcial.replace(arquivo)
 
 
 def _arquivos_do_dia(saida: Path, nome: str) -> tuple[Path, Path, Path]:
@@ -450,20 +503,87 @@ def _ocr_reaproveitado(saida: Path, dia: _Dia) -> tuple[str, list[acervo_ocr.Ite
     return txt.read_text(encoding="utf-8"), itens
 
 
+def dias_sem_ocr(saida: Path) -> list[str]:
+    """As datas baixadas na pasta cujo OCR ainda não está feito (falhou ou não rodou)."""
+    return [dia.data for dia in dias_baixados(saida)
+            if all(p.exists() for p in dia.paginas) and _ocr_reaproveitado(saida, dia) is None]
+
+
+# ----------------------------------------------------------------------------
+# Um mês: download (rede) e OCR (só a pasta)
+# ----------------------------------------------------------------------------
+
+
+def _com_o_fim_pelo_dia_seguinte(acervo: Acervo, mes: str, dia: int, caderno: Caderno) -> Caderno:
+    """O último caderno do dia (o único, às vezes: 15/06/2001, 02/01/2003) termina na página
+    antes da primeira do dia seguinte do mês. No último dia do mês, fica sem fim (None)."""
+    seguintes = [d for d in acervo.dias(mes) if d > dia]
+    if not seguintes:
+        return caderno
+    _, do_seguinte = acervo.cadernos(mes, seguintes[0])
+    fim = min(c.primeira for c in do_seguinte) - 1
+    return replace(caderno, ultima=fim) if fim >= caderno.primeira else caderno
+
+
+def baixar_mes(
+    acervo: Acervo,
+    mes: str,
+    saida: Path,
+    *,
+    dias: list[int] | None = None,
+    caderno: str = CADERNO_PADRAO,
+    registro: logging.Logger = log,
+    resultado: ResultadoDoMes | None = None,
+) -> ResultadoDoMes:
+    """Baixa as páginas do `caderno` de cada dia do mês (ou só de `dias`) em `saida` e anota cada
+    dia completo em NOME_DOS_DIAS. Página já baixada não é baixada de novo. Não faz OCR. Levanta
+    ErroAcervo/OSError; `resultado` (se passado) fica com o que foi feito até o erro."""
+    resultado = resultado if resultado is not None else ResultadoDoMes()
+    for dia in dias or acervo.dias(mes):
+        data, cadernos = acervo.cadernos(mes, dia)
+        escolhido = caderno_pedido(cadernos, caderno)
+        if escolhido is None:
+            resultado.avisos.append(f"{data}: sem o caderno {caderno} (tem {', '.join(c.nome for c in cadernos)})")
+            registro.warning("%s", resultado.avisos[-1])
+            continue
+        if escolhido.ultima is None:
+            escolhido = _com_o_fim_pelo_dia_seguinte(acervo, mes, dia, escolhido)
+        if escolhido.ultima is None:
+            resultado.avisos.append(f"{data}: {escolhido.nome} é o último caderno do dia; o fim dele não "
+                                    "aparece no acervo, pulado")
+            registro.warning("%s", resultado.avisos[-1])
+            continue
+        nome = f"{data.replace('/', '')}_{escolhido.nome_de_arquivo}"
+        pasta = saida / nome
+        pasta.mkdir(parents=True, exist_ok=True)
+        atual = _Dia(data, nome, [pasta / f"p{n:04d}.jpg" for n in range(escolhido.primeira, escolhido.ultima + 1)])
+        faltam = [p for p in atual.paginas if not p.exists()]
+        registro.info("%s: %s, páginas %d a %d (%d a baixar)", data, escolhido.nome, escolhido.primeira,
+                      escolhido.ultima, len(faltam))
+        for caminho in faltam:
+            acervo.baixar_pagina(mes, dia, int(caminho.stem[1:]), caminho)
+            resultado.baixadas += 1
+            time.sleep(acervo.pausa)
+        _anotar_dia_baixado(saida, atual)
+        resultado.dias.append(data)
+        resultado.paginas += len(atual.paginas)
+    return resultado
+
+
 def _terminar_dia(leitor, executor: ThreadPoolExecutor, saida: Path, dia: _Dia,
-                  fase_1: list[Future]) -> tuple[_Dia, str, list[acervo_ocr.ItemDeConferencia]]:
-    """Espera a fase 1 das páginas do dia, faz a fase 2 nas páginas de decreto e grava o PDF, o
-    .txt e a conferência (por último: é ela que marca o dia como feito)."""
-    leituras = [futuro.result() for futuro in fase_1]
+                  leituras: list[acervo_ocr.LeituraDaPagina],
+                  sem_ocr: list[acervo_ocr.ItemDeConferencia]) -> tuple[str, list[acervo_ocr.ItemDeConferencia]]:
+    """Faz a fase 2 nas páginas de decreto e grava o PDF, o .txt e a conferência (por último: é
+    ela que marca o dia como feito). `sem_ocr`: as páginas cujo OCR falhou, a revisar."""
     fase_2 = {i: executor.submit(leitor.fase_2, dia.paginas[i], linhas)
               for i, linhas in acervo_ocr.paginas_da_fase_2(leituras).items()}
     releituras = {i: futuro.result() for i, futuro in fase_2.items()}
-    itens = acervo_ocr.conferir_dia(dia.data, leituras, releituras)
+    itens = sem_ocr + acervo_ocr.conferir_dia(dia.data, leituras, releituras)
     pdf, txt, conferencia = _arquivos_do_dia(saida, dia.nome)
     conferencia.unlink(missing_ok=True)
     texto = acervo_ocr.montar_pdf(leituras, pdf, txt)
     acervo_ocr.gravar_conferencia_do_dia(itens, conferencia)
-    return dia, texto, itens
+    return texto, itens
 
 
 def _registrar(resultado: ResultadoDoMes, dia: _Dia, texto: str, itens: list[acervo_ocr.ItemDeConferencia],
@@ -476,25 +596,124 @@ def _registrar(resultado: ResultadoDoMes, dia: _Dia, texto: str, itens: list[ace
                   contagem[acervo_ocr.CONFERE], contagem[acervo_ocr.CORRIGIDO], contagem[acervo_ocr.REVISAR])
 
 
-def _colher(dias_no_ocr: list[Future], resultado: ResultadoDoMes, registro: logging.Logger, esperar: bool) -> None:
-    """Registra, na ordem, os dias cujo OCR terminou (com `esperar`, todos)."""
-    while dias_no_ocr and (esperar or dias_no_ocr[0].done()):
-        try:
-            dia, texto, itens = dias_no_ocr.pop(0).result()
-        except acervo_ocr.ErroOcrDoAcervo as erro:
-            raise ErroAcervo(f"OCR: {erro}") from erro
-        _registrar(resultado, dia, texto, itens, registro)
+def _pendente(resultado: ResultadoDoMes, dia: _Dia, motivo: str, registro: logging.Logger) -> None:
+    resultado.ocr_pendente[dia.data] = motivo
+    resultado.avisos.append(f"{dia.data}: OCR não terminou ({motivo}); refeito na próxima vez, sem baixar de novo")
+    registro.warning("%s", resultado.avisos[-1])
 
 
-def _com_o_fim_pelo_dia_seguinte(acervo: Acervo, mes: str, dia: int, caderno: Caderno) -> Caderno:
-    """O último caderno do dia (o único, às vezes: 15/06/2001, 02/01/2003) termina na página
-    antes da primeira do dia seguinte do mês. No último dia do mês, fica sem fim (None)."""
-    seguintes = [d for d in acervo.dias(mes) if d > dia]
-    if not seguintes:
-        return caderno
-    _, do_seguinte = acervo.cadernos(mes, seguintes[0])
-    fim = min(c.primeira for c in do_seguinte) - 1
-    return replace(caderno, ultima=fim) if fim >= caderno.primeira else caderno
+def _contar_dia(resultado: ResultadoDoMes, dia: _Dia) -> None:
+    """O dia lido da pasta (sem download nesta execução) entra nos dias e nas páginas do mês."""
+    if dia.data not in resultado.dias:
+        resultado.dias.append(dia.data)
+        resultado.paginas += len(dia.paginas)
+
+
+def fazer_ocr_do_mes(
+    saida: Path,
+    *,
+    datas: list[str] | None = None,
+    cfg_ocr=None,
+    registro: logging.Logger = log,
+    leitor=None,
+    resultado: ResultadoDoMes | None = None,
+) -> ResultadoDoMes:
+    """O OCR dos dias baixados em `saida` (NOME_DOS_DIAS; ou só de `datas`), sem rede: o PDF
+    pesquisável, o .txt e a conferência de cada dia e o conferencia.csv da pasta. O OCR de um dia
+    já feito é reaproveitado. As páginas são lidas em paralelo (um processo do Tesseract por
+    núcleo); a que passa do tempo é lida de novo no fim, sozinha (acervo_ocr.TIMEOUT_DA_NOVA_TENTATIVA),
+    e, falhando de novo, entra sem texto e vai para revisar. Outro erro (Tesseract, imagem, disco)
+    deixa o dia em `resultado.ocr_pendente` e segue para o seguinte. `leitor`: o OCR (padrão: o
+    Tesseract de `cfg_ocr`). Levanta OSError só com NOME_DOS_DIAS ilegível."""
+    resultado = resultado if resultado is not None else ResultadoDoMes()
+    a_fazer: list[_Dia] = []
+    for dia in dias_baixados(saida):
+        if datas is not None and dia.data not in datas:
+            continue
+        _contar_dia(resultado, dia)
+        if not all(p.exists() for p in dia.paginas):
+            _pendente(resultado, dia, "faltam páginas na pasta: baixe o mês de novo", registro)
+            continue
+        feito = _ocr_reaproveitado(saida, dia)
+        if feito is not None:
+            _registrar(resultado, dia, *feito, registro)
+        else:
+            a_fazer.append(dia)
+    if a_fazer:
+        with ExitStack() as pilha:
+            if leitor is None:
+                if cfg_ocr is None:
+                    from dbf_cepe.config import ConfiguracaoOcr
+
+                    cfg_ocr = ConfiguracaoOcr()
+                try:
+                    leitor = pilha.enter_context(acervo_ocr.abrir_leitor(cfg_ocr))
+                except acervo_ocr.ErroOcrDoAcervo as erro:
+                    for dia in a_fazer:
+                        _pendente(resultado, dia, str(erro), registro)
+                    a_fazer = []
+            if a_fazer:
+                registro.info("OCR de %d dia(s) em %s...", len(a_fazer), saida)
+                _ocr_dos_dias(leitor, pilha, saida, a_fazer, resultado, registro)
+    if resultado.decretos:
+        resultado.conferencia = saida / NOME_DA_CONFERENCIA
+        no_csv = acervo_ocr.gravar_csv_do_mes(saida, resultado.conferencia)
+        registro.info("Conferência dos CNPJs e CACEPEs dos decretos: %s (%d item(ns) a revisar na pasta)",
+                      resultado.conferencia, no_csv)
+    return resultado
+
+
+def _ocr_dos_dias(leitor, pilha: ExitStack, saida: Path, dias: list[_Dia], resultado: ResultadoDoMes,
+                  registro: logging.Logger) -> None:
+    """A fase 1 de um dia roda enquanto o anterior termina (fase 2 e arquivos). Os dias com página
+    que passou do tempo ficam para o fim, quando ela é lida de novo sem nada em paralelo."""
+    executor = pilha.enter_context(ThreadPoolExecutor(os.cpu_count() or 1, "acervo_ocr"))
+
+    def comecar(dia: _Dia) -> list[Future]:
+        return [executor.submit(leitor.fase_1, p, int(p.stem[1:])) for p in dia.paginas]
+
+    adiados: list[tuple[_Dia, list[acervo_ocr.LeituraDaPagina | None], dict[int, BaseException]]] = []
+    try:
+        em_andamento = comecar(dias[0])
+        for i, dia in enumerate(dias):
+            fase_1, em_andamento = em_andamento, (comecar(dias[i + 1]) if i + 1 < len(dias) else [])
+            leituras: list[acervo_ocr.LeituraDaPagina | None] = []
+            sem_tempo: dict[int, BaseException] = {}
+            try:
+                for j, futuro in enumerate(fase_1):
+                    try:
+                        leituras.append(futuro.result())
+                    except acervo_ocr.TempoEsgotado as erro:
+                        leituras.append(None)
+                        sem_tempo[j] = erro
+                if sem_tempo:
+                    registro.warning("%s: %d página(s) passaram do tempo do OCR; lidas de novo no fim, sozinhas",
+                                     dia.data, len(sem_tempo))
+                    adiados.append((dia, leituras, sem_tempo))
+                    continue
+                _registrar(resultado, dia, *_terminar_dia(leitor, executor, saida, dia, leituras, []), registro)
+            except (acervo_ocr.ErroOcrDoAcervo, OSError) as erro:  # OSError: JPEG quebrado, disco
+                _pendente(resultado, dia, str(erro), registro)
+        for dia, leituras, sem_tempo in adiados:
+            try:
+                sem_ocr = []
+                for j in sem_tempo:
+                    pagina = int(dia.paginas[j].stem[1:])
+                    try:
+                        leituras[j] = leitor.fase_1(dia.paginas[j], pagina, acervo_ocr.TIMEOUT_DA_NOVA_TENTATIVA)
+                    except acervo_ocr.TempoEsgotado as erro:
+                        leituras[j] = acervo_ocr.pagina_sem_ocr(dia.paginas[j], pagina)
+                        sem_ocr.append(acervo_ocr.item_da_pagina_sem_ocr(dia.data, pagina, erro))
+                        resultado.avisos.append(f"{dia.data}: a página {pagina} ficou sem OCR (passou do tempo duas "
+                                                "vezes); está no PDF sem texto, a revisar na imagem")
+                        registro.warning("%s", resultado.avisos[-1])
+                texto, itens = _terminar_dia(leitor, executor, saida, dia, leituras, sem_ocr)
+                _registrar(resultado, dia, texto, itens, registro)
+            except (acervo_ocr.ErroOcrDoAcervo, OSError) as erro:  # OSError: JPEG quebrado, disco
+                _pendente(resultado, dia, str(erro), registro)
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
 
 
 def processar_mes(
@@ -509,87 +728,21 @@ def processar_mes(
     registro: logging.Logger = log,
     leitor=None,
 ) -> ResultadoDoMes:
-    """Baixa as páginas do `caderno` de cada dia do mês (ou só de `dias`) em `saida` e, com
-    `ocr`, gera o PDF pesquisável, o .txt e a conferência de cada dia e o conferencia.csv da
-    pasta. O OCR de cada página roda enquanto as seguintes são baixadas. Página já baixada não é
-    baixada de novo, e o OCR de um dia já feito é reaproveitado. `leitor`: o OCR (padrão: o
-    Tesseract de `cfg_ocr`). Levanta ErroAcervo/OSError; com erro no meio, os dias já baixados
-    terminam o OCR antes (para serem reaproveitados na próxima vez)."""
+    """Baixa o mês (`baixar_mes`) e, com `ocr`, faz o OCR dos dias baixados depois
+    (`fazer_ocr_do_mes`). Com erro no download, o OCR dos dias já completos roda antes de o erro
+    subir (eles ficam prontos para a próxima vez)."""
     resultado = ResultadoDoMes()
-    with ExitStack() as pilha:
-        if ocr:
-            if leitor is None:
-                if cfg_ocr is None:
-                    from dbf_cepe.config import ConfiguracaoOcr
-
-                    cfg_ocr = ConfiguracaoOcr()
-                try:
-                    leitor = pilha.enter_context(acervo_ocr.abrir_leitor(cfg_ocr))
-                except acervo_ocr.ErroOcrDoAcervo as erro:
-                    raise ErroAcervo(str(erro)) from erro
-            # O das páginas entra antes: ao sair (em ordem inversa), os dias terminam antes de ele fechar.
-            paginas_no_ocr = pilha.enter_context(ThreadPoolExecutor(os.cpu_count() or 1, "acervo_ocr"))
-            dias_em_andamento = pilha.enter_context(ThreadPoolExecutor(1, "acervo_dia"))
-        dias_no_ocr: list[Future] = []
-        do_dia: dict[Path, Future] = {}  # fase 1 das páginas do dia em andamento
-        try:
-            for dia in dias or acervo.dias(mes):
-                data, cadernos = acervo.cadernos(mes, dia)
-                escolhido = caderno_pedido(cadernos, caderno)
-                if escolhido is None:
-                    resultado.avisos.append(f"{data}: sem o caderno {caderno} (tem {', '.join(c.nome for c in cadernos)})")
-                    registro.warning("%s", resultado.avisos[-1])
-                    continue
-                if escolhido.ultima is None:
-                    escolhido = _com_o_fim_pelo_dia_seguinte(acervo, mes, dia, escolhido)
-                if escolhido.ultima is None:
-                    resultado.avisos.append(f"{data}: {escolhido.nome} é o último caderno do dia; o fim dele não "
-                                            "aparece no acervo, pulado")
-                    registro.warning("%s", resultado.avisos[-1])
-                    continue
-                nome = f"{data.replace('/', '')}_{escolhido.nome_de_arquivo}"
-                pasta = saida / nome
-                pasta.mkdir(parents=True, exist_ok=True)
-                atual = _Dia(data, nome, [pasta / f"p{n:04d}.jpg" for n in range(escolhido.primeira, escolhido.ultima + 1)])
-                faltam = [p for p in atual.paginas if not p.exists()]
-                registro.info("%s: %s, páginas %d a %d (%d a baixar)", data, escolhido.nome, escolhido.primeira,
-                              escolhido.ultima, len(faltam))
-                feito = _ocr_reaproveitado(saida, atual) if ocr and not faltam else None
-                fazer_ocr = ocr and feito is None
-                do_dia = {p: paginas_no_ocr.submit(leitor.fase_1, p, int(p.stem[1:]))
-                          for p in atual.paginas if p not in faltam} if fazer_ocr else {}
-                for caminho in faltam:
-                    acervo.baixar_pagina(mes, dia, int(caminho.stem[1:]), caminho)
-                    resultado.baixadas += 1
-                    if fazer_ocr:
-                        do_dia[caminho] = paginas_no_ocr.submit(leitor.fase_1, caminho, int(caminho.stem[1:]))
-                    time.sleep(acervo.pausa)
-                resultado.dias.append(data)
-                resultado.paginas += len(atual.paginas)
-                if feito is not None:
-                    _colher(dias_no_ocr, resultado, registro, esperar=True)  # mantém a ordem dos dias
-                    _registrar(resultado, atual, *feito, registro)
-                elif fazer_ocr:
-                    dias_no_ocr.append(dias_em_andamento.submit(
-                        _terminar_dia, leitor, paginas_no_ocr, saida, atual, [do_dia[p] for p in atual.paginas]))
-                do_dia = {}
-                _colher(dias_no_ocr, resultado, registro, esperar=False)
-            if dias_no_ocr:
-                registro.info("Terminando o OCR dos últimos dias...")
-            _colher(dias_no_ocr, resultado, registro, esperar=True)
-        except BaseException as erro:
-            for futuro in do_dia.values():  # o dia que estava sendo baixado não termina
-                futuro.cancel()
-            if ocr and isinstance(erro, KeyboardInterrupt):
-                paginas_no_ocr.shutdown(wait=False, cancel_futures=True)
-            elif dias_no_ocr:
-                registro.info("Terminando o OCR dos dias já baixados antes de parar...")
-            raise
+    try:
+        baixar_mes(acervo, mes, saida, dias=dias, caderno=caderno, registro=registro, resultado=resultado)
+    except (ErroAcervo, OSError):
+        if ocr and resultado.dias:
+            registro.info("Fazendo o OCR dos dias já baixados antes de parar...")
+            fazer_ocr_do_mes(saida, datas=list(resultado.dias), cfg_ocr=cfg_ocr, registro=registro, leitor=leitor,
+                             resultado=resultado)
+        raise
     if ocr and resultado.dias:
-        resultado.conferencia = saida / NOME_DA_CONFERENCIA
-        no_csv = acervo_ocr.gravar_csv_do_mes(saida, resultado.conferencia)
-        registro.info("Conferência dos CNPJs e CACEPEs dos decretos: %s (%d item(ns) a revisar na pasta)",
-                      resultado.conferencia, no_csv)
+        fazer_ocr_do_mes(saida, datas=list(resultado.dias), cfg_ocr=cfg_ocr, registro=registro, leitor=leitor,
+                         resultado=resultado)
     return resultado
 
 
