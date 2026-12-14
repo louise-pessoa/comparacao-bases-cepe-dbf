@@ -397,20 +397,36 @@ O que aparece em cada uma:
   mês com cadernos, decretos, inéditos, para conferir e gravados na base, o mês encerrado, os avisos, como "nenhum
   caderno de hoje", e o que fazer). Na rotina, **parar num mês é `❌`**: é o sinal de que algo precisa ser resolvido à
   mão. "Conferir duplicata" não é falha: aparece no texto do `✅`;
-- `❌ Interrompido`: um erro parou a execução antes ou no meio (a fila ilegível, sobra em `dados\pendentes`, `PASTA_DBF`
-  inacessível, outra execução da rotina em andamento, Ctrl+C);
+- `❌ Não começou`: um erro impediu a execução de começar (o `.env` recusado, por exemplo uma pasta ou um
+  `OCR_*` inválido; pastas do histórico no formato antigo; a fila ilegível; outra execução da rotina em andamento).
+  Com o `.env` recusado, o token, o proxy e a pasta dos logs ainda são lidos dele para avisar; se o problema for
+  justamente o token ou o repositório, não há como avisar daqui, e quem avisa é o vigia (abaixo);
+- `❌ Interrompido`: um erro parou a execução no meio (sobra em `dados\pendentes`, `PASTA_DBF` inacessível, Ctrl+C);
 - `❌ A rodada anterior não terminou` (só no download): a trava dela ficou para trás (PC desligado no meio ou parada pelo
   limite de 11 horas);
 - o **título** mostra o último estado (`Rotina diária — ✅ ok em 15/12 22:07`), visível na lista de issues sem abrir
   nada. Uma execução que começou e nunca terminou deixa o título em `⏳ em andamento desde ...`;
-- execução sem nada a fazer só atualiza o título: `✅ nada a baixar` (a fila do download acabou) e `⏸ desligada` (a
-  rotina com `ROTINA_DIARIA_ATIVA=nao`).
+- execução sem nada a fazer só atualiza o título: `✅ nada a baixar` (a fila do download acabou), `⏳ outra rodada ainda
+  em andamento` (o download da manhã ou da noite enquanto o anterior ainda baixa) e `⏸ desligada` (a rotina com
+  `ROTINA_DIARIA_ATIVA=nao`).
 
 **Notificação no celular e no e-mail:** os comentários saem com o seu token, e o GitHub não notifica ninguém do que a
 própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
 comentário que começa com ❌ nessas duas issues; essa resposta chega como notificação para quem acompanha a issue (quem
 a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
 `main`.
+
+**Vigia (execução que nem rodou):** PC desligado ou sem rede, tarefa do Agendador desativada, token vencido ou uma
+execução travada não comentam nada. Para isso, o workflow `.github/workflows/vigia-das-notificacoes.yml`
+(`ferramentas/vigia_das_notificacoes.py`) roda no próprio GitHub de hora em hora e confere a data no fim do título de
+cada issue aberta: se ela é anterior ao último horário do Agendador com mais de 2 horas de atraso (download: todo dia
+07:30 e 19:30; rotina: terça a sábado 22:00, horário de Recife), comenta `⏰ Sem notícia` como `github-actions`, com as
+causas prováveis, e a notificação chega. Repete o aviso a cada 24 horas enquanto o título não mudar. Para conferir na
+hora: aba **Actions** → **Vigia das notificações** → **Run workflow** (o resultado de cada issue fica no resumo da
+execução). Os horários são os padrões dos scripts `agendar_*.ps1`: se registrar a tarefa com outros (`-Manha`,
+`-Noite`, `-Hora`), mude também `AGENDAS` no script do vigia. O GitHub desliga workflows agendados de repositório
+público depois de 60 dias sem commit (avisa por e-mail antes); para religar: **Actions** → **Vigia das notificações** →
+**Enable workflow**.
 
 O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy recusando viram um aviso no
 `logs\pipeline.log`, e a execução segue (depois da primeira falha, ela não tenta mais naquela execução). Na rotina, o
@@ -443,8 +459,9 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
    No celular, o app **GitHub Mobile** com as notificações ligadas; no GitHub, **Settings** → **Notifications** →
    *Participating, @mentions and custom* com *Email* e/ou *GitHub Mobile* marcados.
 
-Para desligar tudo, apague o `NOTIFICACAO_GITHUB_TOKEN` do `.env`; para desligar um assunto só, deixe o número da issue
-dele em branco (a execução avisa no log). Não feche as issues: cada execução as reabre.
+Para desligar tudo, apague o `NOTIFICACAO_GITHUB_TOKEN` do `.env` e feche as issues (o vigia só confere as abertas);
+para desligar um assunto só, deixe o número da issue dele em branco (a execução avisa no log) e feche a issue dele.
+Enquanto a automação comenta, não feche as issues: cada execução as reabre.
 
 ## Etapa 1b: separar os decretos (`--separar`)
 

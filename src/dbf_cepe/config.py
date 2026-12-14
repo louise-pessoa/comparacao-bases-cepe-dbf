@@ -6,6 +6,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
@@ -409,3 +410,28 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
     )
     validar_configuracao(cfg)
     return cfg
+
+
+def configuracao_para_avisar(arquivo_env: Path | None = None) -> Configuracao:
+    """Só o necessário para notificar no GitHub (e escrever o log) quando `carregar_configuracao`
+    recusou o .env: NOTIFICACAO_GITHUB_*, HTTPS_PROXY, SSL_ESTRITO e PASTA_LOGS. Cada uma que também
+    estiver inválida fica com o padrão (sem notificação, sem proxy, TLS estrito, "logs"), sem erro.
+    As outras pastas são as padrão e não são validadas: não serve para rodar nenhuma etapa."""
+    valores = {**dotenv_values(arquivo_env or RAIZ / ".env"), **os.environ}
+
+    def ou_padrao(ler: Callable[[], Any], padrao: Any) -> Any:
+        try:
+            return ler()
+        except ErroConfiguracao:
+            return padrao
+
+    return Configuracao(
+        pasta_temp=RAIZ / "dados/pendentes", pasta_cadernos=RAIZ / "dados/cadernos", pasta_erros=RAIZ / "dados/erros",
+        pasta_ocr=RAIZ / "dados/leitura tesseract", pasta_normalizados=RAIZ / "dados/normalizados",
+        pasta_logs=ou_padrao(lambda: _resolver_caminho("PASTA_LOGS", (valores.get("PASTA_LOGS") or "").strip()
+                                                       or "logs"), RAIZ / "logs"),
+        pasta_dbf=None,
+        proxy_https=ou_padrao(lambda: _ler_proxy(valores.get("HTTPS_PROXY") or ""), None),
+        ssl_estrito=ou_padrao(lambda: _ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True), True),
+        github=ou_padrao(lambda: _ler_github(valores), None),
+    )

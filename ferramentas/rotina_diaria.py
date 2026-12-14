@@ -60,7 +60,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from dbf_cepe import captura, saida
-from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao
+from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao, configuracao_para_avisar
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
 from dbf_cepe.pipeline.duplicidade import PastaDbfIndisponivel
 from dbf_cepe.pipeline.lote import listar_pdfs
@@ -396,6 +396,12 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
     except (ErroDeUso, ErroConfiguracao, ErroRegistro, PastaDbfIndisponivel, captura.ErroCaptura,
             limpeza_dos_cadernos.ErroLimpeza, OSError) as erro:
         execucao.erro = str(erro)
+        if cfg is None:  # o .env recusado: o log e o GitHub com o que der para ler dele
+            minima = configuracao_para_avisar()
+            lh._configurar_log(minima.pasta_logs)
+            execucao.erro = f".env com problema: {erro}"
+            if not args.sem_notificacao:
+                github = notificacao_github.Notificador(minima, notificacao_github.ROTINA)
         saida.erro_fatal(log, execucao.erro)
     except KeyboardInterrupt:
         saida.erro_fatal(log, "Interrompido (Ctrl+C). O mês em andamento pode ter PDFs em dados/pendentes.")
@@ -403,7 +409,7 @@ def main(argv: list[str] | None = None, hoje: date | None = None) -> int:
             github.terminou(False, [], interrompido="Ctrl+C (o mês em andamento pode ter PDFs em dados/pendentes)")
         return 130
 
-    pasta_logs = cfg.pasta_logs if cfg else Path("logs")
+    pasta_logs = cfg.pasta_logs if cfg else configuracao_para_avisar().pasta_logs
     try:
         resumo = gravar_resumo(pasta_logs, linhas_do_resumo(execucao))
     except OSError as erro:

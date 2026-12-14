@@ -103,7 +103,7 @@ from ferramentas import acervo_sdoe
 from ferramentas import download_automatico as fila
 from ferramentas import notificacao_github
 from dbf_cepe.cli import _configurar_log, capturar
-from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao
+from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao, configuracao_para_avisar
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
 from dbf_cepe.pipeline.lote import Destino, executar, listar_pdfs
 from dbf_cepe.pipeline.registro import ErroRegistro
@@ -676,17 +676,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if any(j.conflitos for j in juncoes) else 0
     if (args.de is None or args.ate is None) and not args.automatico:
         parser.error("informe --de e --ate (ou use --reorganizar ou --automatico)")
+    if args.automatico:
+        return _main_automatico(args)
     try:
-        antigas = pastas_no_formato_antigo()
-        if antigas:
-            raise ErroDeUso(
-                f"{len(antigas)} pasta(s) de mês no formato antigo em {PASTA_HISTORICO} (ex.: {antigas[0].name}); "
-                "rode antes: python -m ferramentas.lote_historico --reorganizar --executar"
-            )
-        if args.automatico:
-            cfg = carregar_configuracao()
-            _configurar_log(cfg.pasta_logs)
-            return _main_automatico(cfg, args)
+        _recusar_formato_antigo()
         lista = meses(args.de, args.ate)
         ler_proximo_mes()  # ilegível: recusa antes de começar, não depois de gravar um mês
         cfg = carregar_configuracao()
@@ -770,13 +763,33 @@ def _anotar_na_fila(todos: list[Mes]) -> None:
         saida.aviso(log, "Fila do download automático não atualizada: %s", erro)
 
 
-def _main_automatico(cfg: Configuracao, args: argparse.Namespace) -> int:
+def _recusar_formato_antigo() -> None:
+    antigas = pastas_no_formato_antigo()
+    if antigas:
+        raise ErroDeUso(
+            f"{len(antigas)} pasta(s) de mês no formato antigo em {PASTA_HISTORICO} (ex.: {antigas[0].name}); "
+            "rode antes: python -m ferramentas.lote_historico --reorganizar --executar"
+        )
+
+
+def _main_automatico(args: argparse.Namespace) -> int:
+    """Toda falha, também a de antes de a rodada começar (.env recusado, pastas no formato antigo,
+    fila ilegível), vira "❌" na issue: no Agendador, ninguém vê a tela."""
+    try:
+        cfg = carregar_configuracao()
+    except ErroConfiguracao as erro:
+        _configurar_log(configuracao_para_avisar().pasta_logs)
+        saida.erro_fatal(log, str(erro))
+        notificacao_github.avisar_que_nao_comecou(notificacao_github.DOWNLOAD, f".env com problema: {erro}")
+        return 2
+    _configurar_log(cfg.pasta_logs)
     notificador = notificacao_github.Notificador(cfg)
     try:
+        _recusar_formato_antigo()
         return baixar_automatico(cfg, args.de, args.ate, args.meses, notificador)
     except (captura.ErroCaptura, OSError, fila.ErroFila, ErroDeUso) as erro:
         saida.erro_fatal(log, f"Download automático interrompido: {erro}")
-        notificador.terminou(False, [], interrompido=str(erro))  # também antes de começar (fila ilegível)
+        notificador.terminou(False, [], interrompido=str(erro))  # antes de começar, vira "Não começou"
         return 2
     except KeyboardInterrupt:
         saida.erro_fatal(log, "Interrompido (Ctrl+C). Rode de novo: o manifesto não baixa o que já veio.")
@@ -830,7 +843,7 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
     """`--automatico`: baixa os `quantidade` meses mais antigos da fila que ainda faltam (ver
     ferramentas/download_automatico.py). Só download: nada é separado nem gravado na base.
     Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa. Com `notificador`, avisa
-    no GitHub o começo e o fim da rodada (não a rodada que não começa por outra em andamento)."""
+    no GitHub o começo e o fim da rodada (a que não começa por outra em andamento só muda o título)."""
     notificador = notificador or notificacao_github.Notificador(replace(cfg, github=None))
     hoje = _hoje()
     nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fim_da_fila(cfg, hoje))]
@@ -839,6 +852,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
         if not livre:
             log.info("Download automático: outra rodada ainda está baixando (%s, trava em %s). "
                      "Esta não faz nada.", trava.dona, trava.arquivo)
+            # Só o título, com a hora: o vigia do GitHub vê que o PC está ligado e rodando.
+            notificador.nada_a_fazer("⏳ outra rodada ainda em andamento")
             return 0
         estado = fila.ler_estado(PASTA_HISTORICO)
         escolhidos = fila.proximos(estado, nomes, quantidade)
