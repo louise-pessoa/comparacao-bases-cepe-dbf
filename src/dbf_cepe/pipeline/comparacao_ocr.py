@@ -82,9 +82,13 @@ class Diferenca:
     caderno: str  # trecho do caderno (vazio: só na base)
     base: str  # trecho do OCR da base (vazio: falta na base)
     motivo: str
+    releituras: tuple[str, ...] = ()  # o que cada releitura leu (só se houve releitura)
 
     def __str__(self) -> str:
-        return f"[caderno: {self.caderno or '(nada)'} | base: {self.base or '(nada)'}] {self.motivo}"
+        texto = f"[caderno: {self.caderno or '(nada)'} | base: {self.base or '(nada)'}] {self.motivo}"
+        if self.releituras:
+            texto += f" (releituras: {' / '.join(r or '(nada)' for r in self.releituras)})"
+        return texto
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,8 @@ class ResultadoOcr:
     relidos_conferem: int = 0  # todas as releituras deram o número do caderno (explicada)
     relidos_confirmam_a_base: int = 0  # todas deram o número que o OCR leu
     relidos_divergentes: int = 0  # as releituras discordam
+    # Cada número relido: (caderno, leitura do OCR, releituras), para medir cada releitura.
+    relidos: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
 
     @property
     def sem_diferenca_de_verdade(self) -> bool:
@@ -185,31 +191,34 @@ def julgar_releituras(leituras: Sequence[str], caderno: str, lido: str) -> str:
 
 def _explicar_troca(
     caderno: list[_Token], base: list[_Token], confianca_critica: float, releitor: Releitor | None = None
-) -> tuple[str | None, str | None]:
-    """(None se a troca é ruído do OCR, senão o motivo; o resultado da releitura, se houve)."""
+) -> tuple[str | None, str | None, tuple[str, ...]]:
+    """(None se a troca é ruído do OCR, senão o motivo; o resultado da releitura, se houve; as
+    releituras)."""
     a, b = "".join(t.normal for t in caderno), "".join(t.normal for t in base)
     if a == b:
-        return None, None
+        return None, None, ()
     pouca_confianca = min(t.confianca for t in base) < confianca_critica
     if any(c.isdigit() for c in a):
         if pouca_confianca and _parecido(a, b) >= PARECIDO_COM_POUCA_CONFIANCA:
-            return None, None
+            return None, None, ()
         if pouca_confianca:
-            return NUMERO_POUCO_CONFIAVEL, None
+            return NUMERO_POUCO_CONFIAVEL, None, ()
         origens = tuple(o for t in base for o in t.origens)
         leituras = releitor(origens) if releitor is not None and origens and _algarismos(b) else None
         if not leituras:
-            return NUMERO_COM_CONFIANCA, None
+            return NUMERO_COM_CONFIANCA, None, ()
+        leituras = tuple(leituras)
         julgamento = julgar_releituras(leituras, a, b)
         if julgamento == CONFERE:
-            return None, CONFERE
-        return (NUMERO_COM_CONFIANCA if julgamento == CONFIRMA_A_BASE else NUMERO_RELEITURA_DIVERGENTE), julgamento
+            return None, CONFERE, leituras
+        motivo = NUMERO_COM_CONFIANCA if julgamento == CONFIRMA_A_BASE else NUMERO_RELEITURA_DIVERGENTE
+        return motivo, julgamento, leituras
     if min(_distancia(a, b), _distancia(a.translate(CONFUSOES), b.translate(CONFUSOES))) <= 1:
-        return None, None  # uma letra trocada: "NBM" -> "NEM", "a" -> "2", "do" -> "de" (calibração de 23/11/2026)
+        return None, None, ()  # uma letra trocada: "NBM" -> "NEM", "a" -> "2", "do" -> "de" (calibração de 23/11/2026)
     semelhanca = _parecido(a.translate(CONFUSOES), b.translate(CONFUSOES))
     if semelhanca >= PARECIDO or (pouca_confianca and semelhanca >= PARECIDO_COM_POUCA_CONFIANCA):
-        return None, None
-    return "palavra diferente", None
+        return None, None, ()
+    return "palavra diferente", None, ()
 
 
 def comparar_com_ocr(
@@ -223,6 +232,7 @@ def comparar_com_ocr(
     nao_explicadas: list[Diferenca] = []
     explicadas = 0
     julgamentos: list[str] = []
+    relidos: list[tuple[str, str, tuple[str, ...]]] = []
     for etiqueta, i1, i2, j1, j2 in operacoes.get_opcodes():
         if etiqueta in ("equal", "insert"):  # "insert": texto que só está na base, ignorado
             continue
@@ -234,16 +244,17 @@ def comparar_com_ocr(
             else:
                 nao_explicadas.append(Diferenca(trecho_caderno, "", "falta na base"))
             continue
-        motivo, julgamento = _explicar_troca(caderno[i1:i2], base[j1:j2], confianca_critica, releitor)
+        motivo, julgamento, leituras = _explicar_troca(caderno[i1:i2], base[j1:j2], confianca_critica, releitor)
         if julgamento is not None:
             julgamentos.append(julgamento)
+            relidos.append((trecho_caderno, trecho_base, leituras))
         if motivo is None:
             explicadas += 1
         else:
-            nao_explicadas.append(Diferenca(trecho_caderno, trecho_base, motivo))
+            nao_explicadas.append(Diferenca(trecho_caderno, trecho_base, motivo, leituras))
     return ResultadoOcr(
         tuple(nao_explicadas), explicadas, julgamentos.count(CONFERE), julgamentos.count(CONFIRMA_A_BASE),
-        julgamentos.count(DIVERGENTE),
+        julgamentos.count(DIVERGENTE), tuple(relidos),
     )
 
 

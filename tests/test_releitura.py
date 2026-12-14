@@ -80,6 +80,9 @@ def test_releituras_que_discordam_nao_decidem_nada():
     # Releituras que discordam não rebaixam o número: no período ruim, continua indo para conferir
     # (um decreto diferente não passa como "não comparado").
     assert decidir_em_periodo_ruim(resultado) == CONFERIR
+    # A diferença mostra o que cada releitura leu, e o resultado guarda o número relido.
+    assert str(resultado.nao_explicadas[0]).endswith("(releituras: 48.565 / 48.585 / 48.565)")
+    assert resultado.relidos == (("48.565", "48.585", ("48.565", "48.585", "48.565")),)
 
 
 def test_sem_releitor_ou_sem_origem_nada_muda():

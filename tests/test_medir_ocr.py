@@ -194,6 +194,17 @@ def test_tabela_mostra_a_releitura():
     assert "releitura" not in sem
 
 
+def test_tabela_mostra_cada_releitura():
+    relidos = (("48.565", "48.585", ("48.565", "48.585", "48.565", "48.565")),
+               ("3º", "2º", ("30", "2", "3", "3º")))
+    pares = [mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", "a", 90.0, releitura=(1, 0, 1), relidos=relidos)]
+    controle = [("12", "15", ("15", "15", "15", "15"))]
+    tabela = mo.tabela_diferencas(pares, {"nao_explicadas": [5], "releitura": [(0, 1, 0)], "relidos": controle})
+    assert ("cada releitura, mesmo número (2), dá o caderno/dá a base: Tesseract 400 1/0; Tesseract 300 binarizado "
+            "0/2; Tesseract 400 sem lista 2/0; RapidOCR 2/0; a maioria dá o caderno: 1") in tabela
+    assert "cada releitura, controle (1), dá o caderno/dá a base: Tesseract 400 0/1;" in tabela
+
+
 def test_main_motor_e_releitura_nas_opcoes(tmp_path):
     with pytest.raises(SystemExit):
         mo.main([str(tmp_path), "--motor", "easyocr"])
