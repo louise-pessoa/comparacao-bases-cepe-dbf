@@ -892,22 +892,6 @@ def test_heranca_nao_atravessa_sobra_longa():
     assert ultima.orgao_do_titulo is None
 
 
-# ---------------------------------------------------------------------------
-# Uma fonte só: a ferramenta de levantamento usa as mesmas RegEx
-# (vindo do antigo tests/test_atos_acessorios.py)
-# ---------------------------------------------------------------------------
-
-
-def test_localizar_exemplos_usa_as_mesmas_regex_de_regras_atos():
-    import localizar_exemplos as lx
-
-    assert lx._ERRATA is ra.ERRATA_LINHA
-    assert lx._REPUBLICACAO is ra.REPUBLICACAO_MARCADOR
-    assert lx._RETIFICACAO is ra.RETIFICACAO_LINHA
-    assert lx.ato_referido("ERRATA Na Portaria SDS nº 2508, de 15/04/2026") == "Portaria 2508"
-    assert lx.ato_referido("ERRATA A PUBLICAÇÃO DO TERMO") == "?"
-
-
 def test_ato_referido_da_errata_traz_numero_ano_e_destino():
     ref = ra.ato_referido_da_errata("ERRATA No art. 4º do Decreto nº 61.560, de 19 de outubro de 2026")
     assert (ref.especie, ref.numero, ref.ano, ref.destino, ref.rotulo) == ("Decreto", "61560", "2026", "decreto", "Decreto 61.560")

@@ -742,7 +742,6 @@ garantia extra, o endereço pode ser bloqueado no firewall.
 ## Ferramentas (fora do pipeline)
 
 ```bash
-python -m ferramentas.localizar_exemplos            # acha erratas, republicações e formatos de edital/portaria
 python -m ferramentas.regressao_separador main      # a separação dos decretos mudou em relação ao commit main?
 python -m ferramentas.regressao_separador main --detalhes  # e o que mudou, decreto a decreto
 python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para os editais
@@ -752,16 +751,11 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # 
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
 python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
 python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
-python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
 python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Poder Executivo do dia e faz o OCR
 ```
 
-- `localizar_exemplos` só lê `dados/cadernos`. Copia cada página achada, uma por PDF, para `dados/exemplos` (sem
-  sobrescrever) e grava um `relatorio.txt`. Use `--sem-paginas` para só o relatório e `--cabecalhos
-  EDITAL,PORTARIA,RESOLUÇÃO` para escolher as espécies. Os critérios são aproximados de propósito: é melhor olhar uma
-  página a mais do que perder um exemplo.
 - `regressao_separador` extrai um commit antigo e compara, caderno a caderno, os decretos separados. Sai com código 1 se
   algum diferir.
 - `medir_criterio` só lê. Procura PDFs nas pastas (e subpastas) dadas, aplica o critério de aprovação da leitura em
@@ -771,15 +765,6 @@ python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Pod
   `fecho repetido`, `sem abertura`, `outro cabeçalho`, `expediente`, `DBF sem tipo`), com alguns exemplos. `--json
   ARQUIVO` grava tudo; `--exemplos N` muda quantos exemplos aparecem por ano. Sai com código 1 se algum caderno não
   puder ser lido. Critério e motivos: [`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite).
-- `levantar_digitalizadas` só lê (fase 0 do [plano do OCR](plano_ocr.md)). Mostra, por ano do caderno, quantos cadernos
-  e páginas há, quantos cadernos têm página digitalizada ou com texto ilegível, e alguns exemplos com os números das
-  páginas. Com `--base PASTA`, classifica também os PDFs da base da DBF (texto, imagem, texto ilegível, corrompido) e
-  lista os que estão em imagem. Com `--ocr`, lê as páginas sem texto com o Tesseract do `.env` e conta os cabeçalhos
-  `DECRETO Nº` achados nelas e, página a página, quantas palavras o OCR leu, o começo do texto, se cita anexo ou
-  decreto e a que decreto do caderno a página pode pertencer (o que a cobre, ou o que termina até 3 páginas antes: a
-  página pode ser o anexo dele). O resultado fica no cache do OCR, então a segunda rodada é rápida. Só com `--base`
-  (sem pastas), não lê cadernos. `--json ARQUIVO`
-  grava tudo; `--exemplos N` muda quantos exemplos aparecem. Sai com código 1 se algum PDF não puder ser lido.
 - `medir_ocr` só lê e não baixa nada (fase 2 do [plano do OCR](plano_ocr.md)). Usa o Tesseract e a base do `.env` (ou
   `--base`). **Parte A** (`--parte paginas`): sorteia, sempre as mesmas, `--paginas-por-ano N` páginas com texto dos
   cadernos (padrão 20), lê cada uma por OCR e compara com o texto do PDF, sem depender da ordem das colunas: acerto de

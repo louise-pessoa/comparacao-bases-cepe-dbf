@@ -14,8 +14,8 @@ e 22/10/2026. Com outros cadernos em `dados\cadernos`, os totais mudam; compare 
 | Bloco | Se falhar |
 |---|---|
 | 1 a 4 | não aceitar a mudança |
-| 5 a 7 | conferir se a diferença é esperada pela mudança |
-| 8 | não rodar lote com republicação na base real |
+| 5 e 6 | conferir se a diferença é esperada pela mudança |
+| 7 | não rodar lote com republicação na base real |
 
 ## 1. Suíte e lint
 
@@ -78,16 +78,7 @@ Referência (5 cadernos):
 - [ ] Com `--com-base`, as erratas de decreto e edital deixam de dizer `(base não consultada: use --com-base)`.
 - [ ] Somente leitura: em `dados\` a única novidade é o `catalogo_atos.csv`.
 
-## 6. Levantamento de formatos
-
-```powershell
-python -m ferramentas.localizar_exemplos
-```
-
-- [ ] `dados\exemplos\relatorio.txt` abre com `200 página(s)/trecho(s) para olhar.` e
-      `Erratas por ato referido: Despacho 4, Portaria 3, ? 3, Edital 1, Decreto 1, Termo de fomento 1`.
-
-## 7. Critério da leitura em cascata
+## 6. Critério da leitura em cascata
 
 ```powershell
 python -m ferramentas.medir_criterio dados\cadernos
@@ -99,7 +90,7 @@ python -m ferramentas.medir_criterio dados\cadernos --especie Edital
 - [ ] Com `--especie Edital`: total `30`, `15` no nível 1 e `15` em "nenhum" (todos de outros órgãos, sem o fecho
   "Recife, <data>."); na parte da DBF, total `14` e `0` em "nenhum".
 
-## 8. Republicação, em pastas de teste (nunca no G:)
+## 7. Republicação, em pastas de teste (nunca no G:)
 
 Os decretos 47.206 e 47.207 (PRODEPE) saíram em 19/03/2019 e de novo em 22/03/2019. As variáveis abaixo valem só para
 esta janela do PowerShell e apontam tudo para `dados\validacao`; feche a janela no fim.
@@ -132,21 +123,16 @@ python main.py --separar "$v\cad19" --gravar
 Os textos de 22/03/2019 vêm cortados (problema de leitura dos cadernos anteriores a 2020), por isso eles diferem do
 original e viram republicação; o teste serve para conferir os nomes, não o conteúdo.
 
-## 9. OCR (branch `claude/plano-ocr-tesseract`)
+## 8. OCR (branch `claude/plano-ocr-tesseract`)
 
 Fases 0 e 1 do [plano do OCR](plano_ocr.md). Só leem: nada muda na base nem nos cadernos.
 
 ```powershell
 python main.py --verificar-ocr
-python -m ferramentas.levantar_digitalizadas dados\historico --base "G:\Meu Drive\DBF\Decretos" --json levantamento.json
-python -m ferramentas.levantar_digitalizadas dados\historico --ocr --exemplos 10
 ```
 
 - [ ] `--verificar-ocr` termina com `OK: o OCR está pronto para uso.` e a página de teste traz `12.345`.
 - [ ] `pytest -q -rs` não pula os testes marcados `ocr` (se pular, o Tesseract não foi achado pelo PATH).
-- [ ] O levantamento mostra a tabela por ano; guarde o `levantamento.json` (define o piloto e os anos do OCR).
-- [ ] Com `--ocr`, os cadernos com páginas digitalizadas mostram quantos cabeçalhos de decreto o OCR achou; abra um ou
-      dois exemplos e confira se o número bate com a página.
 - [ ] Nada mudou no G: nem em `dados\historico`; só apareceu `dados\cache ocr`.
 
 Fase 2 (calibração; não baixa nada):

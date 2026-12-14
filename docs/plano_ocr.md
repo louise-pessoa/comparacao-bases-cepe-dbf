@@ -259,7 +259,7 @@ pipeline/registro.py     muda  campo "leitura" na entrada; VERSAO 2, lendo tamb�
 pipeline/limpeza.py      muda  caderno com páginas digitalizadas pode ser apagado se todas foram lidas e resolvidas
 config.py                muda  variáveis OCR_*, pasta do cache na checagem de pastas sobrepostas
 cli.py                   muda  --verificar-ocr
-ferramentas/levantar_digitalizadas.py  NOVO  fase 0
+ferramentas/levantar_digitalizadas.py  NOVO  fase 0 (removida em 14/12/2026, depois de rodada)
 ferramentas/medir_ocr.py               NOVO  calibração dos limiares
 ```
 
@@ -395,7 +395,8 @@ para a `main` num PR só, depois de testada.
 - `python main.py --verificar-ocr`: acha o Tesseract, mostra versão, idiomas disponíveis (exige `por`), SHA-256 do
   `por.traineddata` e faz OCR de uma página de teste embutida. Sai com código ≠ 0 se faltar algo.
 - `ferramentas/levantar_digitalizadas.py PASTA [--base]`: conta, por ano, cadernos e páginas digitalizadas (usando
-  `_pagina_digitalizada`) e PDFs da base em imagem ou ilegíveis; lista os candidatos a amostra.
+  `_pagina_digitalizada`) e PDFs da base em imagem ou ilegíveis; lista os candidatos a amostra. Removida em
+  14/12/2026: o levantamento foi rodado em 17/11/2026 e o resultado está acima; está no histórico do git.
 - **Entrega:** a tabela por ano entra em `funcionamento.md` e define se o OCR vale para todos os anos ou só para alguns.
 
 ### Fase 1 — `leitura/ocr.py`, configuração e cache
