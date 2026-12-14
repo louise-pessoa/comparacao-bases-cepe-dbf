@@ -10,8 +10,9 @@ NOTIFICACAO_GITHUB_ISSUE_ROTINA; HTTPS_PROXY e SSL_ESTRITO, os mesmos da captura
 comentários numa issue fixa do repositório, uma para cada assunto (DOWNLOAD, ROTINA), e o título
 dela atualizado:
   - ao começar: "⏳ Começou ..." com o que a execução vai fazer;
-  - ao terminar: "✅ Terminou sem falha" ou "❌ Terminou com falha" (também "❌ Interrompido" e
-    "❌ A rodada anterior não terminou"), com o resumo e os avisos e erros;
+  - ao terminar: "✅ Terminou sem falha" ou "❌ Terminou com falha" (também "❌ Interrompido",
+    "❌ Não começou", com o .env recusado, por exemplo, e "❌ A rodada anterior não terminou"),
+    com o resumo e os avisos e erros;
   - o título da issue mostra o último estado ("Rotina diária — ✅ ok em 11/12 22:05"), que
     aparece na lista de issues sem abrir nada.
 
@@ -26,6 +27,11 @@ Decisões (11/12/2026):
     dá acesso ao código nem à base. Fica só no .env;
   - a execução sem nada a fazer (a fila do download acabou, a rotina está desligada) só atualiza
     o título, sem comentário (todo dia, para sempre, seria ruído);
+  - a execução que nem chega a rodar fica sem notificação daqui (PC desligado, tarefa do
+    Agendador desativada, token vencido): o workflow .github/workflows/vigia-das-notificacoes.yml
+    (ferramentas/vigia_das_notificacoes.py) confere de hora em hora se o título de cada issue
+    mudou depois do último horário do Agendador e, se não mudou, comenta como github-actions
+    (14/12/2026). Por isso todo título leva a data e a hora da última execução;
   - textos longos são cortados (limite do GitHub: 65536 caracteres por comentário), e um endereço
     com usuário e senha (proxy) perde a senha antes de sair do PC.
 
@@ -50,7 +56,13 @@ from datetime import datetime
 from typing import Any, Callable
 
 from dbf_cepe import captura, proxy, saida
-from dbf_cepe.config import Configuracao, ConfiguracaoGithub, ErroConfiguracao, carregar_configuracao
+from dbf_cepe.config import (
+    Configuracao,
+    ConfiguracaoGithub,
+    ErroConfiguracao,
+    carregar_configuracao,
+    configuracao_para_avisar,
+)
 
 log = logging.getLogger("pipeline")
 
@@ -90,7 +102,12 @@ _RODAPE = """
 - Comentário com ❌ recebe uma resposta do github-actions (workflow `aviso-de-falha.yml`): é ela que \
 chega como notificação no celular e no e-mail.
 
-Não feche esta issue: cada execução a reabre. Para desligar, apague `NOTIFICACAO_GITHUB_TOKEN` do `.env`."""
+- O workflow `vigia-das-notificacoes.yml` confere de hora em hora se o título mudou depois do último \
+horário do Agendador; se não mudou (PC desligado, tarefa desativada, token vencido), comenta aqui \
+"⏰ Sem notícia".
+
+Não feche esta issue enquanto a automação roda: cada execução a reabre. Para desligar, apague \
+`NOTIFICACAO_GITHUB_TOKEN` do `.env` e depois feche a issue (o vigia só confere as issues abertas)."""
 
 DOWNLOAD = Assunto(
     titulo="Download automático do histórico", campo="issue", variavel="NOTIFICACAO_GITHUB_ISSUE", opcao="",
@@ -211,7 +228,9 @@ class Notificador:
     def terminou(self, ok: bool, linhas: list[str], interrompido: str = "") -> None:
         fim = _agora()
         duracao = f" ({_duracao(fim - self.inicio)})" if self.inicio else ""
-        if interrompido:
+        if interrompido and self.inicio is None:  # parou antes do comecou(): .env, fila, pastas...
+            cabecalho, estado = f"{MARCA_DE_FALHA} **Não começou**: {interrompido}", f"❌ NÃO COMEÇOU em {fim:%d/%m %H:%M}"
+        elif interrompido:
             cabecalho, estado = f"{MARCA_DE_FALHA} **Interrompido**: {interrompido}", f"❌ INTERROMPIDO em {fim:%d/%m %H:%M}"
         elif ok:
             cabecalho, estado = "✅ **Terminou sem falha**", f"✅ ok em {fim:%d/%m %H:%M}"
@@ -222,6 +241,14 @@ class Notificador:
             corpo += "\n\n```text\n" + "\n".join(linhas).replace("```", "'''") + "\n```"
         self._comentar(corpo)
         self._titulo(estado)
+
+
+def avisar_que_nao_comecou(assunto: Assunto, motivo: str) -> None:
+    """Para o erro de antes do Notificador existir, sobretudo o .env que `carregar_configuracao`
+    recusou: comenta "❌ Não começou" com o que der para ler do .env (ver `configuracao_para_avisar`).
+    Sem token válido no .env, não há como avisar daqui: o workflow vigia-das-notificacoes.yml
+    percebe pela issue parada."""
+    Notificador(configuracao_para_avisar(), assunto).terminou(False, [], interrompido=motivo)
 
 
 def _duracao(delta: Any) -> str:
