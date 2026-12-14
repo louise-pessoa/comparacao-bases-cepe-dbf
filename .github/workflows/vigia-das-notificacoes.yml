@@ -1,0 +1,45 @@
+# Vigia das issues de notificação: o download automático do lote histórico e a rotina diária
+# (ferramentas/vigia_das_notificacoes.py).
+#
+# O PC da automação comenta na issue quando cada execução começa e termina, mas a execução que nem
+# roda (PC desligado ou sem rede, tarefa do Agendador desativada, token do .env vencido, rodada
+# travada) não comenta nada. De hora em hora, este workflow confere se o título de cada issue mudou
+# depois do último horário do Agendador; se não mudou, comenta "⏰ Sem notícia" como github-actions,
+# e o comentário de outra conta chega como notificação (celular e e-mail).
+#
+# Também dá para rodar à mão: aba Actions > Vigia das notificações > Run workflow. O resultado de
+# cada issue fica no resumo da execução.
+#
+# Os horários conferidos são os padrões dos scripts agendar_*.ps1 (AGENDAS, no script). O GitHub
+# desliga workflows agendados de repositório público depois de 60 dias sem nenhum commit, e avisa
+# por e-mail antes: para religar, Actions > Vigia das notificações > Enable workflow.
+name: Vigia das notificações (download e rotina diária)
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vigia-das-notificacoes
+
+jobs:
+  vigiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ferramentas/vigia_das_notificacoes.py
+          sparse-checkout-cone-mode: false
+      - name: Confere as issues e avisa das atrasadas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORIO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          python3 ferramentas/vigia_das_notificacoes.py | tee -a "$GITHUB_STEP_SUMMARY"

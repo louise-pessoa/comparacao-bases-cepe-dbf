@@ -103,7 +103,10 @@ python -m ferramentas.lote_historico --automatico   # baixa os 3 próximos meses
 
 O download do histórico roda sozinho, de manhã e à noite, pelo Agendador de Tarefas do Windows: cada rodada baixa os
 3 meses mais antigos que faltam, de 1999-01 até o mês anterior ao atual (com a rotina diária ligada, até o mês antes do
-primeiro dela). O processamento continua manual, mês a mês, com `--so-processar`.
+primeiro dela). O processamento continua manual, mês a mês, com `--so-processar`. Com um token do GitHub no `.env`,
+cada rodada comenta numa issue quando começa e quando termina, e a falha chega como notificação no celular; se a
+rodada nem rodar (PC desligado, tarefa desativada, token vencido), um workflow do GitHub que vigia a issue de hora em
+hora avisa ([como configurar](docs/uso.md#notificação-no-github)).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1  # agenda uma vez (07:30 e 19:30)
@@ -117,7 +120,9 @@ Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md
 
 Com o histórico em dia, o Agendador de Tarefas do Windows roda a rotina de terça a sábado às 22h. Ela baixa, separa e
 grava na base os cadernos do dia, para no primeiro sinal de problema e mostra o resultado numa notificação e em
-`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`).
+`logs\rotina_diaria.log`. A conferência continua manual (`--conferir`). Com o token do GitHub no `.env`, ela também
+comenta numa issue `Rotina diária` quando começa e quando termina, e a parada ou o erro chega como notificação no
+celular ([como configurar](docs/uso.md#notificação-no-github)).
 
 Ela fica desligada até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Quando o histórico estiver em dia, é só trocar o `nao` por
 `sim`: ela começa sozinha no mês seguinte ao último que o `lote_historico --executar` concluiu.

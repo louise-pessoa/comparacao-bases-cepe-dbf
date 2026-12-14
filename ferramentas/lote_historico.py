@@ -30,6 +30,8 @@ e, para cada mês, em ordem cronológica:
 O processamento para ANTES de gravar qualquer coisa do mês quando:
   - o download não trouxe nenhum caderno, ou houve falha / falta de conexão (com --so-processar:
     a pasta do mês não tem caderno);
+  - o download indicou possível bloqueio do servidor (muitos dias com edição, de terça a sábado,
+    respondendo só 403: ver captura.suspeita_de_bloqueio);
   - algum decreto da DBF foi reprovado no critério da leitura em cascata (texto cortado ou
     misturado: revisão manual);
   - algum decreto da DBF que a base já tem ficou com similaridade abaixo de 95%;
@@ -56,6 +58,8 @@ ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), e an
 dados/historico/download_automatico.json. Mês com falha volta na rodada seguinte; depois de 3
 falhas sai da fila e fica no resumo, até um --so-baixar manual dele dar certo. O processamento
 continua manual (--so-processar), um mês por vez, nos meses que o resumo dá como baixados.
+Com NOTIFICACAO_GITHUB_* no .env, cada rodada comenta numa issue do GitHub quando começa e quando
+termina (ferramentas/notificacao_github.py), para acompanhar de fora do PC.
 
 Pastas: um ano por pasta e, dentro dela, um mês por pasta (dados/historico/2020/2020-03;
 decisão de 17/11/2026, para o histórico de 1999 a 2026). A pasta do mês mantém o ano no nome
@@ -88,6 +92,7 @@ import logging
 import os
 import re
 import sys
+import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -96,8 +101,9 @@ from pathlib import Path
 from dbf_cepe import captura, saida
 from ferramentas import acervo_sdoe
 from ferramentas import download_automatico as fila
+from ferramentas import notificacao_github
 from dbf_cepe.cli import _configurar_log, capturar
-from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao
+from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao, configuracao_para_avisar
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
 from dbf_cepe.pipeline.lote import Destino, executar, listar_pdfs
 from dbf_cepe.pipeline.registro import ErroRegistro
@@ -115,6 +121,9 @@ _MES_NO_FORMATO_ANTIGO = re.compile(r"^\d{4}-\d{2}$")
 # As datas de corte ficam em captura.py (PRIMEIRO_DIA_DO_S3, ULTIMO_DIA_DO_S3), as mesmas do --baixar.
 FONTE_ACERVO = "acervo"
 SIMILARIDADE_MINIMA = 0.95
+# Dias com edição (terça a sábado) seguidos respondendo só 403 que interrompem o download
+# do mês na hora (possível bloqueio do servidor), sem consultar os dias que faltam.
+PARAR_APOS_403_SEGUIDOS = 5
 
 
 class ErroDeUso(Exception):
@@ -180,6 +189,7 @@ class Mes:
     limpeza: limpeza_dos_cadernos.ResultadoLimpeza | None = None
     baixado: bool = False  # o download rodou nesta execução (sem --so-processar)
     problema_no_download: str = ""  # vazio = download sem falha
+    bloqueio: bool = False  # o download indicou possível bloqueio do servidor
     parada: str = ""  # motivo da parada do processamento; vazio = mês concluído
     acervo: acervo_sdoe.ResultadoDoMes | None = None  # só nos meses do acervo digitalizado
     ate: date | None = None  # último dia a baixar (rotina diária: hoje); None = o fim do mês
@@ -455,9 +465,16 @@ def baixar_mes(cfg: Configuracao, mes: Mes, exigir_cadernos: bool = True) -> Mes
              extra={"estrutura": True, "chave": mes.nome})
     if mes.fonte == FONTE_ACERVO:
         return baixar_mes_do_acervo(cfg, mes, pasta)
-    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte)
+    downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte,
+                         parar_apos_403_seguidos=PARAR_APOS_403_SEGUIDOS)
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
-    if downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
+    if downloads.suspeita_de_bloqueio:
+        mes.bloqueio = True
+        mes.problema_no_download = (
+            f"possível bloqueio do servidor: {downloads.suspeita_de_bloqueio}. Espere algumas horas "
+            "(ou até amanhã) e rode de novo a partir deste mês; o manifesto não baixa o que já veio"
+        )
+    elif downloads[captura.StatusDownload.FALHA] or downloads[captura.StatusDownload.SEM_CONEXAO]:
         mes.problema_no_download = "download com falha ou sem conexão (rode de novo; o manifesto não baixa o que já veio)"
     elif not mes.cadernos_baixados:
         if exigir_cadernos:
@@ -659,17 +676,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if any(j.conflitos for j in juncoes) else 0
     if (args.de is None or args.ate is None) and not args.automatico:
         parser.error("informe --de e --ate (ou use --reorganizar ou --automatico)")
+    if args.automatico:
+        return _main_automatico(args)
     try:
-        antigas = pastas_no_formato_antigo()
-        if antigas:
-            raise ErroDeUso(
-                f"{len(antigas)} pasta(s) de mês no formato antigo em {PASTA_HISTORICO} (ex.: {antigas[0].name}); "
-                "rode antes: python -m ferramentas.lote_historico --reorganizar --executar"
-            )
-        if args.automatico:
-            cfg = carregar_configuracao()
-            _configurar_log(cfg.pasta_logs)
-            return _main_automatico(cfg, args)
+        _recusar_formato_antigo()
         lista = meses(args.de, args.ate)
         ler_proximo_mes()  # ilegível: recusa antes de começar, não depois de gravar um mês
         cfg = carregar_configuracao()
@@ -682,9 +692,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     todos = [Mes(inicio) for inicio in lista]
     feitos: list[Mes] = []
+    duracao_do_download: float | None = None
     try:
         if not args.so_processar:
+            inicio_do_download = time.perf_counter()
             _baixar_todos(cfg, todos)
+            duracao_do_download = time.perf_counter() - inicio_do_download
         if args.so_baixar:
             return 1 if any(m.problema_no_download for m in todos) else 0
         if impedimento:
@@ -704,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
                 log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, args.executar))
                 if mes.parada:
                     break
-            _resumo_final(feitos, args.executar, args.manter_cadernos)
+            _resumo_final(feitos, args.executar, args.manter_cadernos, duracao_do_download)
     except (ErroRegistro, ErroConfiguracao, captura.ErroCaptura, limpeza_dos_cadernos.ErroLimpeza) as erro:
         saida.erro_fatal(log, str(erro))
         return 2
@@ -715,17 +728,28 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
-    for mes in todos:
+    """Baixa os meses em ordem. Com possível bloqueio do servidor num mês, não baixa os seguintes
+    (insistir só piora): eles ficam com o problema anotado, sem contar como falha na fila."""
+    for i, mes in enumerate(todos):
         baixar_mes(cfg, mes)
         saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
         log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+        if mes.bloqueio:
+            for seguinte in todos[i + 1:]:
+                seguinte.problema_no_download = f"não baixado: download interrompido por possível bloqueio em {mes.nome}"
+            if todos[i + 1:]:
+                log.error("Possível bloqueio do servidor em %s: os meses seguintes (%s) não foram baixados.",
+                          mes.nome, ", ".join(m.nome for m in todos[i + 1:]))
+            return
 
 
 def _resultados_para_a_fila(todos: list[Mes]) -> list[fila.Resultado]:
-    """Para a fila, `cadernos` do mês do acervo é o número de dias baixados."""
+    """Para a fila, `cadernos` do mês do acervo é o número de dias baixados. Mês com possível
+    bloqueio, ou não baixado por causa dele, fica de fora: não é falha do mês, e ele continua na
+    fila para a próxima rodada."""
     return [fila.Resultado(m.nome, m.problema_no_download,
                            len(m.acervo.dias) if m.acervo is not None else m.cadernos_baixados, m.fonte, m.fim)
-            for m in todos]
+            for m in todos if m.baixado and not m.bloqueio]
 
 
 def _anotar_na_fila(todos: list[Mes]) -> None:
@@ -739,15 +763,54 @@ def _anotar_na_fila(todos: list[Mes]) -> None:
         saida.aviso(log, "Fila do download automático não atualizada: %s", erro)
 
 
-def _main_automatico(cfg: Configuracao, args: argparse.Namespace) -> int:
+def _recusar_formato_antigo() -> None:
+    antigas = pastas_no_formato_antigo()
+    if antigas:
+        raise ErroDeUso(
+            f"{len(antigas)} pasta(s) de mês no formato antigo em {PASTA_HISTORICO} (ex.: {antigas[0].name}); "
+            "rode antes: python -m ferramentas.lote_historico --reorganizar --executar"
+        )
+
+
+def _main_automatico(args: argparse.Namespace) -> int:
+    """Toda falha, também a de antes de a rodada começar (.env recusado, pastas no formato antigo,
+    fila ilegível), vira "❌" na issue: no Agendador, ninguém vê a tela."""
     try:
-        return baixar_automatico(cfg, args.de, args.ate, args.meses)
-    except (captura.ErroCaptura, OSError) as erro:
+        cfg = carregar_configuracao()
+    except ErroConfiguracao as erro:
+        _configurar_log(configuracao_para_avisar().pasta_logs)
+        saida.erro_fatal(log, str(erro))
+        notificacao_github.avisar_que_nao_comecou(notificacao_github.DOWNLOAD, f".env com problema: {erro}")
+        return 2
+    _configurar_log(cfg.pasta_logs)
+    notificador = notificacao_github.Notificador(cfg)
+    try:
+        _recusar_formato_antigo()
+        return baixar_automatico(cfg, args.de, args.ate, args.meses, notificador)
+    except (captura.ErroCaptura, OSError, fila.ErroFila, ErroDeUso) as erro:
         saida.erro_fatal(log, f"Download automático interrompido: {erro}")
+        notificador.terminou(False, [], interrompido=str(erro))  # antes de começar, vira "Não começou"
         return 2
     except KeyboardInterrupt:
         saida.erro_fatal(log, "Interrompido (Ctrl+C). Rode de novo: o manifesto não baixa o que já veio.")
+        notificador.terminou(False, [], interrompido="Ctrl+C")
         return 130
+
+
+_PREFIXO_DO_MES = re.compile(r"^\d{4}-\d{2} \| ")
+
+
+def _sem_o_mes(linha: str) -> str:
+    """"2004-02 | texto" -> "texto" (o mês que o bloco do log põe na frente do aviso)."""
+    return _PREFIXO_DO_MES.sub("", linha, count=1)
+
+
+def saida_da_rodada(limite: int = 40) -> list[str]:
+    """Os avisos e erros da rodada em andamento, sem repetidos (os primeiros `limite`), para a notificação."""
+    linhas = list(dict.fromkeys(texto for _, texto in saida.avisos_da_rodada()))
+    if len(linhas) > limite:
+        linhas = linhas[:limite] + [f"... e mais {len(linhas) - limite} (veja o logs\\pipeline.log)"]
+    return linhas
 
 
 def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
@@ -775,10 +838,13 @@ def fim_da_fila(cfg: Configuracao, hoje: date) -> date:
     return fim
 
 
-def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quantidade: int) -> int:
+def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quantidade: int,
+                      notificador: notificacao_github.Notificador | None = None) -> int:
     """`--automatico`: baixa os `quantidade` meses mais antigos da fila que ainda faltam (ver
     ferramentas/download_automatico.py). Só download: nada é separado nem gravado na base.
-    Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa."""
+    Levanta ErroDeUso / fila.ErroFila antes de baixar qualquer coisa. Com `notificador`, avisa
+    no GitHub o começo e o fim da rodada (a que não começa por outra em andamento só muda o título)."""
+    notificador = notificador or notificacao_github.Notificador(replace(cfg, github=None))
     hoje = _hoje()
     nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fim_da_fila(cfg, hoje))]
     trava = fila.Trava(PASTA_HISTORICO)
@@ -786,6 +852,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
         if not livre:
             log.info("Download automático: outra rodada ainda está baixando (%s, trava em %s). "
                      "Esta não faz nada.", trava.dona, trava.arquivo)
+            # Só o título, com a hora: o vigia do GitHub vê que o PC está ligado e rodando.
+            notificador.nada_a_fazer("⏳ outra rodada ainda em andamento")
             return 0
         estado = fila.ler_estado(PASTA_HISTORICO)
         escolhidos = fila.proximos(estado, nomes, quantidade)
@@ -796,6 +864,13 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                             "desfeita.", fila.TRAVA_VENCIDA, trava.dona)
             log.info("Fila de %s a %s; nesta rodada: %s. Só download: o processamento é manual.",
                      nomes[0], nomes[-1], ", ".join(escolhidos) or "nada (a fila acabou)")
+            antes = fila.progresso(estado, nomes)
+            if todos:
+                notificador.comecou(f"Meses desta rodada: {', '.join(escolhidos)}\nHistórico: {len(antes.baixados)} "
+                                    f"de {antes.total} mês(es) baixados; faltam {len(antes.faltam)}.",
+                                    rodada_anterior_morta=trava.dona if trava.vencida else "")
+            else:
+                notificador.nada_a_fazer("✅ nada a baixar")
             _baixar_cada_mes(cfg, todos)
             if todos:
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
@@ -804,7 +879,20 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
                 log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
-            _resumo_da_fila(fila.progresso(estado, nomes), todos)
+            depois = fila.progresso(estado, nomes)
+            _resumo_da_fila(depois, todos)
+            if todos:
+                meses_da_rodada = [resumo_do_download(m) for m in todos]
+                avisos = [a for a in saida_da_rodada() if _sem_o_mes(a) not in meses_da_rodada]
+                notificador.terminou(
+                    not any(m.problema_no_download for m in todos),
+                    meses_da_rodada
+                    + [f"Histórico: {len(depois.baixados)} de {depois.total} mês(es) baixados; "
+                       f"faltam {len(depois.faltam)}."]
+                    + [f"{nome} saiu da fila depois de {fila.LIMITE_DE_TENTATIVAS} falhas ({motivo})"
+                       for nome, motivo in depois.desistidos]
+                    + (["", "Avisos e erros:"] + avisos if avisos else []),
+                )
     return 1 if any(m.problema_no_download for m in todos) else 0
 
 
@@ -825,10 +913,29 @@ def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
                  "ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-processar [--executar]")
 
 
-def _resumo_final(feitos: list[Mes], executado: bool, manter_cadernos: bool) -> None:
+def duracao_legivel(segundos: float) -> str:
+    """"45 s", "12 min 05 s", "2 h 03 min"."""
+    total = round(segundos)
+    horas, resto = divmod(total, 3600)
+    minutos, segs = divmod(resto, 60)
+    if horas:
+        return f"{horas} h {minutos:02d} min"
+    return f"{minutos} min {segs:02d} s" if minutos else f"{segs} s"
+
+
+def _resumo_final(
+    feitos: list[Mes], executado: bool, manter_cadernos: bool, duracao_do_download: float | None = None,
+) -> None:
     saida.fechar(log, "RESUMO DO LOTE HISTÓRICO")
     for mes in feitos:
         log.log(logging.ERROR if mes.parada else logging.INFO, "%s", resumo_do_mes(mes, executado))
+    if duracao_do_download is not None:
+        # A "Duração" do fim é só a do processamento; o download (com o OCR dos meses do acervo,
+        # que roda nessa fase) teve a rodada dele, acima.
+        saida.linha_em_branco(log)
+        com_acervo = any(m.fonte == FONTE_ACERVO for m in feitos)
+        log.info("Tempo do download%s: %s (ver RESUMO DO DOWNLOAD, acima). A duração abaixo é só a do processamento.",
+                 " e do OCR do acervo" if com_acervo else "", duracao_legivel(duracao_do_download))
     conferir = sum((m.resumo_gravacao.situacoes["CONFERIR DUPLICATA"] if m.resumo_gravacao else 0) for m in feitos)
     if conferir and executado:
         saida.linha_em_branco(log)

@@ -111,8 +111,9 @@ nenhum decreto chega duas vezes.
   deveriam ter edição (terça a sábado) respondem só 403: na hora, ao chegar a 3 dias seguidos, e no fim do download,
   se houver 3 ou mais seguidos ou se pelo menos 25% desses dias (no mínimo 5) derem só 403. Feriados explicam 1 ou 2
   dias, não isso. Nesse caso, espere algumas horas (ou até o dia seguinte), reduza o volume e rode o mesmo período de
-  novo: dias sem edição não vão para o manifesto. Segunda e domingo não contam, e um dia com algum caderno encontrado
-  também não (a Extra e o Legislativo faltam com frequência).
+  novo: dias sem edição não vão para o manifesto. O `lote_historico` para nesse caso (ver "Vários meses de uma vez").
+  Segunda e domingo não contam, e um dia com algum caderno encontrado também não (a Extra e o Legislativo faltam com
+  frequência).
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
@@ -213,11 +214,16 @@ python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar -
   falhas antes de processar.
 - Sem nenhum dos dois, um mês cujo download teve falha para o processamento nesse mês (os anteriores são processados).
   Sobra em `dados\pendentes` ou falta de `PASTA_DBF` não impedem o download: só o processamento não começa.
+- **Possível bloqueio do servidor** (muitos dias com edição respondendo só 403; ver "403" na etapa 1) é a exceção ao
+  "nunca para": no 5º dia com edição seguido só com 403, o download do mês para na hora, e os meses seguintes não são
+  baixados (vale também para o `--automatico`, sem contar como falha na fila). Espere algumas horas (ou até o dia
+  seguinte) e rode de novo a partir do mês que parou.
 - Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
 
 O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
+- o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1);
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
 - um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
   OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
@@ -367,9 +373,95 @@ O que cada execução deixa:
 | `logs\rotina_diaria.log` | um resumo de poucas linhas por execução: OK, PAROU ou ERRO, uma linha por mês (cadernos, decretos, inéditos, para conferir, gravados na base), o mês encerrado, avisos (por exemplo, "nenhum caderno de hoje": feriado ou o site ainda não publicou) e o que fazer |
 | notificação do Windows | o mesmo, em uma linha; clicada, abre o `rotina_diaria.log` |
 | `logs\pipeline.log` | os blocos completos de cada etapa, como no lote histórico |
+| issue `Rotina diária` no GitHub | com `NOTIFICACAO_GITHUB_*` no `.env`: um comentário quando começa e outro quando termina; parada e erro chegam como notificação no celular ([Notificação no GitHub](#notificação-no-github)) |
 
 Código de saída: 0 tudo em dia (ou desligada), 1 parou num mês, 2 erro (`.env`, base inacessível, sobra em
 `dados\pendentes`, outra execução em andamento).
+
+## Notificação no GitHub
+
+Para acompanhar de fora do PC da automação (pelo celular, por exemplo) o que o Agendador roda, cada execução comenta numa
+issue do repositório, uma para cada assunto:
+
+| Issue (começo do título) | Quem comenta | `.env` | Criar |
+|---|---|---|---|
+| `Download automático do histórico` | o [download automático](#download-automático-do-histórico---automatico), de manhã e à noite | `NOTIFICACAO_GITHUB_ISSUE` | `--criar-issue` |
+| `Rotina diária` | a [rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), de terça a sábado às 22h | `NOTIFICACAO_GITHUB_ISSUE_ROTINA` | `--criar-issue --rotina` |
+
+O que aparece em cada uma:
+
+- ao **começar**: `⏳ Começou`, com o que a execução vai fazer (no download, os meses da rodada e o andamento do
+  histórico; na rotina, de que mês a que mês ela roda, gravando na base);
+- ao **terminar**: `✅ Terminou sem falha` ou `❌ Terminou com falha`, com o resumo. No download: a linha de cada mês, o
+  andamento, os meses que saíram da fila e os avisos. Na rotina: as mesmas linhas do `logs\rotina_diaria.log` (cada
+  mês com cadernos, decretos, inéditos, para conferir e gravados na base, o mês encerrado, os avisos, como "nenhum
+  caderno de hoje", e o que fazer). Na rotina, **parar num mês é `❌`**: é o sinal de que algo precisa ser resolvido à
+  mão. "Conferir duplicata" não é falha: aparece no texto do `✅`;
+- `❌ Não começou`: um erro impediu a execução de começar (o `.env` recusado, por exemplo uma pasta ou um
+  `OCR_*` inválido; pastas do histórico no formato antigo; a fila ilegível; outra execução da rotina em andamento).
+  Com o `.env` recusado, o token, o proxy e a pasta dos logs ainda são lidos dele para avisar; se o problema for
+  justamente o token ou o repositório, não há como avisar daqui, e quem avisa é o vigia (abaixo);
+- `❌ Interrompido`: um erro parou a execução no meio (sobra em `dados\pendentes`, `PASTA_DBF` inacessível, Ctrl+C);
+- `❌ A rodada anterior não terminou` (só no download): a trava dela ficou para trás (PC desligado no meio ou parada pelo
+  limite de 11 horas);
+- o **título** mostra o último estado (`Rotina diária — ✅ ok em 15/12 22:07`), visível na lista de issues sem abrir
+  nada. Uma execução que começou e nunca terminou deixa o título em `⏳ em andamento desde ...`;
+- execução sem nada a fazer só atualiza o título: `✅ nada a baixar` (a fila do download acabou), `⏳ outra rodada ainda
+  em andamento` (o download da manhã ou da noite enquanto o anterior ainda baixa) e `⏸ desligada` (a rotina com
+  `ROTINA_DIARIA_ATIVA=nao`).
+
+**Notificação no celular e no e-mail:** os comentários saem com o seu token, e o GitHub não notifica ninguém do que a
+própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
+comentário que começa com ❌ nessas duas issues; essa resposta chega como notificação para quem acompanha a issue (quem
+a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
+`main`.
+
+**Vigia (execução que nem rodou):** PC desligado ou sem rede, tarefa do Agendador desativada, token vencido ou uma
+execução travada não comentam nada. Para isso, o workflow `.github/workflows/vigia-das-notificacoes.yml`
+(`ferramentas/vigia_das_notificacoes.py`) roda no próprio GitHub de hora em hora e confere a data no fim do título de
+cada issue aberta: se ela é anterior ao último horário do Agendador com mais de 2 horas de atraso (download: todo dia
+07:30 e 19:30; rotina: terça a sábado 22:00, horário de Recife), comenta `⏰ Sem notícia` como `github-actions`, com as
+causas prováveis, e a notificação chega. Repete o aviso a cada 24 horas enquanto o título não mudar. Para conferir na
+hora: aba **Actions** → **Vigia das notificações** → **Run workflow** (o resultado de cada issue fica no resumo da
+execução). Os horários são os padrões dos scripts `agendar_*.ps1`: se registrar a tarefa com outros (`-Manha`,
+`-Noite`, `-Hora`), mude também `AGENDAS` no script do vigia. O GitHub desliga workflows agendados de repositório
+público depois de 60 dias sem commit (avisa por e-mail antes); para religar: **Actions** → **Vigia das notificações** →
+**Enable workflow**.
+
+O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy recusando viram um aviso no
+`logs\pipeline.log`, e a execução segue (depois da primeira falha, ela não tenta mais naquela execução). Na rotina, o
+`--sem-notificacao` desliga a notificação na tela e o comentário no GitHub.
+
+**Configurar (uma vez, no PC da automação):**
+
+1. No GitHub: foto do perfil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained
+   tokens** → **Generate new token**. Em *Repository access*, **Only select repositories** e só este repositório; em
+   *Permissions*, só **Issues: Read and write** (o *Metadata: Read* vem junto). Com esse token não dá para ler nem
+   mudar o código. O mesmo token serve para as duas issues. Anote a data de validade: o GitHub avisa por e-mail antes
+   de vencer; vencido, as notificações param (e os títulos das issues param de mudar).
+2. No `.env`: `NOTIFICACAO_GITHUB_TOKEN=` com o token e `NOTIFICACAO_GITHUB_REPOSITORIO=` com `dono/nome` do
+   repositório. O token é um segredo: fica só no `.env`, que não vai para o Git.
+3. Crie as issues e ponha os números no `.env` (o comando mostra a linha pronta); na página de cada uma, **Pin issue** a
+   deixa no topo da lista:
+
+   ```powershell
+   python -m ferramentas.notificacao_github --criar-issue            # download automático
+   python -m ferramentas.notificacao_github --criar-issue --rotina   # rotina diária
+   ```
+
+4. Teste o caminho todo. O comentário de teste começa com ❌, então o `github-actions` responde e a notificação chega:
+
+   ```powershell
+   python -m ferramentas.notificacao_github --testar
+   python -m ferramentas.notificacao_github --testar --rotina
+   ```
+
+   No celular, o app **GitHub Mobile** com as notificações ligadas; no GitHub, **Settings** → **Notifications** →
+   *Participating, @mentions and custom* com *Email* e/ou *GitHub Mobile* marcados.
+
+Para desligar tudo, apague o `NOTIFICACAO_GITHUB_TOKEN` do `.env` e feche as issues (o vigia só confere as abertas);
+para desligar um assunto só, deixe o número da issue dele em branco (a execução avisa no log) e feche a issue dele.
+Enquanto a automação comenta, não feche as issues: cada execução as reabre.
 
 ## Etapa 1b: separar os decretos (`--separar`)
 

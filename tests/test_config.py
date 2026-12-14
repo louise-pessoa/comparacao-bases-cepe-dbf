@@ -11,6 +11,7 @@ from dbf_cepe.config import (
     Configuracao,
     ErroConfiguracao,
     carregar_configuracao,
+    configuracao_para_avisar,
     validar_configuracao,
 )
 
@@ -28,6 +29,10 @@ def sem_variaveis_do_projeto(monkeypatch):
         "HTTPS_PROXY",
         "https_proxy",
         "SSL_ESTRITO",
+        "NOTIFICACAO_GITHUB_TOKEN",
+        "NOTIFICACAO_GITHUB_REPOSITORIO",
+        "NOTIFICACAO_GITHUB_ISSUE",
+        "NOTIFICACAO_GITHUB_ISSUE_ROTINA",
     ):
         monkeypatch.delenv(variavel, raising=False)
 
@@ -390,3 +395,62 @@ def test_rotina_diaria_ligada_no_env(tmp_path, monkeypatch, valor, esperado):
     env = tmp_path / ".env"
     env.write_text(f"ROTINA_DIARIA_ATIVA={valor}\n", encoding="utf-8")
     assert carregar_configuracao(env).rotina_diaria_ativa is esperado
+
+
+def test_notificacao_github_desligada_sem_token(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=7\n", encoding="utf-8")
+    assert carregar_configuracao(env).github is None
+
+
+def test_notificacao_github_ligada(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=github_pat_segredo\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo-x\n"
+                   "NOTIFICACAO_GITHUB_ISSUE=#52\nNOTIFICACAO_GITHUB_ISSUE_ROTINA=60\n", encoding="utf-8")
+    cfg = carregar_configuracao(env)
+    assert (cfg.github.repositorio, cfg.github.issue, cfg.github.token) == ("dona/repo-x", 52, "github_pat_segredo")
+    assert cfg.github.issue_rotina == 60
+    assert "segredo" not in repr(cfg)  # o token nunca aparece num log da configuração
+
+
+def test_notificacao_github_sem_issue_ainda(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\n", encoding="utf-8")
+    assert carregar_configuracao(env).github.issue is None
+    assert carregar_configuracao(env).github.issue_rotina is None
+
+
+def test_configuracao_para_avisar_le_o_token_mesmo_com_o_resto_invalido(tmp_path):
+    """O .env recusado pelo carregar_configuracao ainda serve para avisar da recusa no GitHub."""
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=52\n"
+                   f"PASTA_TEMP={tmp_path}\nPASTA_CADERNOS={tmp_path}\nOCR_DPI=abc\nHTTPS_PROXY=http://10.0.0.1:9000\n"
+                   f"PASTA_LOGS={tmp_path / 'meus logs'}\n", encoding="utf-8")
+    with pytest.raises(ErroConfiguracao):
+        carregar_configuracao(env)
+    cfg = configuracao_para_avisar(env)
+    assert (cfg.github.repositorio, cfg.github.issue) == ("dona/repo", 52)
+    assert cfg.proxy_https == "http://10.0.0.1:9000" and cfg.pasta_logs == tmp_path / "meus logs"
+
+
+def test_configuracao_para_avisar_usa_o_padrao_no_que_esta_invalido(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=nao vale\nHTTPS_PROXY=ftp://x\n"
+                   "SSL_ESTRITO=talvez\n", encoding="utf-8")
+    cfg = configuracao_para_avisar(env)
+    assert cfg.github is None and cfg.proxy_https is None and cfg.ssl_estrito is True
+    assert cfg.pasta_logs == RAIZ / "logs"
+
+
+@pytest.mark.parametrize(("linhas", "trecho"), [
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=\n", "NOTIFICACAO_GITHUB_REPOSITORIO"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=https://github.com/dona/repo\n", "dono/nome"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=abc\n", "NOTIFICACAO_GITHUB_ISSUE"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=0\n", "--criar-issue"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE_ROTINA=x\n", "--criar-issue --rotina"),
+])
+def test_notificacao_github_invalida(tmp_path, linhas, trecho):
+    env = tmp_path / ".env"
+    env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\n" + linhas, encoding="utf-8")
+    with pytest.raises(ErroConfiguracao, match=trecho):
+        carregar_configuracao(env)

@@ -6,6 +6,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
@@ -66,6 +67,17 @@ class ConfiguracaoOcr:
 
 
 @dataclass(frozen=True)
+class ConfiguracaoGithub:
+    """Variáveis NOTIFICACAO_GITHUB_* do .env: onde o download automático do lote histórico e a
+    rotina diária comentam o começo e o fim de cada execução (ferramentas/notificacao_github.py),
+    cada um na sua issue."""
+    repositorio: str  # dono/nome, ex.: louise-pessoa/comparacao-bases-cepe-dbf
+    token: str = field(repr=False)  # nunca vai para o log nem para a tela
+    issue: int | None = None  # download automático; None: ainda não criada (--criar-issue)
+    issue_rotina: int | None = None  # rotina diária; None: ainda não criada (--criar-issue --rotina)
+
+
+@dataclass(frozen=True)
 class Configuracao:
     """Concentre pastas, proxy e política TLS usados pelas etapas do pipeline."""
     pasta_temp: Path  # área temporária: um ato por PDF, lido pela etapa 2
@@ -93,6 +105,8 @@ class Configuracao:
     # ROTINA_DIARIA_ATIVA: a rotina do Agendador (ferramentas/rotina_diaria.py) só roda com sim,
     # depois de o histórico estar em dia. Desligada, cada execução termina sem fazer nada.
     rotina_diaria_ativa: bool = False
+    # NOTIFICACAO_GITHUB_*: None (sem token) desliga a notificação.
+    github: ConfiguracaoGithub | None = None
 
     @property
     def cache_ocr(self) -> Path:
@@ -200,6 +214,38 @@ def validar_configuracao(cfg: Configuracao) -> None:
             "da DBF e levar o script a apagar decretos dela (o descarte é "
             "definitivo). Corrija o .env."
         )
+
+
+_REPOSITORIO_GITHUB = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+
+
+def _ler_github(valores: dict[str, str | None]) -> ConfiguracaoGithub | None:
+    """Sem NOTIFICACAO_GITHUB_TOKEN, a notificação fica desligada (as outras duas são ignoradas)."""
+    token = (valores.get("NOTIFICACAO_GITHUB_TOKEN") or "").strip()
+    if not token:
+        return None
+    repositorio = (valores.get("NOTIFICACAO_GITHUB_REPOSITORIO") or "").strip()
+    if not _REPOSITORIO_GITHUB.match(repositorio) or repositorio.endswith((".", "/")):
+        raise ErroConfiguracao(
+            f"NOTIFICACAO_GITHUB_REPOSITORIO={repositorio!r} é inválido. Use dono/nome "
+            "(ex.: louise-pessoa/comparacao-bases-cepe-dbf), ou apague NOTIFICACAO_GITHUB_TOKEN para "
+            "desligar a notificação."
+        )
+    return ConfiguracaoGithub(
+        repositorio=repositorio, token=token,
+        issue=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE", ""),
+        issue_rotina=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_ROTINA", " --rotina"),
+    )
+
+
+def _ler_issue(valores: dict[str, str | None], variavel: str, opcao: str) -> int | None:
+    bruto = (valores.get(variavel) or "").strip().lstrip("#")
+    if bruto and not (bruto.isdigit() and int(bruto) > 0):
+        raise ErroConfiguracao(
+            f"{variavel}={bruto!r} é inválido. Use o número da issue (ex.: 52), ou deixe em branco e crie a "
+            f"issue com python -m ferramentas.notificacao_github --criar-issue{opcao}."
+        )
+    return int(bruto) if bruto else None
 
 
 def _ler_proxy(valor: str) -> str | None:
@@ -355,6 +401,7 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
         proxy_https=_ler_proxy(valores.get("HTTPS_PROXY") or ""),
         ssl_estrito=_ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True),
         rotina_diaria_ativa=_ler_booleano("ROTINA_DIARIA_ATIVA", valores.get("ROTINA_DIARIA_ATIVA") or "", False),
+        github=_ler_github(valores),
         proxy_do_ambiente=(
             _sem_credenciais(do_ambiente)
             if do_ambiente and do_arquivo and do_ambiente.casefold() != do_arquivo.casefold()
@@ -363,3 +410,28 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
     )
     validar_configuracao(cfg)
     return cfg
+
+
+def configuracao_para_avisar(arquivo_env: Path | None = None) -> Configuracao:
+    """Só o necessário para notificar no GitHub (e escrever o log) quando `carregar_configuracao`
+    recusou o .env: NOTIFICACAO_GITHUB_*, HTTPS_PROXY, SSL_ESTRITO e PASTA_LOGS. Cada uma que também
+    estiver inválida fica com o padrão (sem notificação, sem proxy, TLS estrito, "logs"), sem erro.
+    As outras pastas são as padrão e não são validadas: não serve para rodar nenhuma etapa."""
+    valores = {**dotenv_values(arquivo_env or RAIZ / ".env"), **os.environ}
+
+    def ou_padrao(ler: Callable[[], Any], padrao: Any) -> Any:
+        try:
+            return ler()
+        except ErroConfiguracao:
+            return padrao
+
+    return Configuracao(
+        pasta_temp=RAIZ / "dados/pendentes", pasta_cadernos=RAIZ / "dados/cadernos", pasta_erros=RAIZ / "dados/erros",
+        pasta_ocr=RAIZ / "dados/leitura tesseract", pasta_normalizados=RAIZ / "dados/normalizados",
+        pasta_logs=ou_padrao(lambda: _resolver_caminho("PASTA_LOGS", (valores.get("PASTA_LOGS") or "").strip()
+                                                       or "logs"), RAIZ / "logs"),
+        pasta_dbf=None,
+        proxy_https=ou_padrao(lambda: _ler_proxy(valores.get("HTTPS_PROXY") or ""), None),
+        ssl_estrito=ou_padrao(lambda: _ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True), True),
+        github=ou_padrao(lambda: _ler_github(valores), None),
+    )

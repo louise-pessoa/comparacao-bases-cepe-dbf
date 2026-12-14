@@ -156,6 +156,21 @@ def test_mes_com_falha_volta_na_rodada_seguinte_e_sai_depois_do_limite(cfg, monk
     assert _estado()["2004-01"]["situacao"] == "baixado"
 
 
+def test_possivel_bloqueio_para_a_rodada_sem_gastar_tentativa(cfg, monkeypatch, capsys):  # noqa: F811
+    _anotar({"2004-01": {"situacao": "baixado"}})
+    r = Roteiro(monkeypatch, bloqueio_em={"2004-03"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--de", "2004-01", "--meses", "4"]) == 1
+    assert [c.split()[1] for c in r.chamadas] == ["2004-02", "2004-03"]  # 2004-04 e 2004-05 não
+    estado = _estado()
+    assert estado["2004-02"]["situacao"] == "baixado"
+    assert "2004-03" not in estado and "2004-04" not in estado  # continuam na fila, sem tentativa
+    assert "possível bloqueio" in capsys.readouterr().out
+    r = Roteiro(monkeypatch)
+    assert lh.main(["--automatico", "--de", "2004-01", "--meses", "2"]) == 0
+    assert [c.split()[1] for c in r.chamadas] == ["2004-03", "2004-04"]
+
+
 def test_rodada_em_que_tudo_falha_nao_gasta_tentativa(cfg, monkeypatch, capsys):  # noqa: F811
     Roteiro(monkeypatch, sem_conexao=1)
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
