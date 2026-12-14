@@ -9,7 +9,7 @@ import re
 import pytest
 
 from acervo_sdoe import (
-    Acervo, Caderno, ErroAcervo, _mes, cadernos_do_dia, campos_do_formulario, decretos_no_texto, dias_do_mes,
+    Acervo, Caderno, ErroAcervo, _mes, caderno_pedido, cadernos_do_dia, campos_do_formulario, decretos_no_texto, dias_do_mes,
     imagem_confere, imagem_da_resposta, processar_mes,
 )
 
@@ -69,6 +69,31 @@ def test_cadernos_do_dia_com_edicao_de_dois_dias():
     # 01/06/1999: "1999/06/01_", sem o segundo dia.
     sublinhado = MARCADORES.replace("1999/11/30;XI-59", "1999/11/30_;XI-59")
     assert cadernos_do_dia(sublinhado)[1][-1].nome == "LEG. MUN."
+
+
+def test_edicao_com_ponto_e_virgula_a_mais():
+    # 13/08/1999: "1999/08/13;LXXVI;151;PODER EXECUTIVO".
+    data, cadernos = cadernos_do_dia(MARCADORES.replace("1999/11/30;LXXVI-223;PODER EXECUTIVO",
+                                                        "1999/11/30;LXXVI;223;PODER EXECUTIVO"))
+    assert cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVI;223", 1969, 2000)
+
+
+@pytest.mark.parametrize("nome", ["PODER EXECUTIVO", "Poder Executivo", "PODER EXCUTIVO", "P0DER EXECUTIVO",
+                                  "PODER  EXECUTIVO."])
+def test_caderno_pedido_tolera_erro_de_digitacao(nome):
+    cadernos = [Caderno(nome, "LXXVI-1", 1, 10), Caderno("PODER LEGISLATIVO", "LXXVI-1", 11, 12),
+                Caderno("PODER JUDICIARIO", "LXXVI-1", 13, None)]
+    escolhido = caderno_pedido(cadernos, "PODER EXECUTIVO")
+    assert (escolhido.primeira, escolhido.nome, escolhido.nome_de_arquivo) == (1, "PODER EXECUTIVO", "PoderExecutivo")
+    assert caderno_pedido(cadernos, "PODER JUDICIÁRIO").primeira == 13
+
+
+def test_caderno_pedido_nao_confunde_os_cadernos():
+    cadernos = [Caderno("PODER LEGISLATIVO", "x", 1, 2), Caderno("PODER JUDICIÁRIO", "x", 3, None)]
+    assert caderno_pedido(cadernos, "PODER EXECUTIVO") is None
+    # Dois parecidos (nenhum igual): nenhum é escolhido.
+    dois = [Caderno("PODER EXCUTIVO", "x", 1, 2), Caderno("PODER EXECUTIVOS", "x", 3, None)]
+    assert caderno_pedido(dois, "PODER EXECUTIVO") is None
 
 
 def test_linha_fora_do_formato_nao_desalinha_os_cadernos():

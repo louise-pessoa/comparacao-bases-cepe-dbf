@@ -54,12 +54,14 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -100,8 +102,9 @@ _INICIOS = re.compile(r'"_clientKeyValues":\{(.*?)\}\}', re.DOTALL)
 _PAGFIS = re.compile(r'"PagFis":"(\d+)"')
 _LINHA_DO_GRID = re.compile(r'<tr[^>]*class="rg(?:Alt)?Row[^"]*"[^>]*>(.*?)</tr>', re.DOTALL)
 # "AAAA/MM/DD;edição;caderno". O campo do dia varia no caderno do município: "06_07" (a edição dos
-# dias 6 e 7, na pasta do dia 07/01/1999) e "01_" (01/06/1999). Vale o último dia escrito.
-_MARCADOR = re.compile(r"(\d{4})/(\d{2})/([\d_]*\d{2}[\d_]*);([^;]*);(.+)")
+# dias 6 e 7, na pasta do dia 07/01/1999) e "01_" (01/06/1999); vale o último dia escrito. O
+# caderno é o último campo: a edição pode ter um ";" a mais ("1999/08/13;LXXVI;151;PODER EXECUTIVO").
+_MARCADOR = re.compile(r"(\d{4})/(\d{2})/([\d_]*\d{2}[\d_]*);(.*);([^;]+)")
 _DIA_DO_MARCADOR = re.compile(r"\d{2}")
 _IMAGEM = re.compile(r"cache/\d+/I(\d+)-[0-9A-Z]-\d-(\d+)-(\d+)-(\d+)-(\d+)\.JPG")
 
@@ -118,6 +121,30 @@ class Caderno:
     @property
     def nome_de_arquivo(self) -> str:
         return "".join(p.capitalize() for p in re.findall(r"\w+", self.nome))
+
+
+# O nome do caderno no marcador é digitado: "PODER EXCUTIVO" (18 e 20/11/1999), "P0DER EXECUTIVO"
+# (04/07/2000), "PODER JUDICIARIO". Ele é comparado sem acentos, espaços e pontuação, com 0 lido
+# como O e esta semelhança mínima (um erro de digitação; "PODER LEGISLATIVO" fica bem abaixo).
+SEMELHANCA_DO_NOME_DO_CADERNO = 0.9
+
+
+def _chave_do_caderno(nome: str) -> str:
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", nome) if not unicodedata.combining(c))
+    return re.sub(r"[^a-z]", "", sem_acento.casefold().replace("0", "o"))
+
+
+def caderno_pedido(cadernos: list[Caderno], pedido: str) -> Caderno | None:
+    """O caderno do dia com o nome `pedido`: o de nome igual (sem acentos, espaços e pontuação)
+    ou, se não houver, o único de nome parecido (`SEMELHANCA_DO_NOME_DO_CADERNO`). Volta com o
+    nome pedido, que dá o nome dos arquivos."""
+    chave = _chave_do_caderno(pedido)
+    iguais = [c for c in cadernos if _chave_do_caderno(c.nome) == chave]
+    parecidos = iguais or [
+        c for c in cadernos
+        if SequenceMatcher(None, _chave_do_caderno(c.nome), chave).ratio() >= SEMELHANCA_DO_NOME_DO_CADERNO
+    ]
+    return replace(parecidos[0], nome=pedido.upper()) if len(parecidos) == 1 else None
 
 
 def campos_do_formulario(pagina: str) -> dict[str, str]:
@@ -473,7 +500,7 @@ def processar_mes(
         try:
             for dia in dias or acervo.dias(mes):
                 data, cadernos = acervo.cadernos(mes, dia)
-                escolhido = next((c for c in cadernos if c.nome.casefold() == caderno.casefold()), None)
+                escolhido = caderno_pedido(cadernos, caderno)
                 if escolhido is None:
                     resultado.avisos.append(f"{data}: sem o caderno {caderno} (tem {', '.join(c.nome for c in cadernos)})")
                     registro.warning("%s", resultado.avisos[-1])
