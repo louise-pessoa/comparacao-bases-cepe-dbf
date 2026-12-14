@@ -35,6 +35,15 @@ depois de alinhar os dois textos:
 Na dúvida, a diferença fica como não explicada: o decreto vai para "conferir duplicata"
 (decisão humana), nunca para descarte. Só lê.
 
+Releitura dos números (OCR_RELEITURA, decisão de 11/12/2026): com `releitor`, o número lido com
+confiança e diferente do caderno é relido no recorte (`leitura/releitura.py`: 3 variantes do
+Tesseract e o RapidOCR). Por unanimidade: TODAS as releituras dão o número do caderno, a
+diferença é explicada; senão, continua número lido com confiança (`NUMERO_COM_CONFIANCA`, ou
+`NUMERO_RELEITURA_DIVERGENTE` quando as releituras discordam, que vale o mesmo). A releitura só
+age quando todas concordam com o caderno: releituras que discordam não rebaixam o número, para
+um decreto diferente não passar como "não comparado" no período ruim (no teste de 11/12/2026, o
+Tesseract a 600 dpi leu "60.980" num "60.930" limpo).
+
 Período de digitalização ruim (2018 a 2020, medição de 26/11/2026): o OCR troca algarismos e
 quase nenhum decreto fica sem diferença. Ali vale `decidir_em_periodo_ruim`: sem diferença,
 duplicata; com número diferente lido com confiança, conferir; só ruído, "não comparado" (como
@@ -44,7 +53,7 @@ a base em imagem sem OCR).
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -60,6 +69,9 @@ CONFUSOES = str.maketrans({"l": "i", "1": "i", "0": "o", "6": "o", "5": "s", "8"
 # Ordinais num só; "[", "]", "|" e "!" são o "I" que o OCR lê como sinal ("IV" -> "[ V", "| V").
 NUMERO_COM_CONFIANCA = "número diferente (lido com confiança)"
 NUMERO_POUCO_CONFIAVEL = "número diferente"
+NUMERO_RELEITURA_DIVERGENTE = "número diferente (lido com confiança; as releituras não concordam)"
+# Motivos que contam como número lido com confiança (período ruim: vai para conferir).
+NUMEROS_COM_CONFIANCA = (NUMERO_COM_CONFIANCA, NUMERO_RELEITURA_DIVERGENTE)
 # Decisões no período de digitalização ruim (`decidir_em_periodo_ruim`).
 DUPLICATA, CONFERIR, NAO_COMPARADO = "duplicata", "conferir", "não comparado"
 _ORDINAIS = str.maketrans({"ª": "º", "°": "º", "[": "i", "]": "i", "|": "i", "!": "i"})
@@ -79,6 +91,10 @@ class Diferenca:
 class ResultadoOcr:
     nao_explicadas: tuple[Diferenca, ...]
     explicadas: int
+    # Releitura dos números (só com `releitor`): quantos foram relidos e o que deu.
+    relidos_conferem: int = 0  # todas as releituras deram o número do caderno (explicada)
+    relidos_confirmam_a_base: int = 0  # todas deram o número que o OCR leu
+    relidos_divergentes: int = 0  # as releituras discordam
 
     @property
     def sem_diferenca_de_verdade(self) -> bool:
@@ -90,6 +106,11 @@ class _Token:
     normal: str
     original: str
     confianca: float  # 100 para o lado do caderno
+    origens: tuple = ()  # de onde veio no PDF da base (releitura.Origem); vazio no caderno
+
+
+# Quem relê um trecho da base: recebe as origens, devolve as leituras (ou None).
+Releitor = Callable[[Sequence], "tuple[str, ...] | None"]
 
 
 def normalizar(elemento: str) -> str:
@@ -105,8 +126,9 @@ def _juntar_numeros(tokens: list[_Token]) -> list[_Token]:
     for token in tokens:
         if juntos and token.normal.isdigit() and juntos[-1].normal.isdigit():
             anterior = juntos[-1]
+            origens = anterior.origens + tuple(o for o in token.origens if o not in anterior.origens)
             juntos[-1] = _Token(anterior.normal + token.normal, f"{anterior.original}.{token.original}",
-                                min(anterior.confianca, token.confianca))
+                                min(anterior.confianca, token.confianca), origens)
         else:
             juntos.append(token)
     return juntos
@@ -116,10 +138,14 @@ def tokens_do_caderno(texto: str) -> list[_Token]:
     return _juntar_numeros([_Token(n, e, 100.0) for e in palavras(texto) if (n := normalizar(e))])
 
 
-def tokens_do_ocr(palavras_ocr: Sequence[tuple[str, float]]) -> list[_Token]:
-    return _juntar_numeros([
-        _Token(n, e, confianca) for texto, confianca in palavras_ocr for e in palavras(texto) if (n := normalizar(e))
-    ])
+def tokens_do_ocr(palavras_ocr: Sequence[tuple]) -> list[_Token]:
+    """`palavras_ocr`: (texto, confiança) ou (texto, confiança, origem) na ordem do OCR."""
+    tokens: list[_Token] = []
+    for palavra in palavras_ocr:
+        texto, confianca = palavra[0], palavra[1]
+        origens = (palavra[2],) if len(palavra) > 2 and palavra[2] is not None else ()
+        tokens += [_Token(n, e, confianca, origens) for e in palavras(texto) if (n := normalizar(e))]
+    return _juntar_numeros(tokens)
 
 
 def _distancia(a: str, b: str) -> int:
@@ -137,33 +163,66 @@ def _parecido(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
-def _explicar_troca(caderno: list[_Token], base: list[_Token], confianca_critica: float) -> str | None:
-    """None se a troca é ruído do OCR; senão, o motivo."""
+def _algarismos(texto: str) -> str:
+    return "".join(c for c in texto if c.isdigit())
+
+
+# Resultado da releitura de um número.
+CONFERE, CONFIRMA_A_BASE, DIVERGENTE = "confere", "confirma a base", "divergente"
+
+
+def julgar_releituras(leituras: Sequence[str], caderno: str, lido: str) -> str:
+    """Unanimidade (decisão de 11/12/2026), comparando só os algarismos: CONFERE se todas as
+    releituras dão o número do caderno; CONFIRMA_A_BASE se todas dão o que o OCR leu; senão
+    DIVERGENTE (inclusive releitura vazia)."""
+    numeros = {_algarismos(leitura) for leitura in leituras}
+    if numeros == {_algarismos(caderno)}:
+        return CONFERE
+    if numeros == {_algarismos(lido)}:
+        return CONFIRMA_A_BASE
+    return DIVERGENTE
+
+
+def _explicar_troca(
+    caderno: list[_Token], base: list[_Token], confianca_critica: float, releitor: Releitor | None = None
+) -> tuple[str | None, str | None]:
+    """(None se a troca é ruído do OCR, senão o motivo; o resultado da releitura, se houve)."""
     a, b = "".join(t.normal for t in caderno), "".join(t.normal for t in base)
     if a == b:
-        return None
+        return None, None
     pouca_confianca = min(t.confianca for t in base) < confianca_critica
     if any(c.isdigit() for c in a):
         if pouca_confianca and _parecido(a, b) >= PARECIDO_COM_POUCA_CONFIANCA:
-            return None
-        return NUMERO_POUCO_CONFIAVEL if pouca_confianca else NUMERO_COM_CONFIANCA
+            return None, None
+        if pouca_confianca:
+            return NUMERO_POUCO_CONFIAVEL, None
+        origens = tuple(o for t in base for o in t.origens)
+        leituras = releitor(origens) if releitor is not None and origens and _algarismos(b) else None
+        if not leituras:
+            return NUMERO_COM_CONFIANCA, None
+        julgamento = julgar_releituras(leituras, a, b)
+        if julgamento == CONFERE:
+            return None, CONFERE
+        return (NUMERO_COM_CONFIANCA if julgamento == CONFIRMA_A_BASE else NUMERO_RELEITURA_DIVERGENTE), julgamento
     if min(_distancia(a, b), _distancia(a.translate(CONFUSOES), b.translate(CONFUSOES))) <= 1:
-        return None  # uma letra trocada: "NBM" -> "NEM", "a" -> "2", "do" -> "de" (calibração de 23/11/2026)
+        return None, None  # uma letra trocada: "NBM" -> "NEM", "a" -> "2", "do" -> "de" (calibração de 23/11/2026)
     semelhanca = _parecido(a.translate(CONFUSOES), b.translate(CONFUSOES))
     if semelhanca >= PARECIDO or (pouca_confianca and semelhanca >= PARECIDO_COM_POUCA_CONFIANCA):
-        return None
-    return "palavra diferente"
+        return None, None
+    return "palavra diferente", None
 
 
 def comparar_com_ocr(
-    texto_ato: str, palavras_ocr: Sequence[tuple[str, float]], confianca_critica: float = 90.0
+    texto_ato: str, palavras_ocr: Sequence[tuple], confianca_critica: float = 90.0, releitor: Releitor | None = None
 ) -> ResultadoOcr:
     """Diferenças entre o texto do decreto e o OCR da base que o OCR não explica (ver o
-    início do módulo). `palavras_ocr`: (texto, confiança 0 a 100) na ordem do OCR."""
+    início do módulo). `palavras_ocr`: (texto, confiança 0 a 100) ou (texto, confiança, origem),
+    na ordem do OCR; a origem só serve à releitura (`releitor`)."""
     caderno, base = tokens_do_caderno(texto_ato), tokens_do_ocr(palavras_ocr)
     operacoes = SequenceMatcher(None, [t.normal for t in caderno], [t.normal for t in base], autojunk=False)
     nao_explicadas: list[Diferenca] = []
     explicadas = 0
+    julgamentos: list[str] = []
     for etiqueta, i1, i2, j1, j2 in operacoes.get_opcodes():
         if etiqueta in ("equal", "insert"):  # "insert": texto que só está na base, ignorado
             continue
@@ -175,12 +234,17 @@ def comparar_com_ocr(
             else:
                 nao_explicadas.append(Diferenca(trecho_caderno, "", "falta na base"))
             continue
-        motivo = _explicar_troca(caderno[i1:i2], base[j1:j2], confianca_critica)
+        motivo, julgamento = _explicar_troca(caderno[i1:i2], base[j1:j2], confianca_critica, releitor)
+        if julgamento is not None:
+            julgamentos.append(julgamento)
         if motivo is None:
             explicadas += 1
         else:
             nao_explicadas.append(Diferenca(trecho_caderno, trecho_base, motivo))
-    return ResultadoOcr(tuple(nao_explicadas), explicadas)
+    return ResultadoOcr(
+        tuple(nao_explicadas), explicadas, julgamentos.count(CONFERE), julgamentos.count(CONFIRMA_A_BASE),
+        julgamentos.count(DIVERGENTE),
+    )
 
 
 def decidir_em_periodo_ruim(resultado: ResultadoOcr) -> str:
@@ -189,6 +253,6 @@ def decidir_em_periodo_ruim(resultado: ResultadoOcr) -> str:
     senão NAO_COMPARADO (o OCR não decide; segue como base em imagem)."""
     if resultado.sem_diferenca_de_verdade:
         return DUPLICATA
-    if any(d.motivo == NUMERO_COM_CONFIANCA for d in resultado.nao_explicadas):
+    if any(d.motivo in NUMEROS_COM_CONFIANCA for d in resultado.nao_explicadas):
         return CONFERIR
     return NAO_COMPARADO

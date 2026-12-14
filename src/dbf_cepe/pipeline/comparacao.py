@@ -170,9 +170,31 @@ def leitor_ocr(cfg: Configuracao) -> LeitorOcr | None:
     from dbf_cepe.leitura.ocr import ErroOcr
 
     try:
-        return _leitor(cfg.ocr, cfg.cache_ocr)
+        leitor = _leitor(cfg.ocr, cfg.cache_ocr)
+        if leitor is not None and cfg.ocr.releitura:
+            _releitor(leitor)  # OCR_RELEITURA=sim exige o RapidOCR: o erro aparece no início
+        return leitor
     except ErroOcr as erro:
         raise ErroConfiguracao(f"OCR: {erro} (rode python main.py --verificar-ocr)") from erro
+
+
+@lru_cache(maxsize=4)
+def _releitor(leitor: LeitorOcr):
+    """O releitor dos números (OCR_RELEITURA), um por leitor: Tesseract do leitor e RapidOCR."""
+    from dbf_cepe.leitura.rapido import MotorRapido
+    from dbf_cepe.leitura.releitura import Releitor
+
+    return Releitor(leitor, MotorRapido())
+
+
+def palavras_com_origem(pdf: Path, lidas, dpi: int) -> list[tuple]:
+    """(texto, confiança, origem) de todas as palavras das páginas lidas, para a releitura."""
+    from dbf_cepe.leitura.releitura import Origem
+
+    return [
+        (p.texto, p.confianca, Origem(str(pdf), numero, p.caixa, dpi))
+        for numero, lida in enumerate(lidas, start=1) for p in lida.palavras
+    ]
 
 
 def comparar_por_ocr(texto_ato: str, pdf_base: Path, leitor: LeitorOcr, ano: int | None = None) -> Comparacao:
@@ -198,11 +220,23 @@ def comparar_por_ocr(texto_ato: str, pdf_base: Path, leitor: LeitorOcr, ano: int
         return Comparacao(lido=False, detalhe=f"imagem; OCR falhou: {erro}")
     except Exception as erro:  # PDF que o PyMuPDF não abre
         return Comparacao(lido=False, detalhe=f"imagem; {type(erro).__name__}: {erro}")
-    palavras_ocr = [(p.texto, p.confianca) for lida in lidas for p in lida.palavras]
+    palavras_ocr = palavras_com_origem(pdf_base, lidas, leitor.cfg.dpi)
     if len(palavras_ocr) < MIN_PALAVRAS_DO_OCR:
         return Comparacao(lido=False, detalhe=f"imagem; o OCR não achou texto ({len(palavras_ocr)} palavras)")
-    confianca = sum(c for _, c in palavras_ocr) / len(palavras_ocr)
-    resultado = comparar_com_ocr(texto_ato, palavras_ocr, leitor.cfg.confianca_critica)
+    confianca = sum(p[1] for p in palavras_ocr) / len(palavras_ocr)
+    releitor = None
+    if leitor.cfg.releitura:
+        try:
+            releitor = _releitor(leitor)
+        except ErroOcr:
+            releitor = None  # sem o RapidOCR, compara como antes (leitor_ocr já avisou no início)
+    resultado = comparar_com_ocr(texto_ato, palavras_ocr, leitor.cfg.confianca_critica, releitor)
+    relidos = resultado.relidos_conferem + resultado.relidos_confirmam_a_base + resultado.relidos_divergentes
+    releitura = (
+        f"; {relidos} número(s) relido(s): {resultado.relidos_conferem} conferem com o caderno, "
+        f"{resultado.relidos_confirmam_a_base} confirmam a base, {resultado.relidos_divergentes} divergentes"
+        if relidos else ""
+    )
     if leitor.cfg.em_periodo_ruim(ano):
         decisao = decidir_em_periodo_ruim(resultado)
         # Confiança média baixa não decide duplicata; o número lido com confiança ainda pega.
@@ -210,7 +244,8 @@ def comparar_por_ocr(texto_ato: str, pdf_base: Path, leitor: LeitorOcr, ano: int
             return Comparacao(
                 lido=False,
                 detalhe=f"imagem; período de digitalização ruim ({ano}): o OCR (confiança média {confianca:.0f}) "
-                        f"só achou ruído, {len(resultado.nao_explicadas)} diferença(s) sem número lido com confiança",
+                        f"só achou ruído, {len(resultado.nao_explicadas)} diferença(s) sem número lido com confiança"
+                        f"{releitura}",
                 so_ruido_no_periodo_ruim=True,
             )
     diferencas = [str(d) for d in resultado.nao_explicadas]
@@ -220,7 +255,7 @@ def comparar_por_ocr(texto_ato: str, pdf_base: Path, leitor: LeitorOcr, ano: int
     geral = comparar_textos(texto_ato, "\n".join(lida.texto for lida in lidas), limite=0)
     return Comparacao(
         lido=True, similaridade=geral.similaridade, so_no_ato=geral.so_no_ato, so_na_base=geral.so_na_base,
-        detalhe=f"base lida por OCR (confiança média {confianca:.0f})",
+        detalhe=f"base lida por OCR (confiança média {confianca:.0f}{releitura})",
         trechos=tuple(diferencas[:LIMITE_DE_TRECHOS]), total_trechos=len(diferencas),
         por_ocr=True, confianca_ocr=confianca,
     )

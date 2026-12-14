@@ -56,9 +56,24 @@ class ConfiguracaoOcr:
     # Anos (da publicação) com digitalização ruim na base: ali vale a regra do período ruim
     # (comparacao_ocr.decidir_em_periodo_ruim). Decisão de 26/11/2026, medida em 2020.
     periodo_ruim: tuple[tuple[int, int], ...] = ((2018, 2020),)
+    # Releitura dos números que divergem (OCR_RELEITURA): o recorte do número é lido de novo
+    # pelo Tesseract (só algarismos, mais resolução) e pelo RapidOCR (leitura/releitura.py).
+    # Desligada até a medição nos pares de 2020 (decisão de 11/12/2026).
+    releitura: bool = False
 
     def em_periodo_ruim(self, ano: int | None) -> bool:
         return ano is not None and any(inicio <= ano <= fim for inicio, fim in self.periodo_ruim)
+
+
+@dataclass(frozen=True)
+class ConfiguracaoGithub:
+    """Variáveis NOTIFICACAO_GITHUB_* do .env: onde o download automático do lote histórico e a
+    rotina diária comentam o começo e o fim de cada execução (ferramentas/notificacao_github.py),
+    cada um na sua issue."""
+    repositorio: str  # dono/nome, ex.: louise-pessoa/comparacao-bases-cepe-dbf
+    token: str = field(repr=False)  # nunca vai para o log nem para a tela
+    issue: int | None = None  # download automático; None: ainda não criada (--criar-issue)
+    issue_rotina: int | None = None  # rotina diária; None: ainda não criada (--criar-issue --rotina)
 
 
 @dataclass(frozen=True)
@@ -86,6 +101,11 @@ class Configuracao:
     # Cache do OCR (derivado; pode ser apagado). Nunca dentro da base da DBF.
     pasta_cache_ocr: Path | None = None
     ocr: ConfiguracaoOcr = field(default_factory=ConfiguracaoOcr)
+    # ROTINA_DIARIA_ATIVA: a rotina do Agendador (ferramentas/rotina_diaria.py) só roda com sim,
+    # depois de o histórico estar em dia. Desligada, cada execução termina sem fazer nada.
+    rotina_diaria_ativa: bool = False
+    # NOTIFICACAO_GITHUB_*: None (sem token) desliga a notificação.
+    github: ConfiguracaoGithub | None = None
 
     @property
     def cache_ocr(self) -> Path:
@@ -195,6 +215,38 @@ def validar_configuracao(cfg: Configuracao) -> None:
         )
 
 
+_REPOSITORIO_GITHUB = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+
+
+def _ler_github(valores: dict[str, str | None]) -> ConfiguracaoGithub | None:
+    """Sem NOTIFICACAO_GITHUB_TOKEN, a notificação fica desligada (as outras duas são ignoradas)."""
+    token = (valores.get("NOTIFICACAO_GITHUB_TOKEN") or "").strip()
+    if not token:
+        return None
+    repositorio = (valores.get("NOTIFICACAO_GITHUB_REPOSITORIO") or "").strip()
+    if not _REPOSITORIO_GITHUB.match(repositorio) or repositorio.endswith((".", "/")):
+        raise ErroConfiguracao(
+            f"NOTIFICACAO_GITHUB_REPOSITORIO={repositorio!r} é inválido. Use dono/nome "
+            "(ex.: louise-pessoa/comparacao-bases-cepe-dbf), ou apague NOTIFICACAO_GITHUB_TOKEN para "
+            "desligar a notificação."
+        )
+    return ConfiguracaoGithub(
+        repositorio=repositorio, token=token,
+        issue=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE", ""),
+        issue_rotina=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_ROTINA", " --rotina"),
+    )
+
+
+def _ler_issue(valores: dict[str, str | None], variavel: str, opcao: str) -> int | None:
+    bruto = (valores.get(variavel) or "").strip().lstrip("#")
+    if bruto and not (bruto.isdigit() and int(bruto) > 0):
+        raise ErroConfiguracao(
+            f"{variavel}={bruto!r} é inválido. Use o número da issue (ex.: 52), ou deixe em branco e crie a "
+            f"issue com python -m ferramentas.notificacao_github --criar-issue{opcao}."
+        )
+    return int(bruto) if bruto else None
+
+
 def _ler_proxy(valor: str) -> str | None:
     valor = valor.strip()
     if not valor:
@@ -278,6 +330,7 @@ def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
         gravar_na_base=_ler_booleano("OCR_GRAVAR_NA_BASE", valor("OCR_GRAVAR_NA_BASE"), False),
         pre_processamento=_ler_pre_processamento(valor("OCR_PRE_PROCESSAMENTO")),
         periodo_ruim=_ler_periodo_ruim(valores.get("OCR_PERIODO_RUIM")),
+        releitura=_ler_booleano("OCR_RELEITURA", valor("OCR_RELEITURA"), False),
     )
 
 
@@ -346,6 +399,8 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
         pasta_dbf=_resolver_caminho("PASTA_DBF", bruto_dbf) if bruto_dbf else None,
         proxy_https=_ler_proxy(valores.get("HTTPS_PROXY") or ""),
         ssl_estrito=_ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True),
+        rotina_diaria_ativa=_ler_booleano("ROTINA_DIARIA_ATIVA", valores.get("ROTINA_DIARIA_ATIVA") or "", False),
+        github=_ler_github(valores),
         proxy_do_ambiente=(
             _sem_credenciais(do_ambiente)
             if do_ambiente and do_arquivo and do_ambiente.casefold() != do_arquivo.casefold()

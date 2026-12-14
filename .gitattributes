@@ -1,3 +1,6 @@
 # PDFs são binários: impede que o Git converta quebras de linha (core.autocrlf
 # no Windows), o que corromperia as amostras de teste em tests/amostras/.
 *.pdf binary
+
+# Scripts do PowerShell: CRLF (o arquivo tem BOM UTF-8, para o Windows PowerShell 5.1 ler os acentos).
+*.ps1 text eol=crlf

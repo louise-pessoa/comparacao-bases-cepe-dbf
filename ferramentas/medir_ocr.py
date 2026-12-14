@@ -32,6 +32,13 @@ Uso:
     python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020
     python -m ferramentas.medir_ocr dados/historico/2020 --parte paginas --paginas-por-ano 30 --dpi 300,400
     python -m ferramentas.medir_ocr dados/historico/2020 --parte base --max-pares 50 --json calibracao.json
+    python -m ferramentas.medir_ocr dados/historico/2020 --parte base --releitura
+    python -m ferramentas.medir_ocr dados/historico/2020 --parte base --motor rapidocr
+
+Na parte B, `--releitura` relê os números que divergem com confiança (Tesseract em variantes e
+RapidOCR; `leitura/releitura.py`), como faria o lote com OCR_RELEITURA=sim, e mostra quantos
+foram relidos e o que deu. `--motor rapidocr` lê a página da base com o RapidOCR em vez do
+Tesseract (a confiança dele está em outra escala; o lote continua com o Tesseract).
 """
 
 from __future__ import annotations
@@ -48,7 +55,7 @@ import pymupdf
 from dbf_cepe.leitura.criterio import da_dbf
 from dbf_cepe.leitura.reader import StatusLeitura, _ilegivel, _pagina_digitalizada, ler_pdf
 from dbf_cepe.leitura.separador import ErroSeparacao, data_do_caderno, limpar_ligaduras
-from dbf_cepe.pipeline.comparacao import comparar_textos, palavras
+from dbf_cepe.pipeline.comparacao import comparar_textos, palavras, palavras_com_origem
 from dbf_cepe.pipeline.comparacao_ocr import (
     CONFERIR,
     DUPLICATA,
@@ -288,6 +295,7 @@ class Par:
     palavras_base: tuple[tuple[str, float], ...] = ()  # (palavra, confiança) do OCR da base
     nao_explicadas: tuple[str, ...] = ()  # diferenças que o OCR não explica
     periodo_ruim: str = ""  # decisão pela regra do período ruim (comparacao_ocr.decidir_em_periodo_ruim)
+    releitura: tuple[int, int, int] = (0, 0, 0)  # números relidos: conferem, confirmam a base, divergentes
 
 
 def medir_par(texto_ato: str, texto_base: str) -> tuple[float, float, tuple[str, ...]]:
@@ -299,15 +307,19 @@ def medir_par(texto_ato: str, texto_base: str) -> tuple[float, float, tuple[str,
     return comparacao.similaridade, cobertura, faltam
 
 
-def ler_base_por_ocr(pdf: Path, leitor) -> tuple[str, float, tuple[tuple[str, float], ...]]:
+def ler_base_por_ocr(pdf: Path, leitor) -> tuple[str, float, tuple[tuple, ...]]:
     """Texto do OCR de todas as páginas (até MAX_PAGINAS_DA_BASE), a confiança média e as
-    palavras com a confiança."""
+    palavras com a confiança e a origem (para a releitura)."""
     with pymupdf.open(pdf) as doc:
         paginas = min(doc.page_count, MAX_PAGINAS_DA_BASE)
     lidas = [leitor.ler(pdf, numero) for numero in range(1, paginas + 1)]
-    palavras_lidas = [p for lida in lidas for p in lida.palavras]
-    confianca = sum(p.confianca for p in palavras_lidas) / len(palavras_lidas) if palavras_lidas else 0.0
-    return "\n".join(lida.texto for lida in lidas), confianca, tuple((p.texto, p.confianca) for p in palavras_lidas)
+    palavras_base = tuple(palavras_com_origem(pdf, lidas, getattr(getattr(leitor, "cfg", None), "dpi", 300)))
+    confianca = sum(p[1] for p in palavras_base) / len(palavras_base) if palavras_base else 0.0
+    return "\n".join(lida.texto for lida in lidas), confianca, palavras_base
+
+
+def _releitura(resultado) -> tuple[int, int, int]:
+    return resultado.relidos_conferem, resultado.relidos_confirmam_a_base, resultado.relidos_divergentes
 
 
 def _critica(leitor) -> float:
@@ -315,7 +327,9 @@ def _critica(leitor) -> float:
     return getattr(cfg, "confianca_critica", 90.0)
 
 
-def pares_da_base(pastas: list[Path], base: Path, leitor, max_pares: int | None, falhas: list[str]) -> list[Par]:
+def pares_da_base(
+    pastas: list[Path], base: Path, leitor, max_pares: int | None, falhas: list[str], releitor=None
+) -> list[Par]:
     from dbf_cepe.leitura.cascata import separar_em_cascata
     from dbf_cepe.pipeline.duplicidade import listar_nomes
 
@@ -344,30 +358,32 @@ def pares_da_base(pastas: list[Path], base: Path, leitor, max_pares: int | None,
                     falhas.append(f"{nome}: OCR falhou: {erro}")
                     continue
                 similaridade, cobertura, trechos = medir_par(ato.texto, texto)
-                resultado = comparar_com_ocr(ato.texto, palavras_base, _critica(leitor))
+                resultado = comparar_com_ocr(ato.texto, palavras_base, _critica(leitor), releitor)
                 pares.append(Par(
                     f"{caderno.name} p. {ato.pagina_inicial} | {ato.especie.nome} {ato.numero}{f'/{ano}' if ano else ''}", nome,
                     ato.texto, texto, confianca, similaridade, cobertura, trechos, palavras_base,
                     tuple(str(d) for d in resultado.nao_explicadas), decidir_em_periodo_ruim(resultado),
+                    _releitura(resultado),
                 ))
                 if max_pares is not None and len(pares) >= max_pares:
                     return pares
     return pares
 
 
-def controles(pares: list[Par], confianca_critica: float = 90.0) -> dict[str, list]:
+def controles(pares: list[Par], confianca_critica: float = 90.0, releitor=None) -> dict[str, list]:
     """Cada decreto contra o OCR da base do par SEGUINTE (outro número), nas três medidas
     ("nao_explicadas": quantas diferenças o OCR não explica; "exemplos_controle": o par de
     controle com menos diferenças não explicadas e quais são)."""
-    resultado: dict[str, list] = {medida: [] for medida in (*MEDIDAS, "nao_explicadas", "periodo_ruim")}
+    resultado: dict[str, list] = {medida: [] for medida in (*MEDIDAS, "nao_explicadas", "periodo_ruim", "releitura")}
     if len(pares) < 2:
         return resultado
     menor: tuple[int, str, list[str]] | None = None
     for i, par in enumerate(pares):
         outro = pares[(i + 1) % len(pares)]
         similaridade, cobertura, _ = medir_par(par.texto_ato, outro.texto_base)
-        comparado = comparar_com_ocr(par.texto_ato, outro.palavras_base, confianca_critica)
+        comparado = comparar_com_ocr(par.texto_ato, outro.palavras_base, confianca_critica, releitor)
         diferencas = comparado.nao_explicadas
+        resultado["releitura"].append(_releitura(comparado))
         resultado["periodo_ruim"].append(decidir_em_periodo_ruim(comparado))
         resultado["similaridade"].append(similaridade)
         resultado["cobertura"].append(cobertura)
@@ -408,6 +424,14 @@ def _linhas_periodo_ruim(pares: list[Par], controle: list[str]) -> list[str]:
     return linhas
 
 
+def _linha_da_releitura(rotulo: str, releituras: list[tuple[int, int, int]]) -> str | None:
+    conferem, base, divergentes = (sum(r[i] for r in releituras) for i in range(3))
+    if not conferem + base + divergentes:
+        return None
+    return (f"  releitura, {rotulo}: {conferem + base + divergentes} número(s) relido(s); {conferem} conferem com o "
+            f"caderno, {base} confirmam a leitura da base, {divergentes} divergentes")
+
+
 def tabela_diferencas(pares: list[Par], diferentes: dict[str, list]) -> str:
     """A medida que decide: diferenças que o OCR não explica, no mesmo número e no controle."""
     linhas = ["\n  DIFERENÇAS NÃO EXPLICADAS PELO OCR (a medida da fase 5; ver pipeline/comparacao_ocr.py)"]
@@ -417,6 +441,10 @@ def tabela_diferencas(pares: list[Par], diferentes: dict[str, list]) -> str:
     if not controle:
         return "\n".join(linhas + ["  sugestão: (poucos pares para o controle)"])
     linhas.append(f"  números diferentes ({len(controle)} pares, controle): {_distribuicao_de_diferencas(controle)}")
+    for rotulo, releituras in (("mesmo número", [p.releitura for p in pares]),
+                               ("controle", diferentes.get("releitura", []))):
+        if (linha := _linha_da_releitura(rotulo, releituras)) is not None:
+            linhas.append(linha)
     for quantas, rotulo, exemplos in diferentes.get("exemplos_controle", []):
         linhas.append(f"  controle com menos diferenças ({quantas}): {rotulo}")
         linhas += [f"      {e}" for e in exemplos]
@@ -499,6 +527,17 @@ def _leitor_e_base(base_pedida: Path | None, precisa_da_base: bool):
     return leitor, base
 
 
+def _leitores_da_base(leitor, motor: str, releitura: bool):
+    """(quem lê a página da base, o releitor ou None). O releitor usa sempre o Tesseract do
+    .env e o RapidOCR."""
+    from dbf_cepe.leitura.rapido import LeitorRapido, MotorRapido
+    from dbf_cepe.leitura.releitura import Releitor
+
+    rapido = MotorRapido() if motor == "rapidocr" or releitura else None
+    leitor_da_base = LeitorRapido(leitor.cfg, leitor.cache, rapido) if motor == "rapidocr" else leitor
+    return leitor_da_base, (Releitor(leitor, rapido) if releitura else None)
+
+
 def _dpis(texto: str) -> list[int]:
     try:
         valores = sorted({int(v) for v in texto.split(",") if v.strip()})
@@ -520,6 +559,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", type=Path, metavar="PASTA", help="base da DBF (padrão: PASTA_DBF do .env)")
     parser.add_argument("--max-pares", type=int, metavar="N", help="para depois de N pares na parte B")
     parser.add_argument("--json", type=Path, metavar="ARQUIVO", help="grava o resultado em JSON")
+    parser.add_argument("--releitura", action="store_true",
+                        help="parte B: relê os números que divergem (Tesseract e RapidOCR), como OCR_RELEITURA=sim")
+    parser.add_argument("--motor", choices=("tesseract", "rapidocr"), default="tesseract",
+                        help="parte B: motor que lê a página da base (padrão: tesseract)")
     args = parser.parse_args(argv)
     faltando = [p for p in args.pastas if not p.exists()]
     if faltando:
@@ -543,14 +586,21 @@ def main(argv: list[str] | None = None) -> int:
             for ano, por_dpi in resultado.items()
         }
     if args.parte in ("base", "tudo"):
-        pares = pares_da_base(args.pastas, base, leitor, args.max_pares, falhas)
-        diferentes = controles(pares, _critica(leitor))
+        try:
+            leitor_da_base, releitor = _leitores_da_base(leitor, args.motor, args.releitura)
+        except Exception as erro:
+            imprimir_erro(str(erro))
+            return 2
+        dados["motor"] = leitor_da_base.versao
+        pares = pares_da_base(args.pastas, base, leitor_da_base, args.max_pares, falhas, releitor)
+        diferentes = controles(pares, _critica(leitor), releitor)
         print("\n" + titulo("PARTE B: PARES CADERNO x BASE"))
         print(tabela_base(pares, diferentes))
         dados["base"] = {
             "pares": [{"rotulo": p.rotulo, "arquivo": p.arquivo_base, "similaridade": p.similaridade,
                        "cobertura": p.cobertura, "confianca": p.confianca_base, "trechos": list(p.trechos),
-                       "nao_explicadas": list(p.nao_explicadas), "periodo_ruim": p.periodo_ruim}
+                       "nao_explicadas": list(p.nao_explicadas), "periodo_ruim": p.periodo_ruim,
+                       "releitura": list(p.releitura)}
                       for p in pares],
             "diferentes": diferentes,
             "limiar_sugerido": {medida: sugerir_limiar(diferentes[medida]) for medida in MEDIDAS},

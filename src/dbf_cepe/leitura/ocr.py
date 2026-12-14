@@ -519,5 +519,31 @@ def _verificar_com(cfg: ConfiguracaoOcr, executavel: Path, linhas: list[str]) ->
     linhas.append(f"Página de teste: \"{texto}\" (confiança média {lido.confianca_media:.0f})")
     if NUMERO_DE_TESTE not in texto:
         return Diagnostico(linhas + [f"ERRO: o OCR não leu o número {NUMERO_DE_TESTE} da página de teste."], False)
-    linhas.append("OK: o OCR está pronto para uso.")
-    return Diagnostico(linhas, True)
+    ok = _verificar_rapidocr(cfg, linhas)
+    linhas.append("OK: o OCR está pronto para uso." if ok else "ERRO: OCR_RELEITURA=sim exige o RapidOCR.")
+    return Diagnostico(linhas, ok)
+
+
+def _verificar_rapidocr(cfg: ConfiguracaoOcr, linhas: list[str]) -> bool:
+    """RapidOCR (releitura dos números, OCR_RELEITURA): versão e leitura do número da página de
+    teste. Sem ele, só é erro com OCR_RELEITURA=sim."""
+    from PIL import Image
+
+    from dbf_cepe.leitura.rapido import MotorRapido
+
+    linhas.append(f"OCR_RELEITURA: {'sim' if cfg.releitura else 'nao'}")
+    try:
+        motor = MotorRapido()
+        with _pagina_de_teste() as doc:
+            pixmap = doc[0].get_pixmap(dpi=300, colorspace=pymupdf.csGRAY, alpha=False)
+        texto, palavras = motor.ler_imagem(Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples))
+        texto = " ".join(texto.split())
+        confianca = sum(p.confianca for p in palavras) / len(palavras) if palavras else 0.0
+    except ErroOcr as erro:
+        linhas.append(f"{'ERRO' if cfg.releitura else 'AVISO'}: RapidOCR: {erro}")
+        return not cfg.releitura
+    linhas.append(f"RapidOCR {motor.versao}: \"{texto}\" (confiança {confianca:.0f})")
+    if NUMERO_DE_TESTE not in texto:
+        linhas.append(f"{'ERRO' if cfg.releitura else 'AVISO'}: o RapidOCR não leu o número {NUMERO_DE_TESTE}.")
+        return not cfg.releitura
+    return True

@@ -180,3 +180,20 @@ def test_main_pasta_inexistente_e_dpi_invalido(tmp_path):
     assert mo.main([str(tmp_path / "nao")]) == 2
     with pytest.raises(SystemExit):
         mo.main([str(tmp_path), "--dpi", "1200"])
+
+
+def test_tabela_mostra_a_releitura():
+    pares = [
+        mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", "a", 90.0, nao_explicadas=(), releitura=(2, 0, 1)),
+        mo.Par("c p. 2 | Decreto 2", "Decreto 2.pdf", "b", "b", 90.0, nao_explicadas=("x",), releitura=(0, 1, 0)),
+    ]
+    tabela = mo.tabela_diferencas(pares, {"nao_explicadas": [5, 6], "releitura": [(0, 3, 0), (0, 0, 0)]})
+    assert "releitura, mesmo número: 4 número(s) relido(s); 2 conferem com o caderno, 1 confirmam" in tabela
+    assert "releitura, controle: 3 número(s) relido(s); 0 conferem com o caderno, 3 confirmam" in tabela
+    sem = mo.tabela_diferencas(pares[:1] and [mo.Par("c", "d", "a", "a", 90.0)], {"nao_explicadas": [5]})
+    assert "releitura" not in sem
+
+
+def test_main_motor_e_releitura_nas_opcoes(tmp_path):
+    with pytest.raises(SystemExit):
+        mo.main([str(tmp_path), "--motor", "easyocr"])

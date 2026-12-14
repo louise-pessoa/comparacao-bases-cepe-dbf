@@ -111,8 +111,9 @@ nenhum decreto chega duas vezes.
   deveriam ter edição (terça a sábado) respondem só 403: na hora, ao chegar a 3 dias seguidos, e no fim do download,
   se houver 3 ou mais seguidos ou se pelo menos 25% desses dias (no mínimo 5) derem só 403. Feriados explicam 1 ou 2
   dias, não isso. Nesse caso, espere algumas horas (ou até o dia seguinte), reduza o volume e rode o mesmo período de
-  novo: dias sem edição não vão para o manifesto. Segunda e domingo não contam, e um dia com algum caderno encontrado
-  também não (a Extra e o Legislativo faltam com frequência).
+  novo: dias sem edição não vão para o manifesto. O `lote_historico` para nesse caso (ver "Vários meses de uma vez").
+  Segunda e domingo não contam, e um dia com algum caderno encontrado também não (a Extra e o Legislativo faltam com
+  frequência).
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
@@ -213,11 +214,16 @@ python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar -
   falhas antes de processar.
 - Sem nenhum dos dois, um mês cujo download teve falha para o processamento nesse mês (os anteriores são processados).
   Sobra em `dados\pendentes` ou falta de `PASTA_DBF` não impedem o download: só o processamento não começa.
+- **Possível bloqueio do servidor** (muitos dias com edição respondendo só 403; ver "403" na etapa 1) é a exceção ao
+  "nunca para": no 5º dia com edição seguido só com 403, o download do mês para na hora, e os meses seguintes não são
+  baixados (vale também para o `--automatico`, sem contar como falha na fila). Espere algumas horas (ou até o dia
+  seguinte) e rode de novo a partir do mês que parou.
 - Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
 
 O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 
 - o download não trouxe nenhum caderno, ou houve falha ou falta de conexão;
+- o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1);
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
 - um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
   OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
@@ -252,6 +258,193 @@ ferramenta para nesse mês.
 
 No fim, uma linha por mês: cadernos, decretos, inéditos, já existentes, para conferir, gravados na base e, com
 `--executar`, cadernos apagados e guardados. O log completo fica em `logs\pipeline.log`.
+
+### Download automático do histórico (`--automatico`)
+
+Decisão de 11/12/2026: o **download** do histórico roda sozinho, pelo Agendador de Tarefas do Windows, de manhã e à
+noite; o **processamento** continua manual (quase todo mês ainda tem algum problema a resolver à mão). É diferente da
+[rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), que baixa **e grava** o mês em andamento depois de o
+histórico estar em dia.
+
+```powershell
+python -m ferramentas.lote_historico --automatico               # baixa os 3 próximos meses que faltam
+python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
+```
+
+- **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
+  atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
+  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os 3 meses mais
+  antigos que ainda faltam, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
+  demorado), depois o S3 e o site atual.
+  `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
+- **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
+  data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
+  `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
+  download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
+  manifesto não baixa o que já veio, então só os dias que faltavam).
+- **Mês com falha** volta na rodada seguinte, na frente da fila. Depois de **3 falhas** sai da fila, para não ocupar as
+  rodadas para sempre, e aparece em todo resumo com o motivo; resolva e baixe à mão com
+  `--de AAAA-MM --ate AAAA-MM --so-baixar`: dando certo, ele sai da lista. A rodada em que **todos** os meses falharam
+  não conta tentativa (é rede, proxy, site fora do ar ou Tesseract faltando, não o mês).
+- **Duas rodadas ao mesmo tempo:** a segunda não faz nada (sai com código 0) enquanto houver
+  `dados\historico\download_automatico.lock`. Trava com mais de 11h30 é de uma rodada que não terminou (computador
+  desligado, ou parada pelo limite do agendador) e é desfeita, com aviso no log.
+- **Para processar:** o resumo de cada rodada mostra os meses já baixados (`Baixados: 1999-01 a 2004-01, ...`).
+  Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
+  novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
+  Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta.
+- Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
+  apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
+  de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
+
+Saída: o mesmo `logs\pipeline.log` do resto, com um bloco `LOTE HISTÓRICO — DOWNLOAD AUTOMÁTICO` por rodada.
+Código 0 sem falha (também com a fila no fim ou outra rodada em andamento), 1 com algum mês com falha, 2 em erro.
+
+**Agendar** (uma vez; não precisa de administrador; usa o Python de `.venv`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1                # todo dia, 07:30 e 19:30
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Manha 06:00 -Noite 18:00
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Remover       # desagenda
+```
+
+- Os horários ficam longe das 22h da rotina diária: as duas juntas dobram as consultas ao site, e volume alto pode dar
+  403 (ver "Problemas de rede").
+- PC desligado no horário: a rodada roda assim que ele ligar e a sessão for aberta (bloqueada serve: o
+  `HTTPS_PROXY=auto` depende dela).
+- Uma execução por vez e no máximo 11 horas: a rodada da noite não começa enquanto a da manhã ainda baixa (os meses do
+  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte.
+- Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
+  `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
+  falha; o detalhe está no `logs\pipeline.log`).
+
+## Rotina diária (Agendador de Tarefas do Windows)
+
+Depois de o histórico estar em dia, a `ferramentas.rotina_diaria` mantém a base atualizada sem rodar nada no terminal.
+Ela fica **desligada** até `ROTINA_DIARIA_ATIVA=sim` no `.env`. Enquanto estiver `nao` (o padrão), cada execução só
+anota "DESLIGADA" no resumo e termina. Por isso dá para agendar a tarefa antes e ligar a rotina depois.
+O Agendador do Windows a roda **de terça a sábado às 22h**, na noite do dia da publicação (o Diário sai de manhã).
+Cada execução faz com o mês em andamento o mesmo que o `lote_historico --executar` faz com um mês: baixa os cadernos do
+início do mês até hoje em `dados\historico\AAAA\AAAA-MM`, separa, compara, simula e grava na base. Ela **para antes de
+gravar** nos mesmos sinais de problema ([lista acima](#vários-meses-de-uma-vez-ferramentaslote_historico)).
+
+- **Rodar o mês de novo não grava nada duas vezes:** o que já foi gravado aparece como "já registrado". O manifesto não
+  baixa de novo o que já veio e consulta outra vez os dias sem edição. Assim, uma Extra publicada depois das 22h entra
+  na noite seguinte.
+- **Encerramento do mês:** na primeira execução depois do último dia do mês (por exemplo, terça, 03/11, para outubro),
+  o mês é rodado até o fim, os cadernos processados são apagados ([limpeza](#limpeza-dos-cadernos---limpar-cadernos)),
+  e a rotina passa a começar no mês seguinte. Enquanto o mês não acaba, nenhum caderno é apagado.
+- **PC desligado às 22h:** a tarefa roda assim que o PC ligar e a sessão for aberta, e recupera os dias que faltaram.
+  Ela precisa da sessão do seu usuário aberta (bloqueada serve), porque o `G:`, o `HTTPS_PROXY=auto` e a notificação
+  dependem dela.
+- **Problema num mês:** nada mais é gravado depois dele, nem nos meses seguintes. Resolva como no lote histórico. A
+  próxima execução tenta de novo sozinha. "Conferir duplicata" não para a rotina: rode `python main.py --conferir`
+  quando o resumo pedir.
+- **Uma execução por vez:** a trava `dados\rotina_diaria.lock` recusa uma segunda execução, como a do Agendador e uma
+  manual ao mesmo tempo. Se o PC desligar no meio, a trava fica. Depois de 12 horas ela é ignorada, ou você pode
+  apagá-la à mão.
+
+**De que mês ela começa:** do mês seguinte ao último que o `lote_historico --executar` concluiu sem problema. Ele
+anota cada mês já acabado em `dados\rotina_diaria.json`, e a rotina continua a partir dali, sem nenhum comando. Se não
+houver nada anotado (o histórico foi feito antes de 11/12/2026), ela começa no mês de hoje e avisa no resumo. Se faltou
+algum mês, rode o `lote_historico` para ele. O `--iniciar AAAA-MM` só serve para corrigir esse mês à mão.
+
+Para começar:
+
+1. Leve o histórico até o último mês acabado com o `lote_historico --executar`.
+2. Agende a tarefa (uma vez só; pode ser antes do passo 1, já que a rotina fica desligada).
+3. Troque para `ROTINA_DIARIA_ATIVA=sim` no `.env`.
+
+```powershell
+python -m ferramentas.rotina_diaria --situacao            # ligada? de que mês a próxima execução começa? (só lê)
+python -m ferramentas.rotina_diaria                       # roda agora, como o Agendador (teste)
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1                # agenda: terça a sábado, 22h
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Hora 21:30    # outro horário
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_rotina.ps1 -Remover       # desagenda
+```
+
+O agendamento não precisa de administrador e usa o Python de `.venv`. Para testar pelo Agendador:
+`Start-ScheduledTask -TaskName "DBF CEPE - rotina diaria"`.
+
+O que cada execução deixa:
+
+| Onde | O quê |
+|---|---|
+| `logs\rotina_diaria.log` | um resumo de poucas linhas por execução: OK, PAROU ou ERRO, uma linha por mês (cadernos, decretos, inéditos, para conferir, gravados na base), o mês encerrado, avisos (por exemplo, "nenhum caderno de hoje": feriado ou o site ainda não publicou) e o que fazer |
+| notificação do Windows | o mesmo, em uma linha; clicada, abre o `rotina_diaria.log` |
+| `logs\pipeline.log` | os blocos completos de cada etapa, como no lote histórico |
+| issue `Rotina diária` no GitHub | com `NOTIFICACAO_GITHUB_*` no `.env`: um comentário quando começa e outro quando termina; parada e erro chegam como notificação no celular ([Notificação no GitHub](#notificação-no-github)) |
+
+Código de saída: 0 tudo em dia (ou desligada), 1 parou num mês, 2 erro (`.env`, base inacessível, sobra em
+`dados\pendentes`, outra execução em andamento).
+
+## Notificação no GitHub
+
+Para acompanhar de fora do PC da automação (pelo celular, por exemplo) o que o Agendador roda, cada execução comenta numa
+issue do repositório, uma para cada assunto:
+
+| Issue (começo do título) | Quem comenta | `.env` | Criar |
+|---|---|---|---|
+| `Download automático do histórico` | o [download automático](#download-automático-do-histórico---automatico), de manhã e à noite | `NOTIFICACAO_GITHUB_ISSUE` | `--criar-issue` |
+| `Rotina diária` | a [rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), de terça a sábado às 22h | `NOTIFICACAO_GITHUB_ISSUE_ROTINA` | `--criar-issue --rotina` |
+
+O que aparece em cada uma:
+
+- ao **começar**: `⏳ Começou`, com o que a execução vai fazer (no download, os meses da rodada e o andamento do
+  histórico; na rotina, de que mês a que mês ela roda, gravando na base);
+- ao **terminar**: `✅ Terminou sem falha` ou `❌ Terminou com falha`, com o resumo. No download: a linha de cada mês, o
+  andamento, os meses que saíram da fila e os avisos. Na rotina: as mesmas linhas do `logs\rotina_diaria.log` (cada
+  mês com cadernos, decretos, inéditos, para conferir e gravados na base, o mês encerrado, os avisos, como "nenhum
+  caderno de hoje", e o que fazer). Na rotina, **parar num mês é `❌`**: é o sinal de que algo precisa ser resolvido à
+  mão. "Conferir duplicata" não é falha: aparece no texto do `✅`;
+- `❌ Interrompido`: um erro parou a execução antes ou no meio (a fila ilegível, sobra em `dados\pendentes`, `PASTA_DBF`
+  inacessível, outra execução da rotina em andamento, Ctrl+C);
+- `❌ A rodada anterior não terminou` (só no download): a trava dela ficou para trás (PC desligado no meio ou parada pelo
+  limite de 11 horas);
+- o **título** mostra o último estado (`Rotina diária — ✅ ok em 15/12 22:07`), visível na lista de issues sem abrir
+  nada. Uma execução que começou e nunca terminou deixa o título em `⏳ em andamento desde ...`;
+- execução sem nada a fazer só atualiza o título: `✅ nada a baixar` (a fila do download acabou) e `⏸ desligada` (a
+  rotina com `ROTINA_DIARIA_ATIVA=nao`).
+
+**Notificação no celular e no e-mail:** os comentários saem com o seu token, e o GitHub não notifica ninguém do que a
+própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
+comentário que começa com ❌ nessas duas issues; essa resposta chega como notificação para quem acompanha a issue (quem
+a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
+`main`.
+
+O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy recusando viram um aviso no
+`logs\pipeline.log`, e a execução segue (depois da primeira falha, ela não tenta mais naquela execução). Na rotina, o
+`--sem-notificacao` desliga a notificação na tela e o comentário no GitHub.
+
+**Configurar (uma vez, no PC da automação):**
+
+1. No GitHub: foto do perfil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained
+   tokens** → **Generate new token**. Em *Repository access*, **Only select repositories** e só este repositório; em
+   *Permissions*, só **Issues: Read and write** (o *Metadata: Read* vem junto). Com esse token não dá para ler nem
+   mudar o código. O mesmo token serve para as duas issues. Anote a data de validade: o GitHub avisa por e-mail antes
+   de vencer; vencido, as notificações param (e os títulos das issues param de mudar).
+2. No `.env`: `NOTIFICACAO_GITHUB_TOKEN=` com o token e `NOTIFICACAO_GITHUB_REPOSITORIO=` com `dono/nome` do
+   repositório. O token é um segredo: fica só no `.env`, que não vai para o Git.
+3. Crie as issues e ponha os números no `.env` (o comando mostra a linha pronta); na página de cada uma, **Pin issue** a
+   deixa no topo da lista:
+
+   ```powershell
+   python -m ferramentas.notificacao_github --criar-issue            # download automático
+   python -m ferramentas.notificacao_github --criar-issue --rotina   # rotina diária
+   ```
+
+4. Teste o caminho todo. O comentário de teste começa com ❌, então o `github-actions` responde e a notificação chega:
+
+   ```powershell
+   python -m ferramentas.notificacao_github --testar
+   python -m ferramentas.notificacao_github --testar --rotina
+   ```
+
+   No celular, o app **GitHub Mobile** com as notificações ligadas; no GitHub, **Settings** → **Notifications** →
+   *Participating, @mentions and custom* com *Email* e/ou *GitHub Mobile* marcados.
+
+Para desligar tudo, apague o `NOTIFICACAO_GITHUB_TOKEN` do `.env`; para desligar um assunto só, deixe o número da issue
+dele em branco (a execução avisa no log). Não feche as issues: cada execução as reabre.
 
 ## Etapa 1b: separar os decretos (`--separar`)
 
@@ -504,7 +697,23 @@ Nesses anos da publicação o OCR erra algarismos com confiança alta e não dec
 número diferente lido com confiança, `conferir duplicata`; só ruído, "já existe; não comparado" (como sem OCR). O
 `--conferir` sempre mostra as diferenças, em qualquer ano.
 
-O OCR roda só na máquina: nenhum texto vai para serviço externo, e não há rede envolvida depois da instalação.
+**Releitura dos números (em teste):** `OCR_RELEITURA=sim` relê o número que diverge do caderno com confiança alta: o
+recorte do número é lido de novo pelo Tesseract (só algarismos, em mais de uma resolução) e pelo RapidOCR, outro motor
+de OCR (pacote `rapidocr`, instalado pelo `requirements.txt`, com o modelo dentro do pacote: não baixa nada). Só quando
+**todas** as releituras dão o número do caderno a diferença é tida como erro do OCR; senão, nada muda. Padrão: `nao`,
+até a medição:
+
+```powershell
+python -m ferramentas.medir_ocr dados\historico\2020 --parte base --releitura      # com a releitura
+python -m ferramentas.medir_ocr dados\historico\2020 --parte base --motor rapidocr  # a página lida pelo RapidOCR
+```
+
+O `--verificar-ocr` mostra se o RapidOCR está instalado e lê a página de teste com ele.
+
+O OCR roda só na máquina: nenhum texto vai para serviço externo, e não há rede envolvida depois da instalação. O
+`onnxruntime`, que roda o modelo do RapidOCR, traz um envio de eventos de uso para a Microsoft
+(`mobile.events.data.microsoft.com`); o projeto o desliga (`ORT_DISABLE_TELEMETRY=1`) antes de carregar o modelo. Para
+garantia extra, o endereço pode ser bloqueado no firewall.
 
 ## Ferramentas (fora do pipeline)
 
@@ -517,6 +726,8 @@ python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
+python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
+python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
 python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
 python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
