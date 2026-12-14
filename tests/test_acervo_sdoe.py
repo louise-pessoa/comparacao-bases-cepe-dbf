@@ -96,6 +96,15 @@ def test_caderno_pedido_nao_confunde_os_cadernos():
     assert caderno_pedido(dois, "PODER EXECUTIVO") is None
 
 
+def test_data_dd_mm_aa_e_virgula_antes_do_caderno():
+    # Setembro de 2001: "04/09/01;LXXVIII-167;PODER EXECUTIVO"; 22/02/2003: "LXXX-39,PODER EXECUTIVO".
+    marcadores = (MARCADORES.replace("1999/11/30;", "30/11/99;")
+                  .replace("30/11/99;LXXVI-223;PODER EXECUTIVO", "30/11/99;LXXVI-223,PODER EXECUTIVO"))
+    data, cadernos = cadernos_do_dia(marcadores)
+    assert data == "1999/11/30" and cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVI-223", 1969, 2000)
+    assert cadernos_do_dia(MARCADORES.replace("1999/11/30;", "04/09/01;"))[0] == "2001/09/04"
+
+
 def test_linha_fora_do_formato_nao_desalinha_os_cadernos():
     data, cadernos = cadernos_do_dia(MARCADORES.replace("1999/11/30;XI-59;LEG. MUN.", "SUPLEMENTO"))
     assert data == "1999/11/30" and [c.nome for c in cadernos][-1] == "SUPLEMENTO"
@@ -340,3 +349,44 @@ def test_erro_do_servidor_do_acervo_diz_que_e_do_site(monkeypatch):
     monkeypatch.setattr(acervo._opener, "open", abrir)
     with pytest.raises(ErroAcervo, match=r"erro HTTP 500: The current identity .* não do lote: tente mais tarde"):
         acervo.dias("1999-11")
+
+
+class AcervoComCadernoUnico(AcervoDoMes):
+    """O dia 29 só tem o Poder Executivo (como em 15/06/2001): o fim vem do dia 30."""
+
+    def cadernos(self, mes, dia):
+        if dia == 29:
+            return "1999/11/29", [Caderno("PODER EXECUTIVO", "LXXVI", 1966, None)]
+        return super().cadernos(mes, dia)
+
+
+def test_ultimo_caderno_do_dia_termina_antes_do_dia_seguinte(tmp_path):
+    resultado = processar_mes(AcervoComCadernoUnico(), "1999-11", tmp_path, ocr=False)
+    assert resultado.dias == ["1999/11/29", "1999/11/30"] and not resultado.avisos
+    assert sorted(p.name for p in (tmp_path / "19991129_PoderExecutivo").iterdir()) == ["p1966.jpg", "p1967.jpg",
+                                                                                       "p1968.jpg"]
+
+
+def test_ultimo_caderno_no_ultimo_dia_do_mes_e_pulado(tmp_path):
+    class SoNoDia30(AcervoDoMes):
+        def cadernos(self, mes, dia):
+            return "1999/11/30", [Caderno("PODER EXECUTIVO", "LXXVI", 1969, None)]
+
+    resultado = processar_mes(SoNoDia30(), "1999-11", tmp_path, dias=[30], ocr=False)
+    assert resultado.dias == [] and "último caderno do dia" in resultado.avisos[0]
+
+
+def test_resposta_sem_marcadores_e_pedida_de_novo(monkeypatch):
+    acervo, respostas = Acervo(pausa=0), [ErroAcervo("marcadores do dia ilegíveis (0 linhas, 0 legíveis, 0 páginas)")]
+
+    def cadernos(mes, dia):
+        if respostas:
+            raise respostas.pop()
+        return "1999/11/30", [Caderno("PODER EXECUTIVO", "x", 1, None)]
+
+    monkeypatch.setattr(acervo, "_cadernos", cadernos)
+    assert acervo.cadernos("1999-11", 30)[0] == "1999/11/30"
+    # Outro erro de marcador (o formato) não é pedido de novo.
+    respostas.append(ErroAcervo("marcadores do dia ilegíveis (4 linhas, 0 legíveis, 4 páginas)"))
+    with pytest.raises(ErroAcervo):
+        acervo.cadernos("1999-11", 30)

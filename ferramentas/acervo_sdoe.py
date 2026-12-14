@@ -101,11 +101,25 @@ _PAGINA_ATUAL = re.compile(r'id="hPagFis" value="(\d+)"')
 _INICIOS = re.compile(r'"_clientKeyValues":\{(.*?)\}\}', re.DOTALL)
 _PAGFIS = re.compile(r'"PagFis":"(\d+)"')
 _LINHA_DO_GRID = re.compile(r'<tr[^>]*class="rg(?:Alt)?Row[^"]*"[^>]*>(.*?)</tr>', re.DOTALL)
-# "AAAA/MM/DD;edição;caderno". O campo do dia varia no caderno do município: "06_07" (a edição dos
-# dias 6 e 7, na pasta do dia 07/01/1999) e "01_" (01/06/1999); vale o último dia escrito. O
-# caderno é o último campo: a edição pode ter um ";" a mais ("1999/08/13;LXXVI;151;PODER EXECUTIVO").
-_MARCADOR = re.compile(r"(\d{4})/(\d{2})/([\d_]*\d{2}[\d_]*);(.*);([^;]+)")
+# "AAAA/MM/DD;edição;caderno", digitado à mão; variações achadas de 1999 a 2003:
+#   - o dia do caderno do município: "06_07" (a edição dos dias 6 e 7, na pasta do dia 07/01/1999)
+#     e "01_" (01/06/1999); vale o último dia escrito;
+#   - a data como DD/MM/AA em todo o setembro de 2001 ("04/09/01;LXXVIII-167;PODER EXECUTIVO");
+#   - um ";" a mais na edição ("1999/08/13;LXXVI;151;PODER EXECUTIVO") e uma vírgula no lugar do
+#     último ";" ("2003/02/22;LXXX-39,PODER EXECUTIVO"): o caderno é o último campo.
+_MARCADOR = re.compile(
+    r"(?P<data>\d{4}/\d{2}/[\d_]*\d{2}[\d_]*|\d{2}/\d{2}/\d{2});(?P<edicao>.*)[;,](?P<nome>[^;,]+)"
+)
 _DIA_DO_MARCADOR = re.compile(r"\d{2}")
+
+
+def _data_do_marcador(campo: str) -> str:
+    """"AAAA/MM/DD" do campo de data do marcador (ver `_MARCADOR`)."""
+    partes = campo.split("/")
+    if len(partes[0]) == 4:
+        return f"{partes[0]}/{partes[1]}/{_DIA_DO_MARCADOR.findall(partes[2])[-1]}"
+    dia, mes, ano = partes
+    return f"{'19' if int(ano) >= 50 else '20'}{ano}/{mes}/{dia}"
 _IMAGEM = re.compile(r"cache/\d+/I(\d+)-[0-9A-Z]-\d-(\d+)-(\d+)-(\d+)-(\d+)\.JPG")
 
 
@@ -173,12 +187,11 @@ def cadernos_do_dia(resposta: str) -> tuple[str, list[Caderno]]:
     if not legiveis or len(linhas) != len(inicios):
         raise ErroAcervo(f"marcadores do dia ilegíveis ({len(linhas)} linhas, {len(legiveis)} legíveis, "
                          f"{len(inicios)} páginas)")
-    primeiro = legiveis[0]
-    data = f"{primeiro.group(1)}/{primeiro.group(2)}/{_DIA_DO_MARCADOR.findall(primeiro.group(3))[-1]}"
+    data = _data_do_marcador(legiveis[0]["data"])
     # Cada linha da tabela é um caderno, na ordem das páginas de início; a linha fora do formato
     # entra com o texto dela como nome (o alinhamento com as páginas não depende do formato).
     cadernos = [
-        Caderno(m.group(5).strip() if m else linha, m.group(4).strip() if m else "", inicio,
+        Caderno(m["nome"].strip() if m else linha, m["edicao"].strip() if m else "", inicio,
                 proximo - 1 if proximo else None)
         for linha, m, inicio, proximo in zip(linhas, marcadores, inicios, [*inicios[1:], None], strict=True)
     ]
@@ -285,7 +298,18 @@ class Acervo:
         return dias
 
     def cadernos(self, mes: str, dia: int) -> tuple[str, list[Caderno]]:
-        """Clica na pasta do dia na árvore e lê os cadernos dele."""
+        """Clica na pasta do dia na árvore e lê os cadernos dele, com até `TENTATIVAS` tentativas
+        quando a resposta vem sem nenhum marcador (o servidor às vezes responde vazio: 05/04/2001)."""
+        for tentativa in range(1, TENTATIVAS + 1):
+            try:
+                return self._cadernos(mes, dia)
+            except ErroAcervo as erro:
+                if "(0 linhas" not in str(erro) or tentativa == TENTATIVAS:
+                    raise
+                time.sleep(self.pausa * tentativa)
+        raise AssertionError("inalcançável")
+
+    def _cadernos(self, mes: str, dia: int) -> tuple[str, list[Caderno]]:
         url = self.url(mes)
         pagina = self._texto(url)
         dias = dias_do_mes(pagina)
@@ -462,6 +486,17 @@ def _colher(dias_no_ocr: list[Future], resultado: ResultadoDoMes, registro: logg
         _registrar(resultado, dia, texto, itens, registro)
 
 
+def _com_o_fim_pelo_dia_seguinte(acervo: Acervo, mes: str, dia: int, caderno: Caderno) -> Caderno:
+    """O último caderno do dia (o único, às vezes: 15/06/2001, 02/01/2003) termina na página
+    antes da primeira do dia seguinte do mês. No último dia do mês, fica sem fim (None)."""
+    seguintes = [d for d in acervo.dias(mes) if d > dia]
+    if not seguintes:
+        return caderno
+    _, do_seguinte = acervo.cadernos(mes, seguintes[0])
+    fim = min(c.primeira for c in do_seguinte) - 1
+    return replace(caderno, ultima=fim) if fim >= caderno.primeira else caderno
+
+
 def processar_mes(
     acervo: Acervo,
     mes: str,
@@ -505,6 +540,8 @@ def processar_mes(
                     resultado.avisos.append(f"{data}: sem o caderno {caderno} (tem {', '.join(c.nome for c in cadernos)})")
                     registro.warning("%s", resultado.avisos[-1])
                     continue
+                if escolhido.ultima is None:
+                    escolhido = _com_o_fim_pelo_dia_seguinte(acervo, mes, dia, escolhido)
                 if escolhido.ultima is None:
                     resultado.avisos.append(f"{data}: {escolhido.nome} é o último caderno do dia; o fim dele não "
                                             "aparece no acervo, pulado")
