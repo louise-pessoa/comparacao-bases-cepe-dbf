@@ -234,12 +234,17 @@ O processamento também não começa se `dados\pendentes` tiver sobra de uma rod
 duplicata" não para a sequência: fica para o `--conferir`, no fim. **A fonte sai do mês, sem opção** (decisão de
 10/12/2026): o acervo digitalizado antes de 2004, `s3` de janeiro de 2004 a maio de 2026, o site atual depois. O mês do
 acervo (sem PDF no site) só baixa as páginas escaneadas do Poder Executivo e faz o OCR (`ferramentas.acervo_sdoe`, em
-"Ferramentas"), os dois juntos na fase de download (também com `--so-baixar`; com `--so-processar` ele não tem o que
-processar): fica em `dados\historico\AAAA\AAAA-MM` um PDF pesquisável e um `.txt` por dia e o `conferencia.csv` (os
-CNPJs e CACEPEs dos decretos conferidos pelo dígito verificador), o resumo mostra os decretos achados e quantos números
-estão para revisar, e **nada vai para a base, com ou sem `--executar`**. Ele para o lote só se o acervo não tiver o mês,
-se o site do acervo falhar ou se o Tesseract não estiver instalado (o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`,
-que só desliga o OCR da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
+"Ferramentas"), na fase de download (também com `--so-baixar`): **primeiro o download de todos os meses, depois o OCR**
+dos meses do acervo, só com o que está na pasta (decisão de 14/12/2026). Fica em `dados\historico\AAAA\AAAA-MM` um PDF
+pesquisável e um `.txt` por dia e o `conferencia.csv` (os CNPJs e CACEPEs dos decretos conferidos pelo dígito
+verificador), o resumo mostra os decretos achados e quantos números estão para revisar, e **nada vai para a base, com ou
+sem `--executar`**. Um erro do OCR não para o download nem conta como falha de download: o resumo diz `baixado; OCR
+PENDENTE` e os dias sem OCR são refeitos na rodada seguinte do download automático, ou com `--so-processar` (que, no mês
+do acervo, faz o OCR que falta, sem rede), sem baixar de novo. A página que passa do tempo do OCR (120 s, com as outras
+em paralelo) é lida de novo no fim, sozinha e com até 300 s; se falhar de novo, entra no PDF sem texto e vai para o
+`conferencia.csv` como `PÁGINA` a revisar. Ele para o lote se o acervo não tiver o mês, se o site do acervo falhar, ou
+com OCR pendente (por exemplo, sem o Tesseract: o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`, que só desliga o OCR
+da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
 partir desse mês (`--de`). Os meses já
 gravados são reconhecidos como já registrados.
 
@@ -275,7 +280,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
   dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os 3 meses mais
   antigos que ainda faltam, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
-  demorado), depois o S3 e o site atual.
+  demorado e roda depois do download dos 3 meses), depois o S3 e o site atual. Mês do acervo com OCR pendente conta
+  como baixado; a rodada seguinte refaz o OCR dele (até 3 meses pendentes por rodada), sem baixar de novo.
   `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
 - **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
   data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
@@ -292,7 +298,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 - **Para processar:** o resumo de cada rodada mostra os meses já baixados (`Baixados: 1999-01 a 2004-01, ...`).
   Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
   novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
-  Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta.
+  Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta (com `--so-processar`, o
+  mês do acervo só refaz o OCR pendente, sem rede).
 - Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
   apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
   de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
@@ -779,9 +786,10 @@ python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Pod
   página já baixada não é baixada de novo, e há uma pausa entre páginas (`--pausa`, padrão 2 s). Com `--ocr`, gera
   `AAAAMMDD_PoderExecutivo.pdf` (a imagem com o texto do Tesseract por cima, pesquisável) e o `.txt`, mostra os
   números dos títulos de decreto achados e confere os CNPJs e CACEPEs dos decretos (abaixo). Usa o proxy, o SSL e o
-  Tesseract do `.env`. O OCR de cada página roda enquanto as seguintes são baixadas, e cada dia usa um só formulário
-  do visualizador (as páginas depois da primeira saem com um pedido a menos): um dia de 32 páginas leva uns
-  2 minutos, download e OCR juntos (4 núcleos; antes eram uns 3). Rodar de novo reaproveita o OCR do dia. O PDF
+  Tesseract do `.env`. Desde 14/12/2026 o OCR roda depois do download (antes, juntos: um timeout do OCR parava o
+  download do mês); o download anota em `dias_do_acervo.json` cada dia com todas as páginas, e o OCR só lê a pasta.
+  Cada dia usa um só formulário do visualizador (as páginas depois da primeira saem com um pedido a menos). Rodar de
+  novo reaproveita o OCR do dia e só lê os dias que faltam. O PDF
   do dia leva o JPEG original de cada página com o texto por cima: uns 25 MB por dia de 32 páginas (antes, com a
   imagem ampliada embutida, eram uns 130 MB). Dia feito com a versão anterior é refeito uma vez (falta a conferência).
   **Conferência dos números (decisão de 10/12/2026):** nas páginas com título de decreto e na seguinte, cada linha com

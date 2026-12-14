@@ -10,7 +10,8 @@ import pytest
 
 from acervo_sdoe import (
     Acervo, Caderno, ErroAcervo, _mes, caderno_pedido, cadernos_do_dia, campos_do_formulario, decretos_no_texto, dias_do_mes,
-    imagem_confere, imagem_da_resposta, processar_mes,
+    NOME_DOS_DIAS, ResultadoDoMes, baixar_mes, dias_baixados, dias_sem_ocr, fazer_ocr_do_mes, imagem_confere,
+    imagem_da_resposta, processar_mes,
 )
 
 ARVORE = """
@@ -329,6 +330,108 @@ def test_erro_no_meio_do_mes_termina_o_ocr_dos_dias_ja_baixados(tmp_path):
         processar_mes(AcervoDoMes(falhar_em=1970), "1999-11", tmp_path, leitor=leitor)
     assert (tmp_path / "19991129_PoderExecutivo.conferencia.json").exists()
     assert not (tmp_path / "19991130_PoderExecutivo.pdf").exists()
+
+
+class LeitorQueEsgota(LeitorFalso):
+    """`esgotar`: página -> quantas vezes ela passa do tempo; `quebrar`: página com erro do Tesseract."""
+
+    def __init__(self, esgotar: dict[int, int] | None = None, quebrar: int | None = None) -> None:
+        super().__init__()
+        self.esgotar = dict(esgotar or {})
+        self.quebrar = quebrar
+        self.limites: list[tuple[int, int]] = []
+
+    def fase_1(self, caminho, pagina, timeout=120):
+        from ferramentas.acervo_ocr import ErroOcrDoAcervo, TempoEsgotado
+
+        self.limites.append((pagina, timeout))
+        if self.esgotar.get(pagina):
+            self.esgotar[pagina] -= 1
+            raise TempoEsgotado(f"página {pagina}: o Tesseract falhou (Tesseract process timeout)")
+        if pagina == self.quebrar:
+            raise ErroOcrDoAcervo(f"página {pagina}: o Tesseract falhou (erro)")
+        return super().fase_1(caminho, pagina)
+
+
+def test_download_anota_os_dias_completos_e_o_ocr_so_le_a_pasta(tmp_path):
+    resultado = baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    assert (resultado.dias, resultado.paginas, resultado.baixadas) == (["1999/11/29", "1999/11/30"], 6, 6)
+    assert not list(tmp_path.glob("*.pdf"))  # o download não faz OCR
+    assert [d.data for d in dias_baixados(tmp_path)] == ["1999/11/29", "1999/11/30"]
+    assert dias_sem_ocr(tmp_path) == ["1999/11/29", "1999/11/30"]
+    # O OCR não precisa do acervo (nem da rede): só da pasta.
+    lido = fazer_ocr_do_mes(tmp_path, leitor=LeitorFalso())
+    assert lido.dias == ["1999/11/29", "1999/11/30"] and lido.paginas == 6 and lido.corrigidos == 2
+    assert dias_sem_ocr(tmp_path) == [] and lido.conferencia == tmp_path / "conferencia.csv"
+
+
+def test_erro_no_download_guarda_o_que_ja_veio(tmp_path):
+    resultado = ResultadoDoMes()
+    with pytest.raises(ErroAcervo, match="1970"):
+        baixar_mes(AcervoDoMes(falhar_em=1970), "1999-11", tmp_path, resultado=resultado)
+    assert (resultado.dias, resultado.paginas, resultado.baixadas) == (["1999/11/29"], 3, 4)
+    assert [d.data for d in dias_baixados(tmp_path)] == ["1999/11/29"]  # o dia 30 não está completo
+
+
+def test_pagina_que_passa_do_tempo_e_lida_de_novo_sozinha_no_fim(tmp_path):
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    leitor = LeitorQueEsgota(esgotar={1901: 1})
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=leitor)
+    assert not resultado.ocr_pendente and resultado.decretos == {"1999/11/29": ["21901"], "1999/11/30": ["21970"]}
+    assert leitor.limites[-1] == (1901, 300)  # a nova tentativa, por último, com o limite maior
+    assert {p for p, limite in leitor.limites if limite == 300} == {1901}
+
+
+def test_pagina_que_passa_do_tempo_duas_vezes_fica_sem_texto_e_a_revisar(tmp_path):
+    import pymupdf
+
+    from ferramentas.acervo_ocr import PAGINA, ler_conferencia_do_dia
+
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=LeitorQueEsgota(esgotar={1902: 2}))
+    assert not resultado.ocr_pendente and resultado.paginas_sem_ocr == 1
+    assert resultado.a_revisar == 1 and "a página 1902 ficou sem OCR" in resultado.avisos[0]
+    with pymupdf.open(tmp_path / "19991129_PoderExecutivo.pdf") as pdf:
+        assert pdf.page_count == 3 and pdf[2].get_text() == "" and pdf[2].get_images()
+    itens = ler_conferencia_do_dia(tmp_path / "19991129_PoderExecutivo.conferencia.json")
+    assert [(i.pagina, i.tipo, i.situacao) for i in itens if i.tipo == PAGINA] == [(1902, PAGINA, "revisar")]
+    assert ";PÁGINA;" in (tmp_path / "conferencia.csv").read_text(encoding="utf-8-sig")
+    assert dias_sem_ocr(tmp_path) == []  # o dia está feito (a página fica para a revisão na imagem)
+
+
+def test_erro_do_ocr_num_dia_nao_para_os_outros_e_fica_pendente(tmp_path):
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=LeitorQueEsgota(quebrar=1900))
+    assert list(resultado.ocr_pendente) == ["1999/11/29"] and "1900" in resultado.ocr_pendente["1999/11/29"]
+    assert list(resultado.decretos) == ["1999/11/30"]
+    assert dias_sem_ocr(tmp_path) == ["1999/11/29"]
+    # Da próxima vez, só o dia pendente é lido.
+    leitor = LeitorFalso()
+    de_novo = fazer_ocr_do_mes(tmp_path, leitor=leitor)
+    assert sorted(leitor.fase_1_lidas) == [1900, 1901, 1902] and not de_novo.ocr_pendente
+    assert sorted(de_novo.decretos) == ["1999/11/29", "1999/11/30"]
+
+
+def test_sem_tesseract_os_dias_ficam_pendentes(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from ferramentas import acervo_ocr
+
+    @contextmanager
+    def sem_tesseract(cfg):
+        raise acervo_ocr.ErroOcrDoAcervo("Tesseract não encontrado")
+        yield
+
+    monkeypatch.setattr(acervo_ocr, "abrir_leitor", sem_tesseract)
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    resultado = fazer_ocr_do_mes(tmp_path)
+    assert resultado.ocr_pendente == {"1999/11/29": "Tesseract não encontrado", "1999/11/30": "Tesseract não encontrado"}
+
+
+def test_lista_de_dias_ilegivel(tmp_path):
+    (tmp_path / NOME_DOS_DIAS).write_text("{}", encoding="utf-8")
+    with pytest.raises(OSError, match="ilegível"):
+        dias_baixados(tmp_path)
 
 
 def test_mes_sem_ocr_nao_le_nada(tmp_path):

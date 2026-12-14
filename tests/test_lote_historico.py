@@ -472,26 +472,61 @@ def test_fonte_pelo_mes():
 
 
 class AcervoFalso:
-    def __init__(self, monkeypatch, dias=("1999/11/30",), erro=None):
-        self.chamadas: list[str] = []
+    """O acervo sem rede e sem Tesseract: `chamadas` são os downloads, `ocr` as pastas lidas pelo
+    OCR. `erro`: o download falha depois de `dias_antes_do_erro` dias; `erro_no_ocr`: os dias
+    ficam com o OCR pendente."""
 
-        def processar_mes(acervo, mes, saida, *, cfg_ocr=None, registro=None, **_):
+    def __init__(self, monkeypatch, dias=("1999/11/30",), erro=None, erro_no_ocr=None, dias_antes_do_erro=0):
+        self.chamadas: list[str] = []
+        self.ocr: list[str] = []
+        self.baixados: dict[str, list[str]] = {}  # pasta -> dias completos
+        self.feitos: set[str] = set()  # pastas com o OCR feito
+
+        def baixar_mes(acervo, mes, saida, *, registro=None, resultado=None, **_):
             self.chamadas.append(f"acervo {mes} em {saida.as_posix()}")
+            completos = list(dias[:dias_antes_do_erro] if erro else dias)
+            resultado.dias.extend(completos)
+            resultado.paginas += 32 * len(completos)
+            resultado.baixadas += 32 * len(completos)
+            if completos:
+                self.baixados[saida.as_posix()] = completos
             if erro:
                 raise lh.acervo_sdoe.ErroAcervo(erro)
-            return lh.acervo_sdoe.ResultadoDoMes(
-                dias=list(dias), paginas=32 * len(dias), baixadas=32 * len(dias),
-                decretos={d: ["21.878", "21.879"] for d in dias}, conferidos=8, corrigidos=2, a_revisar=1)
+            return resultado
 
-        monkeypatch.setattr(lh.acervo_sdoe, "processar_mes", processar_mes)
+        def fazer_ocr_do_mes(saida, *, cfg_ocr=None, registro=None, resultado=None, **_):
+            self.ocr.append(saida.as_posix())
+            completos = self.baixados.get(saida.as_posix(), [])
+            for d in completos:
+                if d not in resultado.dias:
+                    resultado.dias.append(d)
+                    resultado.paginas += 32
+            if erro_no_ocr:
+                resultado.ocr_pendente.update({d: erro_no_ocr for d in completos})
+                return resultado
+            self.feitos.add(saida.as_posix())
+            resultado.decretos.update({d: ["21.878", "21.879"] for d in completos})
+            resultado.conferidos, resultado.corrigidos, resultado.a_revisar = 8, 2, 1
+            return resultado
+
+        def dias_sem_ocr(saida):
+            return [] if saida.as_posix() in self.feitos else list(self.baixados.get(saida.as_posix(), []))
+
+        monkeypatch.setattr(lh.acervo_sdoe, "baixar_mes", baixar_mes)
+        monkeypatch.setattr(lh.acervo_sdoe, "fazer_ocr_do_mes", fazer_ocr_do_mes)
+        monkeypatch.setattr(lh.acervo_sdoe, "dias_baixados", lambda saida: self.baixados.get(saida.as_posix(), []))
+        monkeypatch.setattr(lh.acervo_sdoe, "dias_sem_ocr", dias_sem_ocr)
         monkeypatch.setattr(lh.acervo_sdoe, "abrir_acervo", lambda cfg: object())
 
 
 def test_mes_do_acervo_so_baixa_e_faz_ocr(cfg, monkeypatch):
     r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
-    mes = lh.rodar_mes(cfg, lh.Mes(date(1999, 11, 1)), executar_de_verdade=True)
+    mes = lh.Mes(date(1999, 11, 1))
+    lh._baixar_cada_mes(cfg, [mes])
+    lh.processar_mes(cfg, mes, executar_de_verdade=True)
     assert not mes.parada
     assert a.chamadas == ["acervo 1999-11 em dados/historico/1999/1999-11"]
+    assert a.ocr == ["dados/historico/1999/1999-11"]
     assert r.chamadas == []  # nada de captura do S3, separação, lote ou limpeza
     resumo = lh.resumo_do_mes(mes)
     assert "acervo digitalizado, 1 dia(s), 32 página(s)" in resumo and "2 decreto(s)" in resumo
@@ -501,7 +536,7 @@ def test_mes_do_acervo_so_baixa_e_faz_ocr(cfg, monkeypatch):
 
 @pytest.mark.parametrize(("ajustes", "trecho"), [
     ({"dias": ()}, "não tem o Poder Executivo"),
-    ({"erro": "Tesseract não encontrado"}, "acervo digitalizado: Tesseract não encontrado"),
+    ({"erro": "HTTP Error 500"}, "acervo digitalizado: HTTP Error 500"),
 ])
 def test_mes_do_acervo_com_problema_para(cfg, monkeypatch, ajustes, trecho):
     AcervoFalso(monkeypatch, **ajustes)
@@ -514,20 +549,24 @@ def test_main_do_acervo_ao_s3_sem_escolher_a_fonte(cfg, monkeypatch, capsys):
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--de", "2003-12", "--ate", "2004-01"]) == 0
     assert a.chamadas == ["acervo 2003-12 em dados/historico/2003/2003-12"]
+    assert a.ocr == ["dados/historico/2003/2003-12"]
     assert [c for c in r.chamadas if c.startswith("baixar")] == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
     saida = capsys.readouterr().out
     assert "MÊS 2003-12 (fonte acervo)" in saida and "Meses do acervo digitalizado (2003-12)" in saida
 
 
-# O mês do acervo roda inteiro (download e OCR) na fase de download: o acervo precisa da rede para
-# achar os dias, e nada dele vai para a base.
+# O mês do acervo roda inteiro (download e OCR) na fase de download, o OCR depois do download de
+# todos os meses (decisão de 14/12/2026), e nada dele vai para a base.
 def test_acervo_com_so_baixar_baixa_e_faz_o_ocr(cfg, monkeypatch, capsys):
     r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--de", "2003-12", "--ate", "2004-01", "--so-baixar"]) == 0
     assert a.chamadas == ["acervo 2003-12 em dados/historico/2003/2003-12"]
     assert r.chamadas == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
-    assert "2003-12: acervo digitalizado, 1 dia(s), 32 página(s)" in capsys.readouterr().out
+    saida = capsys.readouterr().out
+    assert "2003-12: acervo digitalizado, 1 dia(s), 32 página(s)" in saida
+    # O OCR vem depois do download do mês seguinte (o do S3).
+    assert saida.index("FIM DO DOWNLOAD DE 2004-01") < saida.index("OCR DO ACERVO 2003-12")
 
 
 def test_acervo_com_so_processar_nao_usa_a_rede_e_nao_para(cfg, monkeypatch, tmp_path, capsys):
@@ -538,8 +577,8 @@ def test_acervo_com_so_processar_nao_usa_a_rede_e_nao_para(cfg, monkeypatch, tmp
     pasta.mkdir(parents=True)
     (pasta / "20040102_PoderExecutivo.pdf").write_bytes(b"%PDF")
     assert lh.main(["--de", "2003-12", "--ate", "2004-01", "--so-processar"]) == 0
-    assert a.chamadas == [] and "comparar" in r.chamadas
-    assert "2003-12: acervo digitalizado, nada a processar (o OCR roda no download) | ok" in capsys.readouterr().out
+    assert a.chamadas == a.ocr == [] and "comparar" in r.chamadas
+    assert "2003-12: acervo digitalizado, nada a processar (sem dias baixados na pasta) | ok" in capsys.readouterr().out
 
 
 def test_falha_no_acervo_nao_impede_o_download_do_mes_seguinte(cfg, monkeypatch, capsys):
@@ -552,6 +591,43 @@ def test_falha_no_acervo_nao_impede_o_download_do_mes_seguinte(cfg, monkeypatch,
     saida = capsys.readouterr().out
     assert "FALHA NO DOWNLOAD: acervo digitalizado: HTTP Error 500" in saida
     assert "PAROU: acervo digitalizado: HTTP Error 500" in saida
+
+
+def test_erro_do_ocr_nao_e_falha_de_download(cfg, monkeypatch, capsys):
+    r = Roteiro(monkeypatch)
+    a = AcervoFalso(monkeypatch, erro_no_ocr="página 994: o Tesseract falhou (Tesseract process timeout)")
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2003-12", "--ate", "2004-01", "--so-baixar"]) == 0
+    assert a.chamadas == ["acervo 2003-12 em dados/historico/2003/2003-12"]
+    assert [c for c in r.chamadas if c.startswith("baixar")] == ["baixar 2004-01 s3 em dados/historico/2004/2004-01"]
+    saida = capsys.readouterr().out
+    assert "FALHA NO DOWNLOAD" not in saida
+    assert "2003-12: acervo digitalizado, 1 dia(s), 32 página(s) (32 baixada(s) agora)" in saida
+    assert "baixado; OCR PENDENTE: 1 dia(s) sem OCR (1999/11/30: página 994" in saida
+    # O --so-processar refaz o OCR com o que está na pasta (sem rede); pendente de novo, o mês para.
+    mes = lh.processar_mes(cfg, lh.Mes(date(2003, 12, 1)), executar_de_verdade=False)
+    assert a.chamadas == ["acervo 2003-12 em dados/historico/2003/2003-12"] and len(a.ocr) == 2
+    assert mes.parada.startswith("OCR PENDENTE: 1 dia(s) sem OCR")
+
+
+def test_falha_no_meio_do_download_mostra_o_que_ja_veio(cfg, monkeypatch):
+    a = AcervoFalso(monkeypatch, dias=("1999/04/01", "1999/04/03"), erro="página 994: sem imagem", dias_antes_do_erro=1)
+    mes = lh.Mes(date(1999, 4, 1))
+    lh._baixar_cada_mes(cfg, [mes])
+    resumo = lh.resumo_do_download(mes)
+    assert "1999-04: acervo digitalizado, 1 dia(s), 32 página(s) (32 baixada(s) agora)" in resumo
+    assert "FALHA NO DOWNLOAD: acervo digitalizado: página 994: sem imagem" in resumo
+    assert a.ocr == ["dados/historico/1999/1999-04"]  # o dia completo já tem o OCR
+
+
+def test_ocr_dos_meses_vem_depois_do_download_de_todos(cfg, monkeypatch):
+    a = AcervoFalso(monkeypatch)
+    ordem: list[str] = []
+    baixar, ler = lh.acervo_sdoe.baixar_mes, lh.acervo_sdoe.fazer_ocr_do_mes
+    monkeypatch.setattr(lh.acervo_sdoe, "baixar_mes", lambda *x, **k: (ordem.append("baixar"), baixar(*x, **k))[1])
+    monkeypatch.setattr(lh.acervo_sdoe, "fazer_ocr_do_mes", lambda *x, **k: (ordem.append("ocr"), ler(*x, **k))[1])
+    lh._baixar_cada_mes(cfg, [lh.Mes(date(1999, 1, 1)), lh.Mes(date(1999, 2, 1))])
+    assert ordem == ["baixar", "baixar", "ocr", "ocr"] and len(a.chamadas) == 2
 
 
 @pytest.mark.parametrize(("segundos", "texto"), [(4.6, "5 s"), (725, "12 min 05 s"), (7380, "2 h 03 min")])

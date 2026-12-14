@@ -60,6 +60,10 @@ VARIANTES: tuple[tuple[int, str, int], ...] = (
     (2, "nenhum", 7), (3, "nenhum", 7), (4, "nenhum", 7), (3, "nitidez", 7), (3, "nenhum", 6), (2, "binarizar", 7),
 )
 TIMEOUT_POR_CHAMADA = 120
+# A página que passa de TIMEOUT_POR_CHAMADA (no teste de 14/12/2026, a 994 de 1999-04, com as outras
+# lidas em paralelo) é lida de novo no fim do mês, sozinha, com este limite. Falhando de novo, ela
+# entra no PDF sem texto e vai para o conferencia.csv como página a revisar.
+TIMEOUT_DA_NOVA_TENTATIVA = 300
 # Mudou o que a conferência grava? Suba a versão: o dia é refeito em vez de reaproveitado.
 VERSAO_DA_CONFERENCIA = 1
 EDICAO_MAXIMA_NO_MESMO_NUMERO = 3  # algarismos diferentes entre leituras do mesmo número
@@ -68,12 +72,21 @@ EDICAO_MAXIMA_NO_MESMO_NUMERO = 3  # algarismos diferentes entre leituras do mes
 TRAVA_DO_PYMUPDF = threading.Lock()
 
 CONFERE, CORRIGIDO, REVISAR = "confere", "corrigido", "revisar"
-CNPJ, CACEPE, CARIMBO = "CNPJ", "CACEPE", "CARIMBO"
+CNPJ, CACEPE, CARIMBO, PAGINA = "CNPJ", "CACEPE", "CARIMBO", "PÁGINA"
 COLUNAS_DO_CSV = ("data", "pagina", "decreto", "tipo", "lido", "escolhido", "situacao", "motivo", "leituras")
 
 
 class ErroOcrDoAcervo(Exception):
     """O Tesseract não está disponível ou falhou."""
+
+
+class TempoEsgotado(ErroOcrDoAcervo):
+    """O Tesseract passou do tempo máximo numa chamada (a página pode dar certo sozinha)."""
+
+
+def _tempo_esgotado(erro: BaseException) -> bool:
+    # O pytesseract avisa o limite com RuntimeError("Tesseract process timeout").
+    return isinstance(erro, RuntimeError) and "timeout" in str(erro).casefold()
 
 
 # ----------------------------------------------------------------------------
@@ -325,7 +338,7 @@ class LeitorDoAcervo:
         self._pytesseract = ocr._pytesseract(executavel)
         self.idioma = idioma
 
-    def fase_1(self, caminho: Path, pagina: int) -> LeituraDaPagina:
+    def fase_1(self, caminho: Path, pagina: int, timeout: int = TIMEOUT_POR_CHAMADA) -> LeituraDaPagina:
         from PIL import Image
 
         with Image.open(caminho) as original:
@@ -339,10 +352,11 @@ class LeitorDoAcervo:
                 self._pytesseract.pytesseract.run_tesseract(
                     str(entrada), str(base), "tsv", self.idioma,
                     config=f"--dpi {DPI_DO_ACERVO * AMPLIACAO} -c tessedit_create_tsv=1",
-                    timeout=TIMEOUT_POR_CHAMADA)
+                    timeout=timeout)
                 tsv = base.with_suffix(".tsv").read_text(encoding="utf-8")
             except (OSError, RuntimeError, self._pytesseract.TesseractError) as erro:
-                raise ErroOcrDoAcervo(f"página {pagina}: o Tesseract falhou ({erro})") from erro
+                tipo = TempoEsgotado if _tempo_esgotado(erro) else ErroOcrDoAcervo
+                raise tipo(f"página {pagina}: o Tesseract falhou ({erro})") from erro
         return LeituraDaPagina(pagina, texto_do_tsv(tsv), linhas_do_tsv(tsv, AMPLIACAO), cinza.height, cinza.width,
                                caminho, palavras_do_tsv(tsv, AMPLIACAO))
 
@@ -371,6 +385,9 @@ class LeitorDoAcervo:
                         imagem, lang=self.idioma, config=f"--psm {psm} --dpi {DPI_DO_ACERVO * ampliacao}",
                         timeout=TIMEOUT_POR_CHAMADA))
                 except (OSError, RuntimeError, self._pytesseract.TesseractError) as erro:
+                    if _tempo_esgotado(erro):  # uma releitura a menos: o número pode ir para revisar
+                        textos.append("")
+                        continue
                     raise ErroOcrDoAcervo(f"releitura da linha {linha.ordem}: o Tesseract falhou ({erro})") from erro
             releituras[linha.ordem] = textos
         return releituras
@@ -563,6 +580,21 @@ def _sob_o_carimbo(leitura: LeituraDaPagina) -> list[Linha]:
     comum, topo = _altura_comum(leitura), min(linha.y0 for linha in carimbo)
     return [linha for linha in leitura.linhas
             if linha not in carimbo and linha.y0 < topo + comum and linha.y1 > topo - 1.5 * comum]
+
+
+def pagina_sem_ocr(caminho: Path, pagina: int) -> LeituraDaPagina:
+    """A página cujo OCR falhou: só a imagem (entra no PDF do dia, sem texto)."""
+    from PIL import Image
+
+    with Image.open(caminho) as imagem:
+        largura, altura = imagem.size
+    return LeituraDaPagina(pagina, "", (), altura, largura, caminho)
+
+
+def item_da_pagina_sem_ocr(data: str, pagina: int, erro: BaseException) -> ItemDeConferencia:
+    return ItemDeConferencia(
+        data, pagina, "", PAGINA, "", "", REVISAR,
+        f"o OCR da página falhou duas vezes ({erro}); ela está no PDF do dia sem texto: confira na imagem")
 
 
 def conferir_dia(data: str, leituras: list[LeituraDaPagina],

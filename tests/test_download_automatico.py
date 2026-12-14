@@ -115,6 +115,29 @@ def test_primeira_rodada_comeca_no_primeiro_mes_do_historico(cfg, monkeypatch, c
     assert "Próximos da fila: 1999-04, 1999-05, 1999-06" in saida
 
 
+def test_ocr_pendente_e_refeito_na_rodada_seguinte_sem_baixar_de_novo(cfg, monkeypatch, capsys):  # noqa: F811
+    Roteiro(monkeypatch)
+    a = AcervoFalso(monkeypatch, erro_no_ocr="página 994: o Tesseract falhou (Tesseract process timeout)")
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--meses", "1"]) == 0  # OCR pendente não é falha de download
+    assert _estado()["1999-01"]["situacao"] == "baixado"
+    saida = capsys.readouterr().out
+    assert "baixado; OCR PENDENTE: 1 dia(s) sem OCR" in saida and "refeito na próxima rodada" in saida
+
+    # Na rodada seguinte (o OCR agora dá certo): baixa 1999-02 e refaz o OCR de 1999-01, sem baixá-lo.
+    b = AcervoFalso(monkeypatch)
+    b.baixados = a.baixados
+    assert lh.main(["--automatico", "--meses", "1"]) == 0
+    assert b.chamadas == ["acervo 1999-02 em dados/historico/1999/1999-02"]
+    assert b.ocr == ["dados/historico/1999/1999-02", "dados/historico/1999/1999-01"]
+    assert "OCR pendente de rodada anterior: 1999-01: acervo digitalizado, 1 dia(s)" in capsys.readouterr().out
+
+    # Nada mais pendente: a rodada seguinte não lê 1999-01 de novo.
+    b.ocr.clear()
+    assert lh.main(["--automatico", "--meses", "1"]) == 0
+    assert b.ocr == ["dados/historico/1999/1999-03"]
+
+
 def test_rodada_segue_de_onde_parou_e_vai_ate_o_mes_anterior(cfg, monkeypatch, capsys):  # noqa: F811
     r = Roteiro(monkeypatch)
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
