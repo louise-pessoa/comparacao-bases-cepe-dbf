@@ -278,8 +278,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 
 - **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
-  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os 3 meses mais
-  antigos que ainda faltam, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
+  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os pendentes de
+  download (abaixo) e os 3 meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
   demorado e roda depois do download dos 3 meses), depois o S3 e o site atual. Mês do acervo com OCR pendente conta
   como baixado; a rodada seguinte refaz o OCR dele (até 3 meses pendentes por rodada), sem baixar de novo.
   `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
@@ -288,10 +288,18 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
   download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
   manifesto não baixa o que já veio, então só os dias que faltavam).
-- **Mês com falha** volta na rodada seguinte, na frente da fila. Depois de **3 falhas** sai da fila, para não ocupar as
-  rodadas para sempre, e aparece em todo resumo com o motivo; resolva e baixe à mão com
-  `--de AAAA-MM --ate AAAA-MM --so-baixar`: dando certo, ele sai da lista. A rodada em que **todos** os meses falharam
-  não conta tentativa (é rede, proxy, site fora do ar ou Tesseract faltando, não o mês).
+- **Mês com falha no download** (na rodada automática ou num lote manual, `--so-baixar` ou completo) fica **pendente
+  de download**. A rodada seguinte baixa **primeiro todos os pendentes** e **depois os 3 meses novos** de sempre: o
+  pendente não ocupa a vaga de um mês novo, então uma falha não atrasa o resto do histórico. O resumo e a notificação
+  mostram a lista (`Pendentes de download (vão primeiro na próxima rodada): ...`) e o começo da rodada mostra a ordem
+  (`pendentes de download primeiro: 1999-04; depois 1999-08, 1999-09, 1999-10`).
+- Depois de **3 falhas na rodada automática**, o mês sai da fila, para não gastar toda rodada num mês que o site não
+  tem, e aparece em todo resumo com o motivo; resolva e baixe à mão com `--de AAAA-MM --ate AAAA-MM --so-baixar`:
+  dando certo, ele sai da lista. Não contam tentativa: a rodada em que **todos** os meses falharam (é rede, proxy,
+  site fora do ar ou Tesseract faltando, não o mês) e a falha do lote manual. A falha manual de um mês já `baixado`
+  não o tira de `baixado`.
+- **Limite de tempo:** passadas 9h30, a rodada não começa mais nenhum mês (nem dia de OCR); os que não começaram
+  continuam na fila para a próxima rodada, sem contar como falha.
 - **Duas rodadas ao mesmo tempo:** a segunda não faz nada (sai com código 0) enquanto houver
   `dados\historico\download_automatico.lock`. Trava com mais de 11h30 é de uma rodada que não terminou (computador
   desligado, ou parada pelo limite do agendador) e é desfeita, com aviso no log.
