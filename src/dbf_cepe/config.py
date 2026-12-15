@@ -46,9 +46,7 @@ class ConfiguracaoOcr:
     idioma: str = "por"
     dpi: int = 300
     timeout: int = 120  # segundos por página
-    confianca_media: float = 95.0
     confianca_critica: float = 90.0
-    gravar_na_base: bool = False  # piloto: só vira True depois de conferido à mão
     # Anos (da publicação) com digitalização ruim na base: ali vale a regra do período ruim
     # (comparacao_ocr.decidir_em_periodo_ruim). Decisão de 26/11/2026, medida em 2020.
     periodo_ruim: tuple[tuple[int, int], ...] = ((2018, 2020),)
@@ -309,9 +307,7 @@ def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
         idioma=idioma,
         dpi=int(_ler_numero("OCR_DPI", valor("OCR_DPI"), 300, DPI_MINIMO, DPI_MAXIMO)),
         timeout=int(_ler_numero("OCR_TIMEOUT", valor("OCR_TIMEOUT"), 120, 10, 3600)),
-        confianca_media=_ler_numero("OCR_CONFIANCA_MEDIA", valor("OCR_CONFIANCA_MEDIA"), 95, 0, 100),
         confianca_critica=_ler_numero("OCR_CONFIANCA_CRITICA", valor("OCR_CONFIANCA_CRITICA"), 90, 0, 100),
-        gravar_na_base=_ler_booleano("OCR_GRAVAR_NA_BASE", valor("OCR_GRAVAR_NA_BASE"), False),
         periodo_ruim=_ler_periodo_ruim(valores.get("OCR_PERIODO_RUIM")),
         releitura=_ler_booleano("OCR_RELEITURA", valor("OCR_RELEITURA"), False),
     )

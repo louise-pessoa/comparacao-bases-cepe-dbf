@@ -72,7 +72,9 @@ ilegível (117 pares; Tesseract 5.5.3, `por` de `tesseract-ocr/tessdata`):
 
 - **Confiança (fechado):** palavras com confiança 95 ou mais erram 0,5%; de 90 a 95, 2,9%; de 85 a 90, 10,3%; abaixo,
   de 22% a 62%. Acerto de palavras 98,8% (2010) e 98,3% (2020); de números, 96,9% e 96,2%.
-  **`OCR_CONFIANCA_CRITICA = 90` e `OCR_CONFIANCA_MEDIA = 95`**, agora os padrões em `config.py`.
+  **`OCR_CONFIANCA_CRITICA = 90` e `OCR_CONFIANCA_MEDIA = 95`**, agora os padrões em `config.py`. A
+  `OCR_CONFIANCA_MEDIA` e a `OCR_GRAVAR_NA_BASE` saíram em 15/12/2026: só as fases 3, 4 e 6 (a fazer) as usariam;
+  voltam com elas.
 - **Similaridade e cobertura não servem para decidir duplicata:** o mesmo decreto ficou de 61% a 99% (as
   digitalizações de 2020 têm confiança de 83 a 91 e muito ruído: "estímulo" -> "estimulo", "PRODEPE" -> "PRODEFE",
   "IV" -> "[ V", "65ª" -> "65º", "48.565" -> "48,565", "o" -> "6") e decretos diferentes do mesmo modelo de texto
