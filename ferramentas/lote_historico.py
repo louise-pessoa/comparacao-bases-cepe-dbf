@@ -845,15 +845,38 @@ def _resultados_para_a_fila(todos: list[Mes]) -> list[fila.Resultado]:
             for m in todos if m.baixado and not m.bloqueio]
 
 
-def _anotar_na_fila(todos: list[Mes]) -> None:
+def _anotar_na_fila(cfg: Configuracao, todos: list[Mes]) -> None:
     """O download manual sem falha também conta para a fila do automático (o mês sai dela, ou da
-    lista dos que falharam demais). Problema com o arquivo da fila não atrapalha o download."""
+    lista dos que falharam demais; neste caso, avisa na issue do download manual). Problema com o
+    arquivo da fila não atrapalha o download."""
     try:
         estado = fila.ler_estado(PASTA_HISTORICO)
+        antes = {nome for nome, _ in fila.para_baixar_a_mao(estado)}
         fila.anotar(estado, _resultados_para_a_fila(todos), _hoje(), contar_falhas=False)
         fila.gravar_estado(PASTA_HISTORICO, estado)
     except (fila.ErroFila, OSError) as erro:
         saida.aviso(log, "Fila do download automático não atualizada: %s", erro)
+        return
+    resolvidos = sorted(nome for nome in antes if estado.get(nome, {}).get("situacao") == fila.BAIXADO)
+    if resolvidos:
+        log.info("Baixado(s) à mão, fora da lista do download manual: %s.", ", ".join(resolvidos))
+        notificacao_github.Notificador(cfg, notificacao_github.MANUAL).download_manual(
+            [], resolvidos, fila.para_baixar_a_mao(estado))
+
+
+def _avisar_download_manual(cfg: Configuracao, estado: dict) -> None:
+    """Na rodada automática: os meses que acabaram de sair da fila vão para a issue do download
+    manual (uma vez por mês: só os sem "avisado", que passam a ter depois do aviso)."""
+    novos = fila.sem_aviso(estado)
+    if not novos:
+        return
+    log.error("Para baixar à mão (o automático desistiu depois de %d falhas): %s. Aviso na issue do download "
+              "manual.", fila.LIMITE_DE_TENTATIVAS, ", ".join(nome for nome, _ in novos))
+    avisou = notificacao_github.Notificador(cfg, notificacao_github.MANUAL).download_manual(
+        novos, [], fila.para_baixar_a_mao(estado))
+    if avisou:
+        fila.marcar_avisados(estado, [nome for nome, _ in novos])
+        fila.gravar_estado(PASTA_HISTORICO, estado)
 
 
 def _recusar_formato_antigo() -> None:
@@ -912,7 +935,7 @@ def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
     download de um mês) não impede o download dos outros."""
     with saida.rodada(log, "LOTE HISTÓRICO — DOWNLOAD"):
         _baixar_cada_mes(cfg, todos)
-        _anotar_na_fila(todos)
+        _anotar_na_fila(cfg, todos)
         saida.fechar(log, "RESUMO DO DOWNLOAD")
         for mes in todos:
             log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))
@@ -979,6 +1002,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
                 fila.anotar(estado, _resultados_para_a_fila(todos), hoje, contar_falhas=True)
                 fila.gravar_estado(PASTA_HISTORICO, estado)
+            # Com o GitHub do notificador da rodada (desligado nele, desligado aqui também).
+            _avisar_download_manual(replace(cfg, github=notificador.github), estado)
             # O OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo).
             anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos, quantidade)
             _ocr_dos_meses_do_acervo(cfg, anteriores, prazo)

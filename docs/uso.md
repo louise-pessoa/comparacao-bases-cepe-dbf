@@ -408,6 +408,7 @@ issue do repositório, uma para cada assunto:
 |---|---|---|---|
 | `Download automático do histórico` | o [download automático](#download-automático-do-histórico---automatico), de manhã e à noite | `NOTIFICACAO_GITHUB_ISSUE` | `--criar-issue` |
 | `Rotina diária` | a [rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), de terça a sábado às 22h | `NOTIFICACAO_GITHUB_ISSUE_ROTINA` | `--criar-issue --rotina` |
+| `Download manual pendente` | o download automático, quando desiste de um mês (3 falhas), e o `--so-baixar` manual que o resolve | `NOTIFICACAO_GITHUB_ISSUE_MANUAL` | `--criar-issue --manual` |
 
 O que aparece em cada uma:
 
@@ -431,9 +432,21 @@ O que aparece em cada uma:
   em andamento` (o download da manhã ou da noite enquanto o anterior ainda baixa) e `⏸ desligada` (a rotina com
   `ROTINA_DIARIA_ATIVA=nao`).
 
+**Download manual pendente:** essa issue não acompanha uma execução; mostra o que precisa ser baixado à mão.
+
+- quando o download automático desiste de um mês (3 falhas), ela recebe `❌ 🛠️ Download manual necessário`, com o mês,
+  o motivo e o comando (`python -m ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-baixar`). Cada mês é
+  avisado **uma vez** (a entrada dele no `download_automatico.json` ganha `avisado`); sem a issue no `.env`, ou com o
+  GitHub fora do ar, o aviso fica para a rodada seguinte;
+- quando o `--so-baixar` (ou o lote completo) baixa à mão um mês da lista: `✅ Baixado à mão`, com o que ainda falta;
+- o **título** mostra quantos e quais faltam (`Download manual pendente — ❌ 2 mês(es) para baixar à mão: 1999-04,
+  2001-07`). Com a lista vazia, a issue é **fechada** (`✅ nada pendente`) e reabre sozinha quando entrar outro mês:
+  aberta quer dizer que há o que fazer à mão;
+- o vigia não confere essa issue (ela não tem horário).
+
 **Notificação no celular e no e-mail:** os comentários saem com o seu token, e o GitHub não notifica ninguém do que a
 própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
-comentário que começa com ❌ nessas duas issues; essa resposta chega como notificação para quem acompanha a issue (quem
+comentário que começa com ❌ nessas issues; essa resposta chega como notificação para quem acompanha a issue (quem
 a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
 `main`.
 
@@ -458,7 +471,7 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
 1. No GitHub: foto do perfil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained
    tokens** → **Generate new token**. Em *Repository access*, **Only select repositories** e só este repositório; em
    *Permissions*, só **Issues: Read and write** (o *Metadata: Read* vem junto). Com esse token não dá para ler nem
-   mudar o código. O mesmo token serve para as duas issues. Anote a data de validade: o GitHub avisa por e-mail antes
+   mudar o código. O mesmo token serve para todas as issues. Anote a data de validade: o GitHub avisa por e-mail antes
    de vencer; vencido, as notificações param (e os títulos das issues param de mudar).
 2. No `.env`: `NOTIFICACAO_GITHUB_TOKEN=` com o token e `NOTIFICACAO_GITHUB_REPOSITORIO=` com `dono/nome` do
    repositório. O token é um segredo: fica só no `.env`, que não vai para o Git.
@@ -468,6 +481,7 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
    ```powershell
    python -m ferramentas.notificacao_github --criar-issue            # download automático
    python -m ferramentas.notificacao_github --criar-issue --rotina   # rotina diária
+   python -m ferramentas.notificacao_github --criar-issue --manual   # meses para baixar à mão
    ```
 
 4. Teste o caminho todo. O comentário de teste começa com ❌, então o `github-actions` responde e a notificação chega:
@@ -475,6 +489,7 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
    ```powershell
    python -m ferramentas.notificacao_github --testar
    python -m ferramentas.notificacao_github --testar --rotina
+   python -m ferramentas.notificacao_github --testar --manual
    ```
 
    No celular, o app **GitHub Mobile** com as notificações ligadas; no GitHub, **Settings** → **Notifications** →

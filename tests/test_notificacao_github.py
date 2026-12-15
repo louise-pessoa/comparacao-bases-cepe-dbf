@@ -262,3 +262,104 @@ def test_criar_issue_e_testar_da_rotina(cfg, monkeypatch, capsys):  # noqa: F811
     assert ng.main(["--testar", "--rotina"]) == 0
     assert chamadas[-1][0] == "/repos/dona/repo/issues/60/comments"
     assert chamadas[-1][1]["body"].startswith("❌ 🧪 **Teste da notificação** de a rotina diária")
+
+
+# ---- issue do download manual (meses que saíram da fila) -------------------------------------
+
+GITHUB_COM_MANUAL = replace(GITHUB, issue_manual=77)
+
+
+def _na_issue(github: GitHubFalso, numero: int) -> GitHubFalso:
+    so = GitHubFalso()
+    so.chamadas = [c for c in github.chamadas if c[1].startswith(f"/repos/dona/repo/issues/{numero}")]
+    return so
+
+
+def _desistir_de(meses: list[str]) -> None:
+    fila.gravar_estado(lh.PASTA_HISTORICO, {
+        nome: {"situacao": "falha", "tentativas": fila.LIMITE_DE_TENTATIVAS, "motivo": "sem conexão"}
+        for nome in meses})
+
+
+def test_mes_que_sai_da_fila_avisa_uma_vez_na_issue_do_download_manual(github, cfg, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, github=GITHUB_COM_MANUAL))
+    _anotar = {"2004-01": {"situacao": "falha", "tentativas": fila.LIMITE_DE_TENTATIVAS - 1, "motivo": "x"}}
+    fila.gravar_estado(lh.PASTA_HISTORICO, _anotar)
+    Roteiro(monkeypatch, sem_conexao_em={"2004-01"})
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 1
+    manual = _na_issue(github, 77)
+    (aviso,) = manual.comentarios
+    assert aviso.startswith("❌ 🛠️ **Download manual necessário**") and "**2004-01**" in aviso
+    assert "python -m ferramentas.lote_historico --de 2004-01 --ate 2004-01 --so-baixar" in aviso
+    assert manual.titulos[-1].startswith("Download manual pendente — ❌ 1 mês(es) para baixar à mão: 2004-01")
+    assert manual.chamadas[-1][2]["state"] == "open"
+    assert fila.ler_estado(lh.PASTA_HISTORICO)["2004-01"].get("avisado")
+
+    # A rodada seguinte não avisa de novo.
+    github.chamadas.clear()
+    Roteiro(monkeypatch)
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert _na_issue(github, 77).chamadas == []
+
+
+def test_download_manual_que_da_certo_tira_o_mes_da_lista_e_fecha_a_issue(github, cfg, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, github=GITHUB_COM_MANUAL))
+    _desistir_de(["2004-01", "2004-05"])
+    Roteiro(monkeypatch)
+    assert lh.main(["--de", "2004-01", "--ate", "2004-01", "--so-baixar"]) == 0
+    manual = _na_issue(github, 77)
+    assert manual.comentarios == ["✅ **Baixado à mão**: 2004-01 — " + manual.comentarios[0].split(" — ")[1]]
+    assert "Ainda faltam: 2004-05." in manual.comentarios[0]
+    assert "❌ 1 mês(es) para baixar à mão: 2004-05" in manual.titulos[-1]
+
+    github.chamadas.clear()
+    assert lh.main(["--de", "2004-05", "--ate", "2004-05", "--so-baixar"]) == 0
+    manual = _na_issue(github, 77)
+    assert "Nada mais a baixar à mão." in manual.comentarios[0]
+    assert "✅ nada pendente" in manual.titulos[-1] and manual.chamadas[-1][2]["state"] == "closed"
+
+
+def test_falha_manual_de_mes_ja_avisado_nao_avisa_de_novo(github, cfg, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, github=GITHUB_COM_MANUAL))
+    _desistir_de(["2004-01"])
+    estado = fila.ler_estado(lh.PASTA_HISTORICO)
+    fila.marcar_avisados(estado, ["2004-01"])
+    fila.gravar_estado(lh.PASTA_HISTORICO, estado)
+    Roteiro(monkeypatch, sem_conexao_em={"2004-01"})
+    assert lh.main(["--de", "2004-01", "--ate", "2004-01", "--so-baixar"]) == 1
+    assert fila.ler_estado(lh.PASTA_HISTORICO)["2004-01"].get("avisado")
+    Roteiro(monkeypatch)
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert _na_issue(github, 77).chamadas == []
+
+
+def test_sem_a_issue_do_download_manual_avisa_quando_ela_for_configurada(github, cfg, monkeypatch):  # noqa: F811
+    _desistir_de(["2004-01"])  # o GitHUB da fixture não tem issue_manual
+    Roteiro(monkeypatch)
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert _na_issue(github, 77).chamadas == []
+    assert not fila.ler_estado(lh.PASTA_HISTORICO)["2004-01"].get("avisado")  # fica para depois
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, github=GITHUB_COM_MANUAL))
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert "**2004-01**" in _na_issue(github, 77).comentarios[0]
+
+
+def test_github_fora_do_ar_deixa_o_aviso_manual_para_a_rodada_seguinte(cfg, monkeypatch):  # noqa: F811
+    falso = GitHubFalso(erro=ng.ErroNotificacao("sem resposta do GitHub"))
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: replace(cfg, github=GITHUB_COM_MANUAL))
+    monkeypatch.setattr(ng, "enviar_pela_rede", lambda cfg, github: falso)
+    _desistir_de(["2004-01"])
+    Roteiro(monkeypatch)
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert not fila.ler_estado(lh.PASTA_HISTORICO)["2004-01"].get("avisado")
+
+
+def test_criar_issue_manual(monkeypatch, capsys):
+    falso = GitHubFalso()
+    monkeypatch.setattr(ng, "carregar_configuracao", lambda: replace(lh.configuracao_para_avisar(), github=GITHUB))
+    monkeypatch.setattr(ng, "enviar_pela_rede", lambda _cfg, _github: falso)
+    assert ng.main(["--criar-issue", "--manual"]) == 0
+    assert falso.chamadas[0][2]["title"] == "Download manual pendente"
+    assert "NOTIFICACAO_GITHUB_ISSUE_MANUAL=" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        ng.main(["--testar", "--manual", "--rotina"])

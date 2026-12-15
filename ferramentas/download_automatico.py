@@ -27,6 +27,10 @@ Decisões e limites:
     manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa: é rede,
     proxy, site fora do ar ou Tesseract faltando, não o mês. A falha do lote manual também não
     conta tentativa (só põe o mês na lista de pendentes);
+  - o mês que sai da fila é avisado uma vez na issue "Download manual pendente" do GitHub (ver
+    notificacao_github.MANUAL): a entrada dele ganha "avisado", que a falha manual seguinte mantém.
+    Sem aviso (issue não configurada ou rede fora), fica sem "avisado" e é avisado na rodada
+    seguinte;
   - a trava impede duas rodadas automáticas ao mesmo tempo (a da noite com a da manhã ainda
     baixando, possível nos meses do acervo, por causa do OCR). Trava com mais de TRAVA_VENCIDA é
     de uma rodada que morreu (computador desligado no meio, ou parada pelo agendador, que tem
@@ -64,6 +68,7 @@ NOME_TRAVA = "download_automatico.lock"
 
 BAIXADO = "baixado"
 FALHA = "falha"
+AVISADO = "avisado"  # na entrada do mês que saiu da fila: quando foi avisado no GitHub
 
 
 class ErroFila(Exception):
@@ -157,6 +162,23 @@ def anotar(estado: dict[str, dict[str, Any]], resultados: list[Resultado], hoje:
         tentativas = anterior.get("tentativas", 0) if anterior.get("situacao") == FALHA else 0
         estado[r.nome] = {"situacao": FALHA, "tentativas": tentativas + (1 if falhas_contam else 0),
                           "em": _agora(), "motivo": r.problema}
+        if anterior.get("situacao") == FALHA and anterior.get(AVISADO):
+            estado[r.nome][AVISADO] = anterior[AVISADO]
+
+
+def para_baixar_a_mao(estado: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """Todos os meses que saíram da fila (falharam demais), em ordem: (mês, motivo)."""
+    return [(nome, entrada.get("motivo", "")) for nome, entrada in sorted(estado.items()) if desistido(entrada)]
+
+
+def sem_aviso(estado: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """Os de `para_baixar_a_mao` que ainda não foram avisados no GitHub."""
+    return [(nome, motivo) for nome, motivo in para_baixar_a_mao(estado) if not estado[nome].get(AVISADO)]
+
+
+def marcar_avisados(estado: dict[str, dict[str, Any]], nomes: list[str]) -> None:
+    for nome in nomes:
+        estado[nome][AVISADO] = _agora()
 
 
 @dataclass

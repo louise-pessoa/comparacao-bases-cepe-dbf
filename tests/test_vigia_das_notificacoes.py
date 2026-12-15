@@ -21,8 +21,8 @@ def quando(texto: str) -> datetime:
 
 
 def test_os_titulos_batem_com_a_notificacao():
-    assert [a.titulo for a in AGENDAS] == [a.titulo for a in ng.ASSUNTOS]
-    assert [a.opcao for a in AGENDAS] == [a.opcao for a in ng.ASSUNTOS]
+    assert [a.titulo for a in AGENDAS] == [a.titulo for a in ng.AGENDADOS]
+    assert [a.opcao for a in AGENDAS] == [a.opcao for a in ng.AGENDADOS]
 
 
 def test_os_horarios_batem_com_os_scripts_do_agendador():

@@ -1,5 +1,5 @@
-# Notificação de falha das execuções do Agendador: o download automático do lote histórico e a
-# rotina diária (ferramentas/notificacao_github.py).
+# Notificação de falha das execuções do Agendador: o download automático do lote histórico, a
+# rotina diária e os meses que precisam de download manual (ferramentas/notificacao_github.py).
 #
 # O PC da automação comenta numa issue com o token da própria dona do repositório, e o GitHub não
 # notifica ninguém do que a pessoa mesma fez. Quando o comentário é de falha (começa com ❌), este
@@ -7,7 +7,7 @@
 # e e-mail) para quem acompanha a issue. Só as issues das notificações (pelo começo do título, o
 # `Assunto.titulo` de cada uma) e só comentário de falha: os outros comentários do repositório nem
 # iniciam o job (o `if` é avaliado antes).
-name: Aviso de falha (download e rotina diária)
+name: Aviso de falha (download, rotina diária e download manual)
 
 on:
   issue_comment:
@@ -21,7 +21,8 @@ jobs:
     if: >-
       !github.event.issue.pull_request &&
       (startsWith(github.event.issue.title, 'Download automático do histórico') ||
-       startsWith(github.event.issue.title, 'Rotina diária')) &&
+       startsWith(github.event.issue.title, 'Rotina diária') ||
+       startsWith(github.event.issue.title, 'Download manual pendente')) &&
       startsWith(github.event.comment.body, '❌') &&
       github.event.comment.user.type != 'Bot'
     runs-on: ubuntu-latest
