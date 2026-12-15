@@ -567,17 +567,18 @@ def baixar_mes_do_acervo(cfg: Configuracao, mes: Mes, pasta: Path) -> Mes:
     return mes
 
 
-def fazer_ocr_do_acervo(cfg: Configuracao, mes: Mes) -> Mes:
+def fazer_ocr_do_acervo(cfg: Configuracao, mes: Mes, prazo: datetime | None = None) -> Mes:
     """O OCR dos dias do mês do acervo que estão na pasta (não usa a rede): PDF pesquisável, .txt
     e conferência por dia e o conferencia.csv. Dia já feito é reaproveitado. Dia que não termina
-    fica em `mes.problema_no_ocr` (OCR pendente), sem ser falha de download."""
+    fica em `mes.problema_no_ocr` (OCR pendente), sem ser falha de download; também os que não
+    começaram antes do `prazo` da rodada automática."""
     pasta = pasta_do_mes(mes.nome)
     if mes.acervo is None:
         mes.acervo = acervo_sdoe.ResultadoDoMes()
     avisos_antes = len(mes.acervo.avisos)
     mes.ocr_rodou = True
     try:
-        acervo_sdoe.fazer_ocr_do_mes(pasta, cfg_ocr=cfg.ocr, registro=log, resultado=mes.acervo)
+        acervo_sdoe.fazer_ocr_do_mes(pasta, cfg_ocr=cfg.ocr, registro=log, resultado=mes.acervo, prazo=prazo)
     except OSError as erro:
         mes.problema_no_ocr = f"OCR do acervo: {erro}"
         return mes
@@ -590,14 +591,14 @@ def fazer_ocr_do_acervo(cfg: Configuracao, mes: Mes) -> Mes:
     return mes
 
 
-def _ocr_dos_meses_do_acervo(cfg: Configuracao, meses_do_acervo: list[Mes]) -> None:
+def _ocr_dos_meses_do_acervo(cfg: Configuracao, meses_do_acervo: list[Mes], prazo: datetime | None = None) -> None:
     """O OCR dos meses do acervo, depois do download de todos os meses (só lê as pastas)."""
     com_dias = [m for m in meses_do_acervo if acervo_sdoe.dias_baixados(pasta_do_mes(m.nome))]
     if not com_dias:
         return
     for mes in com_dias:
         saida.bloco(log, f"OCR DO ACERVO {mes.nome} (depois do download dos meses)", chave=mes.nome)
-        fazer_ocr_do_acervo(cfg, mes)
+        fazer_ocr_do_acervo(cfg, mes, prazo)
         log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))
 
 
@@ -784,10 +785,10 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if feitos and feitos[-1].parada else 0
 
 
-def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
-    """Baixa os meses em ordem e, depois de todos, faz o OCR dos meses do acervo (só com a pasta).
-    Com possível bloqueio do servidor num mês, não baixa os seguintes (insistir só piora): eles
-    ficam com o problema anotado, sem contar como falha na fila."""
+def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None = None) -> None:
+    """Baixa os meses em ordem e, depois de todos, faz o OCR dos meses do acervo (só com a pasta;
+    `prazo`: ver `fazer_ocr_do_acervo`). Com possível bloqueio do servidor num mês, não baixa os
+    seguintes (insistir só piora): eles ficam com o problema anotado, sem contar como falha na fila."""
     for i, mes in enumerate(todos):
         baixar_mes(cfg, mes)
         saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
@@ -800,7 +801,7 @@ def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes]) -> None:
                           mes.nome, ", ".join(m.nome for m in todos[i + 1:]))
             break
     # Também o mês do acervo com falha no meio: os dias completos ficam prontos.
-    _ocr_dos_meses_do_acervo(cfg, [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado])
+    _ocr_dos_meses_do_acervo(cfg, [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado], prazo)
 
 
 def meses_com_ocr_pendente(baixados: list[str], fora: list[str], limite: int) -> list[Mes]:
@@ -865,7 +866,8 @@ def _main_automatico(args: argparse.Namespace) -> int:
     notificador = notificacao_github.Notificador(cfg)
     try:
         _recusar_formato_antigo()
-        return baixar_automatico(cfg, args.de, args.ate, args.meses, notificador)
+        with fila.sem_suspender_o_pc():
+            return baixar_automatico(cfg, args.de, args.ate, args.meses, notificador)
     except (captura.ErroCaptura, OSError, fila.ErroFila, ErroDeUso) as erro:
         saida.erro_fatal(log, f"Download automático interrompido: {erro}")
         notificador.terminou(False, [], interrompido=str(erro))  # antes de começar, vira "Não começou"
@@ -925,6 +927,9 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
     no GitHub o começo e o fim da rodada (a que não começa por outra em andamento só muda o título)."""
     notificador = notificador or notificacao_github.Notificador(replace(cfg, github=None))
     hoje = _hoje()
+    # Depois do prazo, nenhum dia novo de OCR começa: a rodada termina sozinha (e avisa no GitHub)
+    # antes de o Agendador a matar, e o OCR que faltou segue na próxima.
+    prazo = datetime.now() + fila.DURACAO_DA_RODADA
     nomes = [f"{m:%Y-%m}" for m in meses(de or fila.PRIMEIRO_MES, ate or fim_da_fila(cfg, hoje))]
     trava = fila.Trava(PASTA_HISTORICO)
     with trava as livre:
@@ -950,14 +955,14 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                                     rodada_anterior_morta=trava.dona if trava.vencida else "")
             else:
                 notificador.nada_a_fazer("✅ nada a baixar")
-            _baixar_cada_mes(cfg, todos)
+            _baixar_cada_mes(cfg, todos, prazo)
             if todos:
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
                 fila.anotar(estado, _resultados_para_a_fila(todos), hoje, contar_falhas=True)
                 fila.gravar_estado(PASTA_HISTORICO, estado)
             # O OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo).
             anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos, quantidade)
-            _ocr_dos_meses_do_acervo(cfg, anteriores)
+            _ocr_dos_meses_do_acervo(cfg, anteriores, prazo)
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
                 log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))

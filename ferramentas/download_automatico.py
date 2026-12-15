@@ -26,13 +26,24 @@ Decisões e limites:
     baixando, possível nos meses do acervo, por causa do OCR). Trava com mais de TRAVA_VENCIDA é
     de uma rodada que morreu (computador desligado no meio, ou parada pelo agendador, que tem
     limite de 11 horas em agendar_download_historico.ps1): é desfeita, com aviso. TRAVA_VENCIDA fica entre esse
-    limite e as 12 horas entre as duas rodadas do dia, para a rodada parada não custar a seguinte.
+    limite e as 12 horas entre as duas rodadas do dia, para a rodada parada não custar a seguinte;
+  - a rodada tem DURACAO_DA_RODADA (decisão de 15/12/2026): depois disso, nenhum dia novo de OCR do
+    acervo começa, e o que faltou fica pendente para a rodada seguinte (sem baixar de novo). Antes,
+    o OCR de 3 meses do acervo (milhares de páginas) passava das 11 horas: o Agendador matava a
+    rodada, que não avisava o fim no GitHub, e o título ficava parado em "⏳". A folga até as 11
+    horas cobre o dia que está sendo lido e as páginas relidas no fim;
+  - enquanto a rodada roda, o Windows não suspende o PC por inatividade (`sem_suspender_o_pc`): a
+    rodada da noite, com o PC suspenso no meio, ficava congelada até alguém mexer nele, e a da manhã
+    era descartada pelo Agendador (uma execução por vez). A tela pode apagar e a sessão bloquear.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -42,6 +53,7 @@ PRIMEIRO_MES = date(1999, 1, 1)
 MESES_POR_RODADA = 3
 LIMITE_DE_TENTATIVAS = 3
 TRAVA_VENCIDA = timedelta(hours=11, minutes=30)
+DURACAO_DA_RODADA = timedelta(hours=9, minutes=30)
 NOME_ESTADO = "download_automatico.json"
 NOME_TRAVA = "download_automatico.lock"
 
@@ -202,3 +214,31 @@ class Trava:
     def __exit__(self, *_: object) -> None:
         if self.minha:
             self.arquivo.unlink(missing_ok=True)
+
+
+# SetThreadExecutionState (kernel32): ES_CONTINUOUS mantém o pedido até ser desfeito;
+# ES_SYSTEM_REQUIRED impede a suspensão por inatividade (não liga a tela).
+_ES_CONTINUOUS = 0x80000000
+_ES_SYSTEM_REQUIRED = 0x00000001
+
+
+@contextmanager
+def sem_suspender_o_pc() -> Iterator[bool]:
+    """Durante o bloco, o Windows não suspende o PC por inatividade (devolve se conseguiu pedir).
+    Fora do Windows não faz nada. O pedido vale para a thread que o fez e acaba com o processo:
+    a rodada que morre não deixa o PC acordado para sempre."""
+    pedido = False
+    if sys.platform == "win32":
+        import ctypes
+
+        try:
+            pedido = bool(ctypes.windll.kernel32.SetThreadExecutionState(_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED))
+        except (AttributeError, OSError):
+            pedido = False
+    try:
+        yield pedido
+    finally:
+        if pedido:
+            import ctypes
+
+            ctypes.windll.kernel32.SetThreadExecutionState(_ES_CONTINUOUS)

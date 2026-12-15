@@ -239,3 +239,50 @@ def test_formato_do_arquivo_da_fila(cfg, monkeypatch):  # noqa: F811
     dados = json.loads((lh.PASTA_HISTORICO / fila.NOME_ESTADO).read_text(encoding="utf-8"))
     assert dados["versao"] == 1
     assert dados["meses"]["2004-01"] | {"em": "x"} == {"situacao": "baixado", "em": "x", "cadernos": 5, "fonte": "s3"}
+
+
+def test_a_rodada_passa_o_prazo_ao_ocr_de_todos_os_meses_do_acervo(cfg, monkeypatch):  # noqa: F811
+    a = AcervoFalso(monkeypatch)
+    ler = lh.acervo_sdoe.fazer_ocr_do_mes
+    prazos = []
+    monkeypatch.setattr(lh.acervo_sdoe, "fazer_ocr_do_mes",
+                        lambda saida, **k: (prazos.append(k.get("prazo")), ler(saida, **k))[1])
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    antes = datetime.now()
+    assert lh.main(["--automatico", "--meses", "2"]) == 0
+    assert len(a.ocr) == 2 and len(prazos) == 2 and prazos[0] == prazos[1]
+    assert antes + fila.DURACAO_DA_RODADA <= prazos[0] <= datetime.now() + fila.DURACAO_DA_RODADA
+
+
+def test_a_rodada_termina_antes_do_limite_do_agendador():
+    # O limite de 11 h de agendar_download_historico.ps1 mata a rodada sem o aviso do fim no GitHub.
+    assert fila.DURACAO_DA_RODADA <= timedelta(hours=10)
+    assert fila.DURACAO_DA_RODADA < fila.TRAVA_VENCIDA
+
+
+def test_sem_suspender_o_pc_fora_do_windows_nao_faz_nada(monkeypatch):
+    monkeypatch.setattr(fila.sys, "platform", "linux")
+    with fila.sem_suspender_o_pc() as pedido:
+        assert pedido is False
+
+
+def test_sem_suspender_o_pc_no_windows_pede_e_desfaz(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    chamadas = []
+    kernel32 = SimpleNamespace(SetThreadExecutionState=lambda estado: chamadas.append(estado) or 1)
+    monkeypatch.setattr(fila.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False)
+    with pytest.raises(RuntimeError):
+        with fila.sem_suspender_o_pc() as pedido:
+            assert pedido is True and chamadas == [0x80000001]
+            raise RuntimeError("a rodada quebrou")
+    assert chamadas == [0x80000001, 0x80000000]  # desfeito também com erro
+
+
+def test_tarefa_do_agendador_acorda_o_pc():
+    from pathlib import Path
+
+    script = (Path(__file__).parents[1] / "ferramentas" / "agendar_download_historico.ps1").read_text(encoding="utf-8-sig")
+    assert "-WakeToRun" in script and "-ExecutionTimeLimit (New-TimeSpan -Hours 11)" in script

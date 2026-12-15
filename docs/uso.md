@@ -319,8 +319,14 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
   403 (ver "Problemas de rede").
 - PC desligado no horário: a rodada roda assim que ele ligar e a sessão for aberta (bloqueada serve: o
   `HTTPS_PROXY=auto` depende dela).
+- PC suspenso no horário: a tarefa o acorda (`WakeToRun`), e a rodada não o deixa suspender de novo enquanto roda (a
+  tela pode apagar e a sessão bloquear). Hibernado, só acorda com "Permitir temporizadores de ativação" ligado nas
+  Opções de energia. Tarefa registrada antes de 15/12/2026 não acorda o PC: **rode o script de novo**.
 - Uma execução por vez e no máximo 11 horas: a rodada da noite não começa enquanto a da manhã ainda baixa (os meses do
-  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte.
+  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte. Para não chegar a
+  esse limite (que mata a rodada sem o aviso do fim no GitHub), depois de **9h30** a rodada não começa nenhum dia novo
+  de OCR: termina, avisa, e os dias que faltaram ficam como OCR pendente, refeitos nas rodadas seguintes sem baixar de
+  novo.
 - Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
   `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
   falha; o detalhe está no `logs\pipeline.log`).

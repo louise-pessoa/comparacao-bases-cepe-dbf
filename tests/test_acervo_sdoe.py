@@ -493,3 +493,42 @@ def test_resposta_sem_marcadores_e_pedida_de_novo(monkeypatch):
     respostas.append(ErroAcervo("marcadores do dia ilegíveis (4 linhas, 0 legíveis, 4 páginas)"))
     with pytest.raises(ErroAcervo):
         acervo.cadernos("1999-11", 30)
+
+
+def test_com_o_prazo_vencido_nenhum_dia_comeca_e_todos_ficam_pendentes(tmp_path):
+    from datetime import datetime, timedelta
+
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    leitor = LeitorFalso()
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=leitor, prazo=datetime.now() - timedelta(seconds=1))
+    assert leitor.fase_1_lidas == []
+    assert list(resultado.ocr_pendente) == ["1999/11/29", "1999/11/30"]
+    assert "limite de tempo" in resultado.ocr_pendente["1999/11/29"]
+    assert dias_sem_ocr(tmp_path) == ["1999/11/29", "1999/11/30"]
+
+
+def test_prazo_que_vence_no_meio_termina_o_dia_lido_e_deixa_o_resto(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    import acervo_sdoe
+
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    # Não vencido no começo; vence ao decidir se começa o segundo dia.
+    consultas = iter([False, True])
+    monkeypatch.setattr(acervo_sdoe, "passou_do_prazo", lambda prazo: next(consultas, True))
+    leitor = LeitorFalso()
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=leitor, prazo=datetime(2026, 12, 15, 5, 0))
+    assert sorted(leitor.fase_1_lidas) == [1900, 1901, 1902]  # só o primeiro dia
+    assert list(resultado.decretos) == ["1999/11/29"] and list(resultado.ocr_pendente) == ["1999/11/30"]
+    assert "limite de tempo (15/12 05:00)" in resultado.ocr_pendente["1999/11/30"]
+    # Na vez seguinte, sem prazo, só o dia que faltou é lido.
+    monkeypatch.undo()
+    leitor = LeitorFalso()
+    de_novo = fazer_ocr_do_mes(tmp_path, leitor=leitor)
+    assert sorted(leitor.fase_1_lidas) == [1969, 1970, 1971] and not de_novo.ocr_pendente
+
+
+def test_sem_prazo_le_todos_os_dias(tmp_path):
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=LeitorFalso(), prazo=None)
+    assert not resultado.ocr_pendente and len(resultado.decretos) == 2
