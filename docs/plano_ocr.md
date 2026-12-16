@@ -13,7 +13,7 @@ decide a duplicata, os limites de confiança, as variáveis do `.env`), valem as
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
 | 5 — base em imagem | implementada (23/11/2026) e testada na máquina da DBF (03/12/2026) |
 | Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais; saiu em 14/12/2026); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
-| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); 1ª medição em 2020 (14/12/2026): a unanimidade quase nunca se forma; falta ver o que cada releitura leu |
+| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); medições em 2020 (14 e 16/12/2026): a unanimidade quase nunca se forma, o RapidOCR acerta 43 de 46; desde 16/12/2026 só o RapidOCR relê, falta medir o efeito |
 | 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
 | 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
 | 6 — piloto e documentação | a fazer |
@@ -207,7 +207,8 @@ Decisões de 11/12/2026:
   é desligado pela chamada; se a regra de rede for estrita, vale bloquear o endereço no firewall do DBF também.
 
 **Primeira medição na máquina da DBF, 14/12/2026** (`medir_ocr dados\historico\2020 --releitura`, 58 pares;
-o `--verificar-ocr` da mesma sessão mostrou o modelo padrão `dados\tessdata`, não o `tessdata_best`):
+anotado na época como feita com o modelo padrão, `dados\tessdata`; a de 16/12/2026, com o `tessdata_best` conferido pelo
+SHA-256, deu exatamente os mesmos números, então esta provavelmente já usava o `tessdata_best`):
 
 | | relidos | conferem com o caderno | confirmam a base | divergentes |
 |---|---|---|---|---|
@@ -223,6 +224,30 @@ o `--verificar-ocr` da mesma sessão mostrou o modelo padrão `dados\tessdata`, 
   base nos dados. No controle, "conferem com o caderno" pode ser legítimo (o mesmo "1999" da Lei 11.675 nos dois decretos).
 - Ao lado: o cabeçalho das páginas da base ("Diário Oficial do Estado de Pernambuco Poder Executivo Recife ...") entra no
   meio do texto e vira diferença (Decretos 49358, 49361, 49359, 49798, 48556).
+
+**Segunda medição, 16/12/2026** (mesmos 58 pares de 2020; `tessdata_best`, SHA-256 `711de9db…adb04`, o do repositório
+`tesseract-ocr/tessdata_best`). Os totais repetem os de 14/12; o novo é o que cada leitor deu (o número do caderno / o
+que o OCR da página leu na base):
+
+| Leitor | mesmo número (46 relidos) | controle (279 relidos) |
+|---|---|---|
+| Tesseract 400 | 12 / 13 | 5 / 195 |
+| Tesseract 300 binarizado | 4 / 5 | 5 / 152 |
+| Tesseract 400 sem lista | 12 / 14 | 6 / 196 |
+| **RapidOCR** | **43 / 6** | **19 / 255** |
+| maioria dos 4 | 11 | 6 |
+
+- O RapidOCR acerta quase sempre (43 de 46) e, no controle, confirma o número da base em 255 de 279: não "corrige" um
+  número que é de fato outro. As 19 vezes em que dá o caderno no controle podem ser legítimas (o mesmo "1999" lido "1909").
+- As variantes do Tesseract repetem o erro da base quase tanto quanto acertam; são elas que impedem a unanimidade.
+
+*Decisão de 16/12/2026:* a releitura passa a ser só pelo RapidOCR: se ele dá o número do caderno, a diferença é explicada;
+se dá o número da base ou um terceiro, nada muda. As variantes do Tesseract saem da releitura. O `medir_ocr --releitura`
+mostra o efeito (`EFEITO DA RELEITURA`: duplicatas e regra do período ruim, sem e com a releitura, no mesmo número e no
+controle). `OCR_RELEITURA` continua `nao` até essa medição ser rodada na máquina da DBF; só liga se nenhum par do
+controle virar duplicata. Pela lista de diferenças de 16/12, a releitura resolveria uns 6 pares de mesmo número (de 14
+para uns 20 duplicatas de 58); o resto do que vai para conferir não é número (cabeçalho da página da base no meio do
+texto, algarismo romano lido como letras, assinaturas que faltam na base).
 
 ## Objetivo e escopo
 

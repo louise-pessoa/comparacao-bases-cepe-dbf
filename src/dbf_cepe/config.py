@@ -46,6 +46,9 @@ class ConfiguracaoOcr:
     idioma: str = "por"
     dpi: int = 300
     timeout: int = 120  # segundos por página
+    # Páginas do acervo digitalizado lidas ao mesmo tempo (OCR_PROCESSOS). 0: metade dos
+    # processadores lógicos (ferramentas/acervo_sdoe.py, processos_do_ocr).
+    processos: int = 0
     confianca_critica: float = 90.0
     # Anos (da publicação) com digitalização ruim na base: ali vale a regra do período ruim
     # (comparacao_ocr.decidir_em_periodo_ruim). Decisão de 26/11/2026, medida em 2020.
@@ -68,6 +71,7 @@ class ConfiguracaoGithub:
     token: str = field(repr=False)  # nunca vai para o log nem para a tela
     issue: int | None = None  # download automático; None: ainda não criada (--criar-issue)
     issue_rotina: int | None = None  # rotina diária; None: ainda não criada (--criar-issue --rotina)
+    issue_manual: int | None = None  # meses para baixar à mão; None: ainda não criada (--criar-issue --manual)
 
 
 @dataclass(frozen=True)
@@ -228,6 +232,7 @@ def _ler_github(valores: dict[str, str | None]) -> ConfiguracaoGithub | None:
         repositorio=repositorio, token=token,
         issue=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE", ""),
         issue_rotina=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_ROTINA", " --rotina"),
+        issue_manual=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_MANUAL", " --manual"),
     )
 
 
@@ -307,6 +312,7 @@ def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
         idioma=idioma,
         dpi=int(_ler_numero("OCR_DPI", valor("OCR_DPI"), 300, DPI_MINIMO, DPI_MAXIMO)),
         timeout=int(_ler_numero("OCR_TIMEOUT", valor("OCR_TIMEOUT"), 120, 10, 3600)),
+        processos=int(_ler_numero("OCR_PROCESSOS", valor("OCR_PROCESSOS"), 0, 0, 64)),
         confianca_critica=_ler_numero("OCR_CONFIANCA_CRITICA", valor("OCR_CONFIANCA_CRITICA"), 90, 0, 100),
         periodo_ruim=_ler_periodo_ruim(valores.get("OCR_PERIODO_RUIM")),
         releitura=_ler_booleano("OCR_RELEITURA", valor("OCR_RELEITURA"), False),

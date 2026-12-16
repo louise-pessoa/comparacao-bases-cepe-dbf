@@ -36,13 +36,13 @@ Na dúvida, a diferença fica como não explicada: o decreto vai para "conferir 
 (decisão humana), nunca para descarte. Só lê.
 
 Releitura dos números (OCR_RELEITURA, decisão de 11/12/2026): com `releitor`, o número lido com
-confiança e diferente do caderno é relido no recorte (`leitura/releitura.py`: 3 variantes do
-Tesseract e o RapidOCR). Por unanimidade: TODAS as releituras dão o número do caderno, a
-diferença é explicada; senão, continua número lido com confiança (`NUMERO_COM_CONFIANCA`, ou
-`NUMERO_RELEITURA_DIVERGENTE` quando as releituras discordam, que vale o mesmo). A releitura só
-age quando todas concordam com o caderno: releituras que discordam não rebaixam o número, para
-um decreto diferente não passar como "não comparado" no período ruim (no teste de 11/12/2026, o
-Tesseract a 600 dpi leu "60.980" num "60.930" limpo).
+confiança e diferente do caderno é relido no recorte pelo RapidOCR (`leitura/releitura.py`; só
+ele desde 16/12/2026, quando a medição de 2020 mostrou que as variantes do Tesseract repetiam o
+erro da base). Se a releitura dá o número do caderno, a diferença é explicada; senão, continua
+número lido com confiança (`NUMERO_COM_CONFIANCA`, ou `NUMERO_RELEITURA_DIVERGENTE` quando a
+releitura dá um terceiro número, que vale o mesmo). A releitura só age quando dá o número do
+caderno: a que discorda não rebaixa o número, para um decreto diferente não passar como "não
+comparado" no período ruim.
 
 Período de digitalização ruim (2018 a 2020, medição de 26/11/2026): o OCR troca algarismos e
 quase nenhum decreto fica sem diferença. Ali vale `decidir_em_periodo_ruim`: sem diferença,
@@ -96,9 +96,9 @@ class ResultadoOcr:
     nao_explicadas: tuple[Diferenca, ...]
     explicadas: int
     # Releitura dos números (só com `releitor`): quantos foram relidos e o que deu.
-    relidos_conferem: int = 0  # todas as releituras deram o número do caderno (explicada)
-    relidos_confirmam_a_base: int = 0  # todas deram o número que o OCR leu
-    relidos_divergentes: int = 0  # as releituras discordam
+    relidos_conferem: int = 0  # as releituras deram o número do caderno (explicada)
+    relidos_confirmam_a_base: int = 0  # deram o número que o OCR leu
+    relidos_divergentes: int = 0  # deram outro número, nada ou discordam entre si
     # Cada número relido: (caderno, leitura do OCR, releituras), para medir cada releitura.
     relidos: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
 
@@ -178,9 +178,9 @@ CONFERE, CONFIRMA_A_BASE, DIVERGENTE = "confere", "confirma a base", "divergente
 
 
 def julgar_releituras(leituras: Sequence[str], caderno: str, lido: str) -> str:
-    """Unanimidade (decisão de 11/12/2026), comparando só os algarismos: CONFERE se todas as
-    releituras dão o número do caderno; CONFIRMA_A_BASE se todas dão o que o OCR leu; senão
-    DIVERGENTE (inclusive releitura vazia)."""
+    """Comparando só os algarismos: CONFERE se as releituras (desde 16/12/2026, uma só: a do
+    RapidOCR) dão o número do caderno; CONFIRMA_A_BASE se dão o que o OCR leu; senão DIVERGENTE
+    (inclusive releitura vazia). Com mais de uma releitura, vale a unanimidade."""
     numeros = {_algarismos(leitura) for leitura in leituras}
     if numeros == {_algarismos(caderno)}:
         return CONFERE

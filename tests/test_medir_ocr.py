@@ -141,14 +141,58 @@ def test_tabela_mostra_a_releitura():
 
 
 def test_tabela_mostra_cada_releitura():
-    relidos = (("48.565", "48.585", ("48.565", "48.585", "48.565", "48.565")),
-               ("3º", "2º", ("30", "2", "3", "3º")))
-    pares = [mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", 90.0, releitura=(1, 0, 1), relidos=relidos)]
-    controle = [("12", "15", ("15", "15", "15", "15"))]
+    relidos = (("48.565", "48.585", ("48.565",)), ("3º", "2º", ("2",)), ("1999", "1909", ("1999.",)))
+    pares = [mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", 90.0, releitura=(2, 1, 0), relidos=relidos)]
+    controle = [("12", "15", ("15",))]
     tabela = mo.tabela_diferencas(pares, {"nao_explicadas": [5], "releitura": [(0, 1, 0)], "relidos": controle})
-    assert ("cada releitura, mesmo número (2), dá o caderno/dá a base: Tesseract 400 1/0; Tesseract 300 binarizado "
-            "0/2; Tesseract 400 sem lista 2/0; RapidOCR 2/0; a maioria dá o caderno: 1") in tabela
-    assert "cada releitura, controle (1), dá o caderno/dá a base: Tesseract 400 0/1;" in tabela
+    assert "cada releitura, mesmo número (3), dá o caderno/dá a base: RapidOCR 2/1" in tabela
+    assert "cada releitura, controle (1), dá o caderno/dá a base: RapidOCR 0/1" in tabela
+
+
+def test_tabela_mostra_o_efeito_da_releitura():
+    pares = [
+        mo.Par("c p. 1 | Decreto 1", "Decreto 1.pdf", "a", 90.0, periodo_ruim="duplicata",
+               sem_releitura=(1, "conferir")),
+        mo.Par("c p. 2 | Decreto 2", "Decreto 2.pdf", "b", 90.0, nao_explicadas=("x",),
+               periodo_ruim="conferir", sem_releitura=(1, "conferir")),
+    ]
+    diferentes = {"nao_explicadas": [4, 3], "periodo_ruim": ["conferir", "conferir"],
+                  "sem_releitura": [(5, "conferir"), (3, "conferir")]}
+    tabela = mo.tabela_diferencas(pares, diferentes)
+    assert ("mesmo número (2 pares): duplicata (0 diferenças) 0 -> 1; período ruim duplicata: 0; conferir: 2; "
+            "não comparado: 0 -> duplicata: 1; conferir: 1; não comparado: 0") in tabela
+    assert "controle (2 pares): duplicata (0 diferenças) 0 -> 0" in tabela
+    assert "a releitura NÃO é segura" not in tabela
+    inseguro = mo.tabela_diferencas(pares, {**diferentes, "nao_explicadas": [0, 3]})
+    assert "ATENÇÃO: com a releitura, par de números diferentes como duplicata" in inseguro
+    sem = mo.tabela_diferencas([mo.Par("c", "d", "a", 90.0)], {"nao_explicadas": [5]})
+    assert "EFEITO DA RELEITURA" not in sem
+
+
+def test_pares_da_base_com_releitura_guardam_a_comparacao_sem_ela(tmp_path, monkeypatch):
+    cadernos = tmp_path / "cad"
+    cadernos.mkdir()
+    criar_pdf_texto(cadernos / "20260626_PoderExecutivo.pdf",
+                    decreto("60.929", "ALFA LTDA") + "\n" + decreto("60.930", "BETA S.A."))
+    base = tmp_path / "base"
+    base.mkdir()
+    criar_pdf_imagem(base / "Decreto 60929.pdf")
+    criar_pdf_imagem(base / "Decreto 60930.pdf")
+    leitor = LeitorFalso({
+        "Decreto 60929.pdf": decreto("60.929", "ALFA LTDA").replace("60.929", "60.920"),
+        "Decreto 60930.pdf": decreto("60.930", "BETA S.A."),
+    })
+    # A origem de cada palavra só importa ao releitor (aqui, simulado).
+    monkeypatch.setattr(mo, "palavras_com_origem",
+                        lambda pdf, lidas, dpi: [(p.texto, p.confianca, "origem") for lida in lidas for p in lida.palavras])
+
+    def releitor(origens):
+        return ("60.929",)  # o RapidOCR lê o número do caderno
+
+    pares = mo.pares_da_base([cadernos], base, leitor, None, [], releitor)
+    assert pares[0].sem_releitura == (1, "conferir") and pares[0].nao_explicadas == ()
+    assert pares[1].sem_releitura == (0, "duplicata")
+    assert len(mo.controles(pares, 90.0, releitor)["sem_releitura"]) == 2
 
 
 def test_main_motor_e_releitura_nas_opcoes(tmp_path):

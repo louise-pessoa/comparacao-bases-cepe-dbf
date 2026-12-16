@@ -40,8 +40,24 @@ def test_proximos_pula_os_baixados_e_os_que_falharam_demais():
         "1999-02": {"situacao": "falha", "tentativas": 1},
         "1999-03": {"situacao": "falha", "tentativas": fila.LIMITE_DE_TENTATIVAS},
     }
-    nomes = ["1999-01", "1999-02", "1999-03", "1999-04", "1999-05", "1999-06"]
-    assert fila.proximos(estado, nomes, 3) == ["1999-02", "1999-04", "1999-05"]
+    nomes = ["1999-01", "1999-02", "1999-03", "1999-04", "1999-05", "1999-06", "1999-07"]
+    # O pendente vai primeiro e não ocupa a vaga de um mês novo.
+    assert fila.proximos(estado, nomes, 3) == ["1999-02", "1999-04", "1999-05", "1999-06"]
+
+
+def test_pendentes_de_download_vao_primeiro_mesmo_depois_dos_novos():
+    estado = {
+        "1999-01": {"situacao": "baixado"},
+        "1999-02": {"situacao": "baixado"},
+        "1999-05": {"situacao": "falha", "tentativas": 0},  # falhou num lote manual
+        "1999-03": {"situacao": "falha", "tentativas": 2},
+    }
+    nomes = [f"1999-{n:02}" for n in range(1, 10)]
+    assert fila.pendentes_de_download(estado, nomes) == ["1999-03", "1999-05"]
+    assert fila.novos(estado, nomes, 2) == ["1999-04", "1999-06"]
+    assert fila.proximos(estado, nomes, 2) == ["1999-03", "1999-05", "1999-04", "1999-06"]
+    p = fila.progresso(estado, nomes)
+    assert p.pendentes == ["1999-03", "1999-05"] and len(p.faltam) == 7
 
 
 def test_anotar_conta_tentativa_so_quando_algum_mes_deu_certo():
@@ -58,14 +74,21 @@ def test_anotar_conta_tentativa_so_quando_algum_mes_deu_certo():
     assert estado["1999-02"]["situacao"] == "baixado" and estado["1999-02"]["cadernos"] == 20
 
 
-def test_anotar_manual_nao_anota_falha_e_nao_fecha_o_mes_em_andamento():
-    estado: dict = {"2026-11": {"situacao": "falha", "tentativas": 3}}
+def test_anotar_manual_poe_a_falha_nos_pendentes_sem_tentativa_e_nao_fecha_o_mes_em_andamento():
+    estado: dict = {"2026-11": {"situacao": "falha", "tentativas": 3},
+                    "2026-08": {"situacao": "falha", "tentativas": 2},
+                    "2026-07": {"situacao": "baixado"}}
     fila.anotar(estado, [
         fila.Resultado("2026-11", fim_do_mes=date(2026, 11, 30)),  # resolvido à mão: sai da lista
         fila.Resultado("2026-12", fim_do_mes=date(2026, 12, 31)),  # --so-baixar no meio do mês: não acabou
         fila.Resultado("2026-10", "falha", fim_do_mes=date(2026, 10, 31)),
+        fila.Resultado("2026-08", "falha de novo", fim_do_mes=date(2026, 8, 31)),
+        fila.Resultado("2026-07", "falha", fim_do_mes=date(2026, 7, 31)),  # já baixado: continua baixado
     ], HOJE, contar_falhas=False)
-    assert estado == {"2026-11": estado["2026-11"]} and estado["2026-11"]["situacao"] == "baixado"
+    assert set(estado) == {"2026-07", "2026-08", "2026-10", "2026-11"}
+    assert estado["2026-11"]["situacao"] == "baixado" and estado["2026-07"] == {"situacao": "baixado"}
+    assert estado["2026-10"]["situacao"] == "falha" and estado["2026-10"]["tentativas"] == 0
+    assert estado["2026-08"]["tentativas"] == 2 and estado["2026-08"]["motivo"] == "falha de novo"
 
 
 def test_faixas():
@@ -166,6 +189,7 @@ def test_mes_com_falha_volta_na_rodada_seguinte_e_sai_depois_do_limite(cfg, monk
         r.chamadas.clear()
         assert lh.main(args) == 1
         assert r.chamadas[0].split()[1] == "2004-01"
+        assert len(r.chamadas) == (3 if rodada == 1 else 4)  # o pendente não tira a vaga de um novo
         assert _estado()["2004-01"]["tentativas"] == rodada
     r.chamadas.clear()
     assert lh.main(args) == 0
@@ -239,3 +263,90 @@ def test_formato_do_arquivo_da_fila(cfg, monkeypatch):  # noqa: F811
     dados = json.loads((lh.PASTA_HISTORICO / fila.NOME_ESTADO).read_text(encoding="utf-8"))
     assert dados["versao"] == 1
     assert dados["meses"]["2004-01"] | {"em": "x"} == {"situacao": "baixado", "em": "x", "cadernos": 5, "fonte": "s3"}
+
+
+def test_a_rodada_passa_o_prazo_ao_ocr_de_todos_os_meses_do_acervo(cfg, monkeypatch):  # noqa: F811
+    a = AcervoFalso(monkeypatch)
+    ler = lh.acervo_sdoe.fazer_ocr_do_mes
+    prazos = []
+    monkeypatch.setattr(lh.acervo_sdoe, "fazer_ocr_do_mes",
+                        lambda saida, **k: (prazos.append(k.get("prazo")), ler(saida, **k))[1])
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    antes = datetime.now()
+    assert lh.main(["--automatico", "--meses", "2"]) == 0
+    assert len(a.ocr) == 2 and len(prazos) == 2 and prazos[0] == prazos[1]
+    assert antes + fila.DURACAO_DA_RODADA <= prazos[0] <= datetime.now() + fila.DURACAO_DA_RODADA
+
+
+def test_a_rodada_termina_antes_do_limite_do_agendador():
+    # O limite de 11 h de agendar_download_historico.ps1 mata a rodada sem o aviso do fim no GitHub.
+    assert fila.DURACAO_DA_RODADA <= timedelta(hours=10)
+    assert fila.DURACAO_DA_RODADA < fila.TRAVA_VENCIDA
+
+
+def test_sem_suspender_o_pc_fora_do_windows_nao_faz_nada(monkeypatch):
+    monkeypatch.setattr(fila.sys, "platform", "linux")
+    with fila.sem_suspender_o_pc() as pedido:
+        assert pedido is False
+
+
+def test_sem_suspender_o_pc_no_windows_pede_e_desfaz(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    chamadas = []
+    kernel32 = SimpleNamespace(SetThreadExecutionState=lambda estado: chamadas.append(estado) or 1)
+    monkeypatch.setattr(fila.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False)
+    with pytest.raises(RuntimeError):
+        with fila.sem_suspender_o_pc() as pedido:
+            assert pedido is True and chamadas == [0x80000001]
+            raise RuntimeError("a rodada quebrou")
+    assert chamadas == [0x80000001, 0x80000000]  # desfeito também com erro
+
+
+def test_tarefa_do_agendador_acorda_o_pc():
+    from pathlib import Path
+
+    script = (Path(__file__).parents[1] / "ferramentas" / "agendar_download_historico.ps1").read_text(encoding="utf-8-sig")
+    assert "-WakeToRun" in script and "-ExecutionTimeLimit (New-TimeSpan -Hours 11)" in script
+
+
+def test_pendente_vai_primeiro_e_a_rodada_ainda_baixa_os_novos(cfg, monkeypatch, capsys):  # noqa: F811
+    r = Roteiro(monkeypatch, sem_conexao_em={"2004-02"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    args = ["--automatico", "--de", "2004-01", "--ate", "2004-12"]
+    assert lh.main(args) == 1
+    assert [c.split()[1] for c in r.chamadas] == ["2004-01", "2004-02", "2004-03"]
+    saida = capsys.readouterr().out
+    assert "Pendentes de download (vão primeiro na próxima rodada" in saida and "2004-02" in saida
+    assert "Próximos da fila: 2004-04, 2004-05, 2004-06" in saida
+
+    r = Roteiro(monkeypatch)  # a conexão voltou
+    assert lh.main(args) == 0
+    assert [c.split()[1] for c in r.chamadas] == ["2004-02", "2004-04", "2004-05", "2004-06"]
+    assert "pendentes de download primeiro: 2004-02; depois 2004-04, 2004-05, 2004-06" in capsys.readouterr().out
+    assert all(e["situacao"] == "baixado" for e in _estado().values())
+
+
+def test_falha_no_lote_manual_entra_nos_pendentes_do_automatico(cfg, monkeypatch):  # noqa: F811
+    _anotar({f"2004-{n:02}": {"situacao": "baixado"} for n in range(1, 6)})
+    Roteiro(monkeypatch, sem_conexao_em={"2004-08"})
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2004-08", "--ate", "2004-08", "--so-baixar"]) == 1
+    assert _estado()["2004-08"] | {"em": "x", "motivo": "x"} == {"situacao": "falha", "tentativas": 0,
+                                                                 "em": "x", "motivo": "x"}
+    r = Roteiro(monkeypatch)
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert [c.split()[1] for c in r.chamadas] == ["2004-08", "2004-06", "2004-07", "2004-09"]
+
+
+def test_mes_que_nao_comeca_antes_do_prazo_fica_para_a_proxima_rodada(cfg, monkeypatch, capsys):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    consultas = iter([False])  # o 2º mês já encontra o prazo vencido
+    monkeypatch.setattr(lh.acervo_sdoe, "passou_do_prazo", lambda prazo: next(consultas, True))
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
+    assert [c.split()[1] for c in r.chamadas] == ["2004-01", "2004-02"]
+    assert list(_estado()) == ["2004-01", "2004-02"]  # o 2004-03 nem foi tentado: continua novo
+    assert "Não começaram (limite de tempo da rodada): 2004-03" in capsys.readouterr().out

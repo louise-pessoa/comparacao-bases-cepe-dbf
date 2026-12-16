@@ -5,16 +5,20 @@ da automação.
 Em que etapa entra: em volta do `lote_historico --automatico` (etapa 1) e da `rotina_diaria`
 (etapas 1 a 5). Nunca muda o que elas fazem: falha ao notificar vira aviso no log, e a execução segue.
 
-Recebe: o .env (NOTIFICACAO_GITHUB_TOKEN, NOTIFICACAO_GITHUB_REPOSITORIO, NOTIFICACAO_GITHUB_ISSUE e
-NOTIFICACAO_GITHUB_ISSUE_ROTINA; HTTPS_PROXY e SSL_ESTRITO, os mesmos da captura). Devolve:
-comentários numa issue fixa do repositório, uma para cada assunto (DOWNLOAD, ROTINA), e o título
-dela atualizado:
+Recebe: o .env (NOTIFICACAO_GITHUB_TOKEN, NOTIFICACAO_GITHUB_REPOSITORIO, NOTIFICACAO_GITHUB_ISSUE,
+NOTIFICACAO_GITHUB_ISSUE_ROTINA e NOTIFICACAO_GITHUB_ISSUE_MANUAL; HTTPS_PROXY e SSL_ESTRITO, os
+mesmos da captura). Devolve: comentários numa issue fixa do repositório, uma para cada assunto
+(DOWNLOAD, ROTINA, MANUAL), e o título dela atualizado:
   - ao começar: "⏳ Começou ..." com o que a execução vai fazer;
   - ao terminar: "✅ Terminou sem falha" ou "❌ Terminou com falha" (também "❌ Interrompido",
     "❌ Não começou", com o .env recusado, por exemplo, e "❌ A rodada anterior não terminou"),
     com o resumo e os avisos e erros;
   - o título da issue mostra o último estado ("Rotina diária — ✅ ok em 11/12 22:05"), que
-    aparece na lista de issues sem abrir nada.
+    aparece na lista de issues sem abrir nada;
+  - MANUAL (15/12/2026) é diferente: não acompanha uma execução, e sim a lista dos meses que o
+    download automático desistiu de baixar (3 falhas) e que precisam de um --so-baixar à mão
+    (`Notificador.download_manual`). "❌" quando entra mês novo na lista (é o que notifica); com a
+    lista vazia, a issue é fechada (aberta = há o que fazer à mão).
 
 Decisões (11/12/2026):
   - uma issue por assunto, aberta para sempre, em vez de uma por execução: o histórico fica num
@@ -36,9 +40,10 @@ Decisões (11/12/2026):
     com usuário e senha (proxy) perde a senha antes de sair do PC.
 
 Uso (da raiz do repositório):
-    python -m ferramentas.notificacao_github --criar-issue [--rotina]  # cria a issue e mostra o número
-    python -m ferramentas.notificacao_github --testar [--rotina]       # comenta um teste (com ❌) nela
-Sem --rotina, a issue do download automático; com --rotina, a da rotina diária.
+    python -m ferramentas.notificacao_github --criar-issue [--rotina | --manual]  # cria a issue e mostra o número
+    python -m ferramentas.notificacao_github --testar [--rotina | --manual]       # comenta um teste (com ❌) nela
+Sem opção, a issue do download automático; --rotina, a da rotina diária; --manual, a dos meses
+para baixar à mão.
 """
 
 from __future__ import annotations
@@ -127,7 +132,28 @@ gravado na base, o que ficou para o `--conferir` e onde parou. O detalhe fica em
 título muda.
 """ + _RODAPE,
 )
-ASSUNTOS = (DOWNLOAD, ROTINA)
+MANUAL = Assunto(
+    titulo="Download manual pendente", campo="issue_manual", variavel="NOTIFICACAO_GITHUB_ISSUE_MANUAL",
+    opcao=" --manual", nome="o download manual",
+    descricao="""Os meses do histórico que o download automático (`python -m ferramentas.lote_historico \
+--automatico`) desistiu de baixar depois de 3 falhas e que precisam ser baixados à mão, no PC da automação:
+
+```text
+python -m ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-baixar
+```
+
+- ❌ entrou mês novo na lista: o comentário diz quais, o motivo e o comando. O github-actions responde \
+(workflow `aviso-de-falha.yml`), e é a resposta que chega como notificação no celular e no e-mail.
+- ✅ um mês foi baixado à mão: sai da lista. O título mostra quantos e quais ainda faltam.
+- Lista vazia: a issue é fechada. Ela reabre sozinha quando entrar outro mês.
+
+Para desligar, apague `NOTIFICACAO_GITHUB_ISSUE_MANUAL` do `.env`.
+""",
+)
+ASSUNTOS = (DOWNLOAD, ROTINA, MANUAL)
+# Os que rodam pelo Agendador, vigiados pelo vigia_das_notificacoes.py (o MANUAL não tem horário).
+AGENDADOS = (DOWNLOAD, ROTINA)
+TITULO_MAXIMO_DE_MESES = 6
 TITULO = DOWNLOAD.titulo
 
 
@@ -206,8 +232,40 @@ class Notificador:
     def _comentar(self, texto: str) -> None:
         self._chamar("POST", "/comments", {"body": limpar(texto)})
 
-    def _titulo(self, estado: str) -> None:
-        self._chamar("PATCH", "", {"title": f"{self.assunto.titulo} — {estado}", "state": "open"})
+    def _titulo(self, estado: str, aberta: bool = True) -> None:
+        self._chamar("PATCH", "", {"title": f"{self.assunto.titulo} — {estado}",
+                                   "state": "open" if aberta else "closed"})
+
+    def download_manual(self, novos: list[tuple[str, str]], resolvidos: list[str],
+                        pendentes: list[tuple[str, str]]) -> bool:
+        """A issue MANUAL: `novos` (mês, motivo) acabaram de sair da fila automática (comentário com
+        ❌, que notifica); `resolvidos` foram baixados à mão; `pendentes` (mês, motivo) é a lista
+        inteira que ainda falta. O título mostra quantos faltam; sem nenhum, a issue é fechada.
+        Devolve se avisou (ligado e sem erro de rede): só então os novos contam como avisados."""
+        agora = _agora()
+        if novos:
+            linhas = [f"{MARCA_DE_FALHA} 🛠️ **Download manual necessário** — {agora:%d/%m/%Y %H:%M} "
+                      f"({socket.gethostname()})", "",
+                      "O download automático desistiu destes meses depois de várias falhas seguidas:"]
+            linhas += [f"- **{nome}**: {motivo or 'sem motivo anotado'}" for nome, motivo in novos]
+            linhas += ["", "Rode no PC da automação (da raiz do repositório):", "", "```text"]
+            linhas += [f"python -m ferramentas.lote_historico --de {nome} --ate {nome} --so-baixar"
+                       for nome, _ in novos]
+            linhas += ["```", "", "Dando certo, o mês sai desta lista (e conta como baixado na fila do automático)."]
+            if len(pendentes) > len(novos):
+                linhas += ["", f"Todos os que faltam baixar à mão: {', '.join(n for n, _ in pendentes)}."]
+            self._comentar("\n".join(linhas))
+        if resolvidos:
+            resto = (f"Ainda faltam: {', '.join(n for n, _ in pendentes)}." if pendentes
+                     else "Nada mais a baixar à mão.")
+            self._comentar(f"✅ **Baixado à mão**: {', '.join(resolvidos)} — {agora:%d/%m/%Y %H:%M}\n\n{resto}")
+        if pendentes:
+            nomes = [n for n, _ in pendentes]
+            lista = ", ".join(nomes[:TITULO_MAXIMO_DE_MESES]) + (" ..." if len(nomes) > TITULO_MAXIMO_DE_MESES else "")
+            self._titulo(f"❌ {len(nomes)} mês(es) para baixar à mão: {lista} (em {agora:%d/%m %H:%M})")
+        else:
+            self._titulo(f"✅ nada pendente (em {agora:%d/%m %H:%M})", aberta=False)
+        return self.ativo and not self.falhou_ao_notificar
 
     def comecou(self, detalhes: str, rodada_anterior_morta: str = "") -> None:
         """`detalhes`: o que a execução vai fazer (os meses). `rodada_anterior_morta`: a trava de
@@ -262,10 +320,13 @@ def main(argv: list[str] | None = None) -> int:
     acao.add_argument("--criar-issue", action="store_true", help="cria a issue das notificações e mostra o número")
     acao.add_argument("--testar", action="store_true",
                       help="comenta um teste na issue do .env, com a marca de falha: o workflow responde e notifica")
-    parser.add_argument("--rotina", action="store_true",
-                        help="a issue da rotina diária (sem isto, a do download automático do lote histórico)")
+    qual = parser.add_mutually_exclusive_group()
+    qual.add_argument("--rotina", action="store_true",
+                      help="a issue da rotina diária (sem opção, a do download automático do lote histórico)")
+    qual.add_argument("--manual", action="store_true",
+                      help="a issue dos meses que precisam de download manual (3 falhas no automático)")
     args = parser.parse_args(argv)
-    assunto = ROTINA if args.rotina else DOWNLOAD
+    assunto = ROTINA if args.rotina else MANUAL if args.manual else DOWNLOAD
     try:
         cfg = carregar_configuracao()
     except ErroConfiguracao as erro:

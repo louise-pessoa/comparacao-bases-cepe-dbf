@@ -240,9 +240,15 @@ pesquisável e um `.txt` por dia e o `conferencia.csv` (os CNPJs e CACEPEs dos d
 verificador), o resumo mostra os decretos achados e quantos números estão para revisar, e **nada vai para a base, com ou
 sem `--executar`**. Um erro do OCR não para o download nem conta como falha de download: o resumo diz `baixado; OCR
 PENDENTE` e os dias sem OCR são refeitos na rodada seguinte do download automático, ou com `--so-processar` (que, no mês
-do acervo, faz o OCR que falta, sem rede), sem baixar de novo. A página que passa do tempo do OCR (120 s, com as outras
-em paralelo) é lida de novo no fim, sozinha e com até 300 s; se falhar de novo, entra no PDF sem texto e vai para o
-`conferencia.csv` como `PÁGINA` a revisar. Ele para o lote se o acervo não tiver o mês, se o site do acervo falhar, ou
+do acervo, faz o OCR que falta, sem rede), sem baixar de novo. O OCR lê várias páginas ao mesmo tempo
+(`OCR_PROCESSOS` no `.env`; em branco, metade dos processadores lógicos). A página que passa do tempo do OCR (120 s) é
+lida de novo no fim do mês, com até 300 s; se falhar de novo, entra no PDF sem texto e vai para o `conferencia.csv` como
+`PÁGINA` a revisar. Quando mais de uma página de um dia passa do tempo, o PC não está dando conta: dali em diante, o OCR
+lê metade das páginas por vez (decisão de 16/12/2026; antes, centenas de páginas passavam do tempo e eram relidas uma
+por uma, e a rodada de 15/12 levou 9h23). O mês ganha um aviso só, com quantas páginas passaram do tempo e com quantas
+páginas por vez o OCR terminou: se for sempre bem menos que o começo, diminua o `OCR_PROCESSOS`. O dia já baixado por
+completo (anotado em `dias_do_acervo.json`, com todas as páginas na pasta) nem é consultado no acervo, e a conexão que
+cai sem resposta é tentada de novo depois de 15 s, 1 min e 3 min, antes de o mês contar como falha. Ele para o lote se o acervo não tiver o mês, se o site do acervo falhar, ou
 com OCR pendente (por exemplo, sem o Tesseract: o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`, que só desliga o OCR
 da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
 partir desse mês (`--de`). Os meses já
@@ -278,8 +284,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 
 - **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
-  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os 3 meses mais
-  antigos que ainda faltam, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
+  dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os pendentes de
+  download (abaixo) e os 3 meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
   demorado e roda depois do download dos 3 meses), depois o S3 e o site atual. Mês do acervo com OCR pendente conta
   como baixado; a rodada seguinte refaz o OCR dele (até 3 meses pendentes por rodada), sem baixar de novo.
   `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
@@ -288,10 +294,18 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
   download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
   manifesto não baixa o que já veio, então só os dias que faltavam).
-- **Mês com falha** volta na rodada seguinte, na frente da fila. Depois de **3 falhas** sai da fila, para não ocupar as
-  rodadas para sempre, e aparece em todo resumo com o motivo; resolva e baixe à mão com
-  `--de AAAA-MM --ate AAAA-MM --so-baixar`: dando certo, ele sai da lista. A rodada em que **todos** os meses falharam
-  não conta tentativa (é rede, proxy, site fora do ar ou Tesseract faltando, não o mês).
+- **Mês com falha no download** (na rodada automática ou num lote manual, `--so-baixar` ou completo) fica **pendente
+  de download**. A rodada seguinte baixa **primeiro todos os pendentes** e **depois os 3 meses novos** de sempre: o
+  pendente não ocupa a vaga de um mês novo, então uma falha não atrasa o resto do histórico. O resumo e a notificação
+  mostram a lista (`Pendentes de download (vão primeiro na próxima rodada): ...`) e o começo da rodada mostra a ordem
+  (`pendentes de download primeiro: 1999-04; depois 1999-08, 1999-09, 1999-10`).
+- Depois de **3 falhas na rodada automática**, o mês sai da fila, para não gastar toda rodada num mês que o site não
+  tem, e aparece em todo resumo com o motivo; resolva e baixe à mão com `--de AAAA-MM --ate AAAA-MM --so-baixar`:
+  dando certo, ele sai da lista. Não contam tentativa: a rodada em que **todos** os meses falharam (é rede, proxy,
+  site fora do ar ou Tesseract faltando, não o mês) e a falha do lote manual. A falha manual de um mês já `baixado`
+  não o tira de `baixado`.
+- **Limite de tempo:** passadas 9h30, a rodada não começa mais nenhum mês (nem dia de OCR); os que não começaram
+  continuam na fila para a próxima rodada, sem contar como falha.
 - **Duas rodadas ao mesmo tempo:** a segunda não faz nada (sai com código 0) enquanto houver
   `dados\historico\download_automatico.lock`. Trava com mais de 11h30 é de uma rodada que não terminou (computador
   desligado, ou parada pelo limite do agendador) e é desfeita, com aviso no log.
@@ -319,8 +333,14 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
   403 (ver "Problemas de rede").
 - PC desligado no horário: a rodada roda assim que ele ligar e a sessão for aberta (bloqueada serve: o
   `HTTPS_PROXY=auto` depende dela).
+- PC suspenso no horário: a tarefa o acorda (`WakeToRun`), e a rodada não o deixa suspender de novo enquanto roda (a
+  tela pode apagar e a sessão bloquear). Hibernado, só acorda com "Permitir temporizadores de ativação" ligado nas
+  Opções de energia. Tarefa registrada antes de 15/12/2026 não acorda o PC: **rode o script de novo**.
 - Uma execução por vez e no máximo 11 horas: a rodada da noite não começa enquanto a da manhã ainda baixa (os meses do
-  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte.
+  acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte. Para não chegar a
+  esse limite (que mata a rodada sem o aviso do fim no GitHub), depois de **9h30** a rodada não começa nenhum dia novo
+  de OCR: termina, avisa, e os dias que faltaram ficam como OCR pendente, refeitos nas rodadas seguintes sem baixar de
+  novo.
 - Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
   `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
   falha; o detalhe está no `logs\pipeline.log`).
@@ -394,6 +414,7 @@ issue do repositório, uma para cada assunto:
 |---|---|---|---|
 | `Download automático do histórico` | o [download automático](#download-automático-do-histórico---automatico), de manhã e à noite | `NOTIFICACAO_GITHUB_ISSUE` | `--criar-issue` |
 | `Rotina diária` | a [rotina diária](#rotina-diária-agendador-de-tarefas-do-windows), de terça a sábado às 22h | `NOTIFICACAO_GITHUB_ISSUE_ROTINA` | `--criar-issue --rotina` |
+| `Download manual pendente` | o download automático, quando desiste de um mês (3 falhas), e o `--so-baixar` manual que o resolve | `NOTIFICACAO_GITHUB_ISSUE_MANUAL` | `--criar-issue --manual` |
 
 O que aparece em cada uma:
 
@@ -417,9 +438,21 @@ O que aparece em cada uma:
   em andamento` (o download da manhã ou da noite enquanto o anterior ainda baixa) e `⏸ desligada` (a rotina com
   `ROTINA_DIARIA_ATIVA=nao`).
 
+**Download manual pendente:** essa issue não acompanha uma execução; mostra o que precisa ser baixado à mão.
+
+- quando o download automático desiste de um mês (3 falhas), ela recebe `❌ 🛠️ Download manual necessário`, com o mês,
+  o motivo e o comando (`python -m ferramentas.lote_historico --de AAAA-MM --ate AAAA-MM --so-baixar`). Cada mês é
+  avisado **uma vez** (a entrada dele no `download_automatico.json` ganha `avisado`); sem a issue no `.env`, ou com o
+  GitHub fora do ar, o aviso fica para a rodada seguinte;
+- quando o `--so-baixar` (ou o lote completo) baixa à mão um mês da lista: `✅ Baixado à mão`, com o que ainda falta;
+- o **título** mostra quantos e quais faltam (`Download manual pendente — ❌ 2 mês(es) para baixar à mão: 1999-04,
+  2001-07`). Com a lista vazia, a issue é **fechada** (`✅ nada pendente`) e reabre sozinha quando entrar outro mês:
+  aberta quer dizer que há o que fazer à mão;
+- o vigia não confere essa issue (ela não tem horário).
+
 **Notificação no celular e no e-mail:** os comentários saem com o seu token, e o GitHub não notifica ninguém do que a
 própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
-comentário que começa com ❌ nessas duas issues; essa resposta chega como notificação para quem acompanha a issue (quem
+comentário que começa com ❌ nessas issues; essa resposta chega como notificação para quem acompanha a issue (quem
 a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
 `main`.
 
@@ -444,7 +477,7 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
 1. No GitHub: foto do perfil → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained
    tokens** → **Generate new token**. Em *Repository access*, **Only select repositories** e só este repositório; em
    *Permissions*, só **Issues: Read and write** (o *Metadata: Read* vem junto). Com esse token não dá para ler nem
-   mudar o código. O mesmo token serve para as duas issues. Anote a data de validade: o GitHub avisa por e-mail antes
+   mudar o código. O mesmo token serve para todas as issues. Anote a data de validade: o GitHub avisa por e-mail antes
    de vencer; vencido, as notificações param (e os títulos das issues param de mudar).
 2. No `.env`: `NOTIFICACAO_GITHUB_TOKEN=` com o token e `NOTIFICACAO_GITHUB_REPOSITORIO=` com `dono/nome` do
    repositório. O token é um segredo: fica só no `.env`, que não vai para o Git.
@@ -454,6 +487,7 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
    ```powershell
    python -m ferramentas.notificacao_github --criar-issue            # download automático
    python -m ferramentas.notificacao_github --criar-issue --rotina   # rotina diária
+   python -m ferramentas.notificacao_github --criar-issue --manual   # meses para baixar à mão
    ```
 
 4. Teste o caminho todo. O comentário de teste começa com ❌, então o `github-actions` responde e a notificação chega:
@@ -461,6 +495,7 @@ O envio nunca atrapalha a execução: GitHub fora do ar, token vencido ou proxy 
    ```powershell
    python -m ferramentas.notificacao_github --testar
    python -m ferramentas.notificacao_github --testar --rotina
+   python -m ferramentas.notificacao_github --testar --manual
    ```
 
    No celular, o app **GitHub Mobile** com as notificações ligadas; no GitHub, **Settings** → **Notifications** →
@@ -719,10 +754,11 @@ número diferente lido com confiança, `conferir duplicata`; só ruído, "já ex
 `--conferir` sempre mostra as diferenças, em qualquer ano.
 
 **Releitura dos números (em teste):** `OCR_RELEITURA=sim` relê o número que diverge do caderno com confiança alta: o
-recorte do número é lido de novo pelo Tesseract (só algarismos, em mais de uma resolução) e pelo RapidOCR, outro motor
-de OCR (pacote `rapidocr`, instalado pelo `requirements.txt`, com o modelo dentro do pacote: não baixa nada). Só quando
-**todas** as releituras dão o número do caderno a diferença é tida como erro do OCR; senão, nada muda. Padrão: `nao`,
-até a medição:
+recorte do número é lido de novo pelo RapidOCR, outro motor de OCR (pacote `rapidocr`, instalado pelo
+`requirements.txt`, com o modelo dentro do pacote: não baixa nada). Se ele dá o número do caderno, a diferença é tida
+como erro do OCR; senão, nada muda. Até 16/12/2026 o recorte era relido também pelo Tesseract, e só a unanimidade
+contava; a medição de 2020 mostrou que o Tesseract repetia o erro da base (ver o [plano do OCR](plano_ocr.md)).
+Padrão: `nao`, até a medição mostrar, na linha `EFEITO DA RELEITURA`, que nenhum par do controle vira duplicata:
 
 ```powershell
 python -m ferramentas.medir_ocr dados\historico\2020 --releitura      # com a releitura

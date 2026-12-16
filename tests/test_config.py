@@ -33,6 +33,7 @@ def sem_variaveis_do_projeto(monkeypatch):
         "NOTIFICACAO_GITHUB_REPOSITORIO",
         "NOTIFICACAO_GITHUB_ISSUE",
         "NOTIFICACAO_GITHUB_ISSUE_ROTINA",
+        "NOTIFICACAO_GITHUB_ISSUE_MANUAL",
     ):
         monkeypatch.delenv(variavel, raising=False)
 
@@ -287,7 +288,7 @@ def test_sem_variavel_de_ambiente_nao_ha_sinalizacao(tmp_path):
 # ----------------------------------------------------------------------------
 
 _VARIAVEIS_OCR = (
-    "OCR_ATIVO", "TESSERACT_CMD", "OCR_IDIOMA", "OCR_DPI", "OCR_TIMEOUT", "OCR_CONFIANCA_CRITICA",
+    "OCR_ATIVO", "TESSERACT_CMD", "OCR_IDIOMA", "OCR_DPI", "OCR_TIMEOUT", "OCR_PROCESSOS", "OCR_CONFIANCA_CRITICA",
     "PASTA_CACHE_OCR", "OCR_TESSDATA",
 )
 
@@ -301,17 +302,19 @@ def sem_ocr_no_ambiente(monkeypatch):
 def test_ocr_padroes(tmp_path, sem_ocr_no_ambiente):
     cfg = carregar_configuracao(tmp_path / "nao_existe.env")
     assert cfg.ocr.ativo == "auto" and cfg.ocr.idioma == "por" and cfg.ocr.dpi == 300
+    assert cfg.ocr.processos == 0  # automático: metade dos processadores lógicos
     assert cfg.cache_ocr == RAIZ / "dados" / "cache ocr"
 
 
 def test_ocr_le_o_env(tmp_path, sem_ocr_no_ambiente):
     env = tmp_path / ".env"
     env.write_text(
-        "OCR_ATIVO=Não\nOCR_IDIOMA=por+eng\nOCR_DPI=400\nOCR_CONFIANCA_CRITICA=90,5\n",
+        "OCR_ATIVO=Não\nOCR_IDIOMA=por+eng\nOCR_DPI=400\nOCR_CONFIANCA_CRITICA=90,5\nOCR_PROCESSOS=3\n",
         encoding="utf-8",
     )
     cfg = carregar_configuracao(env).ocr
     assert (cfg.ativo, cfg.idioma, cfg.dpi, cfg.confianca_critica) == ("nao", "por+eng", 400, 90.5)
+    assert cfg.processos == 3
 
 
 @pytest.mark.parametrize(
@@ -322,6 +325,8 @@ def test_ocr_le_o_env(tmp_path, sem_ocr_no_ambiente):
         "OCR_DPI=abc",
         "OCR_CONFIANCA_CRITICA=101",
         "OCR_CONFIANCA_CRITICA=nan",
+        "OCR_PROCESSOS=-1",
+        "OCR_PROCESSOS=muitos",
         "OCR_IDIOMA=por --tessdata-dir x",  # nada além do nome do idioma vai para o Tesseract
         "OCR_IDIOMA=../por",
     ],
@@ -405,10 +410,11 @@ def test_notificacao_github_desligada_sem_token(tmp_path):
 def test_notificacao_github_ligada(tmp_path):
     env = tmp_path / ".env"
     env.write_text("NOTIFICACAO_GITHUB_TOKEN=github_pat_segredo\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo-x\n"
-                   "NOTIFICACAO_GITHUB_ISSUE=#52\nNOTIFICACAO_GITHUB_ISSUE_ROTINA=60\n", encoding="utf-8")
+                   "NOTIFICACAO_GITHUB_ISSUE=#52\nNOTIFICACAO_GITHUB_ISSUE_ROTINA=60\n"
+                   "NOTIFICACAO_GITHUB_ISSUE_MANUAL=61\n", encoding="utf-8")
     cfg = carregar_configuracao(env)
     assert (cfg.github.repositorio, cfg.github.issue, cfg.github.token) == ("dona/repo-x", 52, "github_pat_segredo")
-    assert cfg.github.issue_rotina == 60
+    assert cfg.github.issue_rotina == 60 and cfg.github.issue_manual == 61
     assert "segredo" not in repr(cfg)  # o token nunca aparece num log da configuração
 
 
@@ -417,6 +423,7 @@ def test_notificacao_github_sem_issue_ainda(tmp_path):
     env.write_text("NOTIFICACAO_GITHUB_TOKEN=t\nNOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\n", encoding="utf-8")
     assert carregar_configuracao(env).github.issue is None
     assert carregar_configuracao(env).github.issue_rotina is None
+    assert carregar_configuracao(env).github.issue_manual is None
 
 
 def test_configuracao_para_avisar_le_o_token_mesmo_com_o_resto_invalido(tmp_path):
@@ -447,6 +454,7 @@ def test_configuracao_para_avisar_usa_o_padrao_no_que_esta_invalido(tmp_path):
     ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=abc\n", "NOTIFICACAO_GITHUB_ISSUE"),
     ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE=0\n", "--criar-issue"),
     ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE_ROTINA=x\n", "--criar-issue --rotina"),
+    ("NOTIFICACAO_GITHUB_REPOSITORIO=dona/repo\nNOTIFICACAO_GITHUB_ISSUE_MANUAL=x\n", "--criar-issue --manual"),
 ])
 def test_notificacao_github_invalida(tmp_path, linhas, trecho):
     env = tmp_path / ".env"

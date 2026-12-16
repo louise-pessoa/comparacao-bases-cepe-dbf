@@ -13,9 +13,14 @@
 #   - roda só com o usuário com a sessão aberta (pode estar bloqueada): o proxy automático
 #     (HTTPS_PROXY=auto) depende da sessão;
 #   - PC desligado no horário: roda assim que possível (StartWhenAvailable);
+#   - PC suspenso no horário: a tarefa o acorda (WakeToRun), e a rodada não o deixa suspender de
+#     novo enquanto roda (ferramentas/download_automatico.py, sem_suspender_o_pc). Hibernado
+#     também acorda se o Windows permitir "temporizadores de ativação" (Opções de energia);
 #   - uma execução por vez (IgnoreNew) e no máximo 11 horas: os meses do acervo (1999 a 2003)
-#     têm OCR e podem demorar; a trava de uma execução parada pelo limite vence em 11h30
-#     (ferramentas/download_automatico.py), antes da execução seguinte.
+#     têm OCR e podem demorar; a própria rodada para de começar OCR novo em 9h30
+#     (DURACAO_DA_RODADA) e termina avisando no GitHub; a trava de uma execução parada pelo limite
+#     vence em 11h30 (ferramentas/download_automatico.py), antes da execução seguinte.
+#   - mudou este arquivo? Rode-o de novo: a tarefa registrada não muda sozinha.
 
 param(
     [string]$Manha = "07:30",
@@ -45,7 +50,7 @@ $Acao = New-ScheduledTaskAction -Execute $Python -Argument "-m ferramentas.lote_
     -WorkingDirectory $Raiz
 $Gatilhos = @((New-ScheduledTaskTrigger -Daily -At $Manha), (New-ScheduledTaskTrigger -Daily -At $Noite))
 $Configuracao = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 11)
+    -DontStopIfGoingOnBatteries -WakeToRun -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 11)
 $Usuario = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $Principal = New-ScheduledTaskPrincipal -UserId $Usuario -LogonType Interactive -RunLevel Limited
 
