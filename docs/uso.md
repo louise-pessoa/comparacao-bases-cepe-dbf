@@ -757,10 +757,11 @@ número diferente lido com confiança, `conferir duplicata`; só ruído, "já ex
 `--conferir` sempre mostra as diferenças, em qualquer ano.
 
 **Releitura dos números (em teste):** `OCR_RELEITURA=sim` relê o número que diverge do caderno com confiança alta: o
-recorte do número é lido de novo pelo Tesseract (só algarismos, em mais de uma resolução) e pelo RapidOCR, outro motor
-de OCR (pacote `rapidocr`, instalado pelo `requirements.txt`, com o modelo dentro do pacote: não baixa nada). Só quando
-**todas** as releituras dão o número do caderno a diferença é tida como erro do OCR; senão, nada muda. Padrão: `nao`,
-até a medição:
+recorte do número é lido de novo pelo RapidOCR, outro motor de OCR (pacote `rapidocr`, instalado pelo
+`requirements.txt`, com o modelo dentro do pacote: não baixa nada). Se ele dá o número do caderno, a diferença é tida
+como erro do OCR; senão, nada muda. Até 16/12/2026 o recorte era relido também pelo Tesseract, e só a unanimidade
+contava; a medição de 2020 mostrou que o Tesseract repetia o erro da base (ver o [plano do OCR](plano_ocr.md)).
+Padrão: `nao`, até a medição mostrar, na linha `EFEITO DA RELEITURA`, que nenhum par do controle vira duplicata:
 
 ```powershell
 python -m ferramentas.medir_ocr dados\historico\2020 --parte base --releitura      # com a releitura
