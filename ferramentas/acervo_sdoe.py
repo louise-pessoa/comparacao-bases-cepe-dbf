@@ -66,6 +66,7 @@ import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -617,6 +618,7 @@ def fazer_ocr_do_mes(
     registro: logging.Logger = log,
     leitor=None,
     resultado: ResultadoDoMes | None = None,
+    prazo: datetime | None = None,
 ) -> ResultadoDoMes:
     """O OCR dos dias baixados em `saida` (NOME_DOS_DIAS; ou só de `datas`), sem rede: o PDF
     pesquisável, o .txt e a conferência de cada dia e o conferencia.csv da pasta. O OCR de um dia
@@ -624,7 +626,10 @@ def fazer_ocr_do_mes(
     núcleo); a que passa do tempo é lida de novo no fim, sozinha (acervo_ocr.TIMEOUT_DA_NOVA_TENTATIVA),
     e, falhando de novo, entra sem texto e vai para revisar. Outro erro (Tesseract, imagem, disco)
     deixa o dia em `resultado.ocr_pendente` e segue para o seguinte. `leitor`: o OCR (padrão: o
-    Tesseract de `cfg_ocr`). Levanta OSError só com NOME_DOS_DIAS ilegível."""
+    Tesseract de `cfg_ocr`). `prazo`: depois dele, nenhum dia novo começa (o que está sendo lido
+    termina) e os que faltam ficam em `resultado.ocr_pendente`, para a vez seguinte; é o que faz a
+    rodada automática terminar sozinha, antes do limite do Agendador. Levanta OSError só com
+    NOME_DOS_DIAS ilegível."""
     resultado = resultado if resultado is not None else ResultadoDoMes()
     a_fazer: list[_Dia] = []
     for dia in dias_baixados(saida):
@@ -639,6 +644,10 @@ def fazer_ocr_do_mes(
             _registrar(resultado, dia, *feito, registro)
         else:
             a_fazer.append(dia)
+    if a_fazer and passou_do_prazo(prazo):
+        for dia in a_fazer:
+            _pendente(resultado, dia, motivo_do_prazo(prazo), registro)
+        a_fazer = []
     if a_fazer:
         with ExitStack() as pilha:
             if leitor is None:
@@ -654,7 +663,7 @@ def fazer_ocr_do_mes(
                     a_fazer = []
             if a_fazer:
                 registro.info("OCR de %d dia(s) em %s...", len(a_fazer), saida)
-                _ocr_dos_dias(leitor, pilha, saida, a_fazer, resultado, registro)
+                _ocr_dos_dias(leitor, pilha, saida, a_fazer, resultado, registro, prazo)
     if resultado.decretos:
         resultado.conferencia = saida / NOME_DA_CONFERENCIA
         no_csv = acervo_ocr.gravar_csv_do_mes(saida, resultado.conferencia)
@@ -663,20 +672,34 @@ def fazer_ocr_do_mes(
     return resultado
 
 
+def passou_do_prazo(prazo: datetime | None) -> bool:
+    return prazo is not None and datetime.now() >= prazo
+
+
+def motivo_do_prazo(prazo: datetime | None) -> str:
+    return f"a rodada chegou ao limite de tempo ({prazo:%d/%m %H:%M})"
+
+
 def _ocr_dos_dias(leitor, pilha: ExitStack, saida: Path, dias: list[_Dia], resultado: ResultadoDoMes,
-                  registro: logging.Logger) -> None:
+                  registro: logging.Logger, prazo: datetime | None = None) -> None:
     """A fase 1 de um dia roda enquanto o anterior termina (fase 2 e arquivos). Os dias com página
-    que passou do tempo ficam para o fim, quando ela é lida de novo sem nada em paralelo."""
+    que passou do tempo ficam para o fim, quando ela é lida de novo sem nada em paralelo. Passado o
+    `prazo`, nenhum dia novo começa: os que faltam ficam pendentes."""
     executor = pilha.enter_context(ThreadPoolExecutor(os.cpu_count() or 1, "acervo_ocr"))
 
     def comecar(dia: _Dia) -> list[Future]:
         return [executor.submit(leitor.fase_1, p, int(p.stem[1:])) for p in dia.paginas]
 
     adiados: list[tuple[_Dia, list[acervo_ocr.LeituraDaPagina | None], dict[int, BaseException]]] = []
+    ate = len(dias)  # os dias a partir deste ficam para a vez seguinte (prazo)
     try:
         em_andamento = comecar(dias[0])
         for i, dia in enumerate(dias):
-            fase_1, em_andamento = em_andamento, (comecar(dias[i + 1]) if i + 1 < len(dias) else [])
+            if i >= ate:
+                break
+            if i + 1 < ate and passou_do_prazo(prazo):
+                ate = i + 1
+            fase_1, em_andamento = em_andamento, (comecar(dias[i + 1]) if i + 1 < ate else [])
             leituras: list[acervo_ocr.LeituraDaPagina | None] = []
             sem_tempo: dict[int, BaseException] = {}
             try:
@@ -694,7 +717,12 @@ def _ocr_dos_dias(leitor, pilha: ExitStack, saida: Path, dias: list[_Dia], resul
                 _registrar(resultado, dia, *_terminar_dia(leitor, executor, saida, dia, leituras, []), registro)
             except (acervo_ocr.ErroOcrDoAcervo, OSError) as erro:  # OSError: JPEG quebrado, disco
                 _pendente(resultado, dia, str(erro), registro)
+        for dia in dias[ate:]:
+            _pendente(resultado, dia, motivo_do_prazo(prazo), registro)
         for dia, leituras, sem_tempo in adiados:
+            if passou_do_prazo(prazo):
+                _pendente(resultado, dia, motivo_do_prazo(prazo), registro)
+                continue
             try:
                 sem_ocr = []
                 for j in sem_tempo:

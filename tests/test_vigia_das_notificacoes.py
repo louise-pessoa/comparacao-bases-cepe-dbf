@@ -21,8 +21,8 @@ def quando(texto: str) -> datetime:
 
 
 def test_os_titulos_batem_com_a_notificacao():
-    assert [a.titulo for a in AGENDAS] == [a.titulo for a in ng.ASSUNTOS]
-    assert [a.opcao for a in AGENDAS] == [a.opcao for a in ng.ASSUNTOS]
+    assert [a.titulo for a in AGENDAS] == [a.titulo for a in ng.AGENDADOS]
+    assert [a.opcao for a in AGENDAS] == [a.opcao for a in ng.AGENDADOS]
 
 
 def test_os_horarios_batem_com_os_scripts_do_agendador():
@@ -120,7 +120,7 @@ def test_vigiar_comenta_so_na_atrasada():
     resumo = vigia.vigiar("dona/repo", api, AGORA)
     assert [caminho for caminho, _ in api.avisos] == ["/repos/dona/repo/issues/54/comments"]
     texto = api.avisos[0][1]
-    assert texto.startswith(vigia.MARCA + " de o download automático")
+    assert texto.startswith(vigia.MARCA + " do download automático")
     assert "15/12 07:30" in texto and "14/12 12:14" in texto and "agendar_download_historico.ps1" in texto
     assert "--testar`" in texto
     assert resumo == ["#54 Download automático do histórico — ⏳ em andamento desde 14/12 12:14: ATRASADA desde "

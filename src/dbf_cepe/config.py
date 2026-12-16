@@ -75,6 +75,7 @@ class ConfiguracaoGithub:
     token: str = field(repr=False)  # nunca vai para o log nem para a tela
     issue: int | None = None  # download automático; None: ainda não criada (--criar-issue)
     issue_rotina: int | None = None  # rotina diária; None: ainda não criada (--criar-issue --rotina)
+    issue_manual: int | None = None  # meses para baixar à mão; None: ainda não criada (--criar-issue --manual)
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,7 @@ def _ler_github(valores: dict[str, str | None]) -> ConfiguracaoGithub | None:
         repositorio=repositorio, token=token,
         issue=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE", ""),
         issue_rotina=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_ROTINA", " --rotina"),
+        issue_manual=_ler_issue(valores, "NOTIFICACAO_GITHUB_ISSUE_MANUAL", " --manual"),
     )
 
 

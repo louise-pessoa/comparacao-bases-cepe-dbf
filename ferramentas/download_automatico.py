@@ -18,21 +18,41 @@ Decisões e limites:
   - mês só conta como baixado se o download terminou sem falha DEPOIS do fim do mês (um
     `--so-baixar` no meio do mês não fecha o mês); qualquer download sem falha conta, o
     automático ou o manual (`--so-baixar`, ou o lote completo);
-  - mês com falha volta para a frente da fila na rodada seguinte; depois de LIMITE_DE_TENTATIVAS
-    falhas, sai da fila (para não ocupar a rodada para sempre) e aparece em todo resumo, até um
-    download manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa:
-    é rede, proxy, site fora do ar ou Tesseract faltando, não o mês;
+  - mês com falha no download (na rodada automática ou num lote manual) fica PENDENTE DE DOWNLOAD
+    (decisão de 15/12/2026): a rodada seguinte baixa primeiro todos os pendentes e, depois, os
+    MESES_POR_RODADA meses novos de sempre. O pendente não ocupa a vaga de um mês novo: antes,
+    cada falha tirava um mês novo da rodada, e o histórico atrasava a cada falha;
+  - depois de LIMITE_DE_TENTATIVAS falhas na rodada automática, o mês sai da fila (para não
+    gastar toda rodada num mês que o site não tem) e aparece em todo resumo, até um download
+    manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa: é rede,
+    proxy, site fora do ar ou Tesseract faltando, não o mês. A falha do lote manual também não
+    conta tentativa (só põe o mês na lista de pendentes);
+  - o mês que sai da fila é avisado uma vez na issue "Download manual pendente" do GitHub (ver
+    notificacao_github.MANUAL): a entrada dele ganha "avisado", que a falha manual seguinte mantém.
+    Sem aviso (issue não configurada ou rede fora), fica sem "avisado" e é avisado na rodada
+    seguinte;
   - a trava impede duas rodadas automáticas ao mesmo tempo (a da noite com a da manhã ainda
     baixando, possível nos meses do acervo, por causa do OCR). Trava com mais de TRAVA_VENCIDA é
     de uma rodada que morreu (computador desligado no meio, ou parada pelo agendador, que tem
     limite de 11 horas em agendar_download_historico.ps1): é desfeita, com aviso. TRAVA_VENCIDA fica entre esse
-    limite e as 12 horas entre as duas rodadas do dia, para a rodada parada não custar a seguinte.
+    limite e as 12 horas entre as duas rodadas do dia, para a rodada parada não custar a seguinte;
+  - a rodada tem DURACAO_DA_RODADA (decisão de 15/12/2026): depois disso, nenhum dia novo de OCR do
+    acervo começa, e o que faltou fica pendente para a rodada seguinte (sem baixar de novo). Antes,
+    o OCR de 3 meses do acervo (milhares de páginas) passava das 11 horas: o Agendador matava a
+    rodada, que não avisava o fim no GitHub, e o título ficava parado em "⏳". A folga até as 11
+    horas cobre o dia que está sendo lido e as páginas relidas no fim;
+  - enquanto a rodada roda, o Windows não suspende o PC por inatividade (`sem_suspender_o_pc`): a
+    rodada da noite, com o PC suspenso no meio, ficava congelada até alguém mexer nele, e a da manhã
+    era descartada pelo Agendador (uma execução por vez). A tela pode apagar e a sessão bloquear.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -42,11 +62,13 @@ PRIMEIRO_MES = date(1999, 1, 1)
 MESES_POR_RODADA = 3
 LIMITE_DE_TENTATIVAS = 3
 TRAVA_VENCIDA = timedelta(hours=11, minutes=30)
+DURACAO_DA_RODADA = timedelta(hours=9, minutes=30)
 NOME_ESTADO = "download_automatico.json"
 NOME_TRAVA = "download_automatico.lock"
 
 BAIXADO = "baixado"
 FALHA = "falha"
+AVISADO = "avisado"  # na entrada do mês que saiu da fila: quando foi avisado no GitHub
 
 
 class ErroFila(Exception):
@@ -92,13 +114,25 @@ def desistido(entrada: dict[str, Any] | None) -> bool:
     return bool(entrada) and entrada.get("situacao") == FALHA and entrada.get("tentativas", 0) >= LIMITE_DE_TENTATIVAS
 
 
-def pendente(entrada: dict[str, Any] | None) -> bool:
-    return not entrada or (entrada.get("situacao") != BAIXADO and not desistido(entrada))
+def pendente_de_download(entrada: dict[str, Any] | None) -> bool:
+    """Mês que já falhou e ainda volta para a fila (não desistido)."""
+    return bool(entrada) and entrada.get("situacao") == FALHA and not desistido(entrada)
+
+
+def pendentes_de_download(estado: dict[str, dict[str, Any]], nomes: list[str]) -> list[str]:
+    """Todos os meses de `nomes` (em ordem) que falharam antes e ainda voltam: vão primeiro na rodada."""
+    return [nome for nome in nomes if pendente_de_download(estado.get(nome))]
+
+
+def novos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
+    """Os `quantidade` primeiros meses de `nomes` (em ordem) que nunca foram tentados."""
+    return [nome for nome in nomes if not estado.get(nome)][:quantidade]
 
 
 def proximos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
-    """Os `quantidade` primeiros meses de `nomes` (em ordem) que ainda faltam baixar."""
-    return [nome for nome in nomes if pendente(estado.get(nome))][:quantidade]
+    """Os meses da rodada: primeiro os pendentes de download (fora da conta) e depois os
+    `quantidade` meses novos."""
+    return pendentes_de_download(estado, nomes) + novos(estado, nomes, quantidade)
 
 
 @dataclass
@@ -113,19 +147,38 @@ class Resultado:
 def anotar(estado: dict[str, dict[str, Any]], resultados: list[Resultado], hoje: date,
            contar_falhas: bool) -> None:
     """Atualiza `estado` com o download destes meses. Sucesso depois do fim do mês: baixado.
-    Falha: só com `contar_falhas` (a rodada automática), e não quando todos falharam."""
+    Falha: pendente de download (vai primeiro na rodada seguinte). A tentativa só conta com
+    `contar_falhas` (a rodada automática), e não quando todos falharam. A falha do lote manual
+    não desfaz um mês já baixado (o que veio antes continua na pasta)."""
     falhas_contam = contar_falhas and any(not r.problema for r in resultados)
     for r in resultados:
         if not r.problema:
             if r.fim_do_mes is None or hoje > r.fim_do_mes:
                 estado[r.nome] = {"situacao": BAIXADO, "em": _agora(), "cadernos": r.cadernos, "fonte": r.fonte}
             continue
-        if not contar_falhas:
-            continue
         anterior = estado.get(r.nome) or {}
+        if not contar_falhas and anterior.get("situacao") == BAIXADO:
+            continue
         tentativas = anterior.get("tentativas", 0) if anterior.get("situacao") == FALHA else 0
         estado[r.nome] = {"situacao": FALHA, "tentativas": tentativas + (1 if falhas_contam else 0),
                           "em": _agora(), "motivo": r.problema}
+        if anterior.get("situacao") == FALHA and anterior.get(AVISADO):
+            estado[r.nome][AVISADO] = anterior[AVISADO]
+
+
+def para_baixar_a_mao(estado: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """Todos os meses que saíram da fila (falharam demais), em ordem: (mês, motivo)."""
+    return [(nome, entrada.get("motivo", "")) for nome, entrada in sorted(estado.items()) if desistido(entrada)]
+
+
+def sem_aviso(estado: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """Os de `para_baixar_a_mao` que ainda não foram avisados no GitHub."""
+    return [(nome, motivo) for nome, motivo in para_baixar_a_mao(estado) if not estado[nome].get(AVISADO)]
+
+
+def marcar_avisados(estado: dict[str, dict[str, Any]], nomes: list[str]) -> None:
+    for nome in nomes:
+        estado[nome][AVISADO] = _agora()
 
 
 @dataclass
@@ -133,7 +186,8 @@ class Progresso:
     total: int
     baixados: list[str] = field(default_factory=list)
     desistidos: list[tuple[str, str]] = field(default_factory=list)  # (mês, motivo)
-    faltam: list[str] = field(default_factory=list)
+    faltam: list[str] = field(default_factory=list)  # também os pendentes de download
+    pendentes: list[str] = field(default_factory=list)  # os de `faltam` que já falharam
 
 
 def progresso(estado: dict[str, dict[str, Any]], nomes: list[str]) -> Progresso:
@@ -146,6 +200,8 @@ def progresso(estado: dict[str, dict[str, Any]], nomes: list[str]) -> Progresso:
             p.desistidos.append((nome, entrada.get("motivo", "") if entrada else ""))
         else:
             p.faltam.append(nome)
+            if pendente_de_download(entrada):
+                p.pendentes.append(nome)
     return p
 
 
@@ -202,3 +258,31 @@ class Trava:
     def __exit__(self, *_: object) -> None:
         if self.minha:
             self.arquivo.unlink(missing_ok=True)
+
+
+# SetThreadExecutionState (kernel32): ES_CONTINUOUS mantém o pedido até ser desfeito;
+# ES_SYSTEM_REQUIRED impede a suspensão por inatividade (não liga a tela).
+_ES_CONTINUOUS = 0x80000000
+_ES_SYSTEM_REQUIRED = 0x00000001
+
+
+@contextmanager
+def sem_suspender_o_pc() -> Iterator[bool]:
+    """Durante o bloco, o Windows não suspende o PC por inatividade (devolve se conseguiu pedir).
+    Fora do Windows não faz nada. O pedido vale para a thread que o fez e acaba com o processo:
+    a rodada que morre não deixa o PC acordado para sempre."""
+    pedido = False
+    if sys.platform == "win32":
+        import ctypes
+
+        try:
+            pedido = bool(ctypes.windll.kernel32.SetThreadExecutionState(_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED))
+        except (AttributeError, OSError):
+            pedido = False
+    try:
+        yield pedido
+    finally:
+        if pedido:
+            import ctypes
+
+            ctypes.windll.kernel32.SetThreadExecutionState(_ES_CONTINUOUS)

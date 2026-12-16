@@ -113,10 +113,10 @@ def atraso(agenda: Agenda, titulo: str, criada_em: datetime, agora: datetime) ->
 
 def texto_do_aviso(agenda: Agenda, sinal: datetime, previsto: datetime) -> str:
     return (
-        f"{MARCA} de {agenda.nome}: a execução de {previsto:%d/%m %H:%M} ({agenda.quando}) não deu sinal. "
+        f"{MARCA} d{agenda.nome}: a execução de {previsto:%d/%m %H:%M} ({agenda.quando}) não deu sinal. "
         f"Último sinal no título: {sinal:%d/%m %H:%M}.\n\n"
         "Possíveis causas, da mais comum para a menos:\n"
-        "- o PC da automação desligado, hibernando ou sem rede;\n"
+        "- o PC da automação desligado, suspenso, hibernando ou sem rede;\n"
         f"- a tarefa do Agendador desativada ou apagada (registre de novo com `powershell -ExecutionPolicy Bypass "
         f"-File ferramentas\\{agenda.script}`);\n"
         "- o token do `.env` vencido ou sem permissão (teste com `python -m ferramentas.notificacao_github "
