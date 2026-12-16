@@ -1,5 +1,6 @@
 """Releitura dos números que divergem (OCR_RELEITURA; decisão de 11/12/2026): o recorte do
-número é lido de novo (Tesseract em variantes e RapidOCR) e decide por unanimidade.
+número é lido de novo pelo RapidOCR (só ele desde 16/12/2026) e, se der o número do caderno, a
+diferença é explicada.
 
 Os testes sem marca usam um releitor simulado; os marcados `ocr`, o Tesseract instalado e o
 RapidOCR do requirements.txt."""
@@ -48,15 +49,21 @@ class ReleitorFalso:
         return self.leituras
 
 
-def test_julgar_releituras_por_unanimidade():
+def test_julgar_releituras():
+    # Uma releitura só (a do RapidOCR), a regra desde 16/12/2026.
+    assert julgar_releituras(["48.565,"], "48565", "48585") == CONFERE
+    assert julgar_releituras(["48.585"], "48565", "48585") == CONFIRMA_A_BASE
+    assert julgar_releituras(["48.555"], "48565", "48585") == DIVERGENTE
+    assert julgar_releituras([""], "48565", "48585") == DIVERGENTE  # releitura vazia não decide
+    # Com mais de uma releitura, vale a unanimidade.
     assert julgar_releituras(["48.565", "48565", "48.565,"], "48565", "48585") == CONFERE
     assert julgar_releituras(["48.585", "48585"], "48565", "48585") == CONFIRMA_A_BASE
     assert julgar_releituras(["48.565", "48585"], "48565", "48585") == DIVERGENTE
     assert julgar_releituras(["48.565", ""], "48565", "48585") == DIVERGENTE  # releitura vazia não vota
 
 
-def test_releitura_unanime_com_o_caderno_explica_o_numero():
-    releitor = ReleitorFalso("48.565", "48565", "48.565", "48.565,")
+def test_releitura_com_o_numero_do_caderno_explica_o_numero():
+    releitor = ReleitorFalso("48.565,")
     resultado = comparar_com_ocr(CADERNO, ocr(CADERNO.replace("48.565", "48.585")), releitor=releitor)
     assert resultado.sem_diferenca_de_verdade and resultado.relidos_conferem == 1
     assert releitor.pedidos == [(ORIGEM,)]
@@ -64,25 +71,25 @@ def test_releitura_unanime_com_o_caderno_explica_o_numero():
 
 def test_releitura_que_confirma_a_base_continua_numero_lido_com_confianca():
     resultado = comparar_com_ocr(
-        CADERNO, ocr(CADERNO.replace("12 anos", "15 anos")), releitor=ReleitorFalso("15", "15", "15", "15")
+        CADERNO, ocr(CADERNO.replace("12 anos", "15 anos")), releitor=ReleitorFalso("15")
     )
     assert [d.motivo for d in resultado.nao_explicadas] == [NUMERO_COM_CONFIANCA]
     assert resultado.relidos_confirmam_a_base == 1
     assert decidir_em_periodo_ruim(resultado) == CONFERIR
 
 
-def test_releituras_que_discordam_nao_decidem_nada():
+def test_releitura_com_um_terceiro_numero_nao_decide_nada():
     resultado = comparar_com_ocr(
-        CADERNO, ocr(CADERNO.replace("48.565", "48.585")), releitor=ReleitorFalso("48.565", "48.585", "48.565")
+        CADERNO, ocr(CADERNO.replace("48.565", "48.585")), releitor=ReleitorFalso("48.555")
     )
     assert [d.motivo for d in resultado.nao_explicadas] == [NUMERO_RELEITURA_DIVERGENTE]
     assert resultado.relidos_divergentes == 1
-    # Releituras que discordam não rebaixam o número: no período ruim, continua indo para conferir
+    # A releitura que discorda não rebaixa o número: no período ruim, continua indo para conferir
     # (um decreto diferente não passa como "não comparado").
     assert decidir_em_periodo_ruim(resultado) == CONFERIR
-    # A diferença mostra o que cada releitura leu, e o resultado guarda o número relido.
-    assert str(resultado.nao_explicadas[0]).endswith("(releituras: 48.565 / 48.585 / 48.565)")
-    assert resultado.relidos == (("48.565", "48.585", ("48.565", "48.585", "48.565")),)
+    # A diferença mostra o que a releitura leu, e o resultado guarda o número relido.
+    assert str(resultado.nao_explicadas[0]).endswith("(releituras: 48.555)")
+    assert resultado.relidos == (("48.565", "48.585", ("48.555",)),)
 
 
 def test_sem_releitor_ou_sem_origem_nada_muda():
@@ -137,12 +144,38 @@ def test_comparar_por_ocr_usa_a_releitura_so_com_ocr_releitura(tmp_path, monkeyp
 
     pdf = criar_pdf_imagem(tmp_path / "Decreto 48565.pdf")
     texto_base = (CADERNO.replace("48.565", "48.585") + " ") * 3
-    releitor = ReleitorFalso("48.565", "48.565", "48.565", "48.565")
+    releitor = ReleitorFalso("48.565")
     monkeypatch.setattr(comparacao, "_releitor", lambda leitor: releitor)
     sem = comparacao.comparar_por_ocr(CADERNO * 3, pdf, LeitorFalso(texto_base, releitura=False))
     assert not sem.identico and releitor.pedidos == []
     com = comparacao.comparar_por_ocr(CADERNO * 3, pdf, LeitorFalso(texto_base, releitura=True))
     assert releitor.pedidos and com.identico and "conferem com o caderno" in com.detalhe
+
+
+class MotorFalso:
+    """No lugar do RapidOCR: guarda o tamanho de cada recorte e devolve um texto fixo."""
+
+    def __init__(self, texto: str):
+        self.texto = texto
+        self.recortes: list[tuple[int, int]] = []
+
+    def reconhecer(self, imagem):
+        self.recortes.append(imagem.size)
+        return self.texto, 99.0
+
+
+def test_releitor_le_o_recorte_so_com_o_rapidocr(tmp_path):
+    from conftest import criar_pdf_imagem
+
+    pdf = criar_pdf_imagem(tmp_path / "base.pdf")
+    motor = MotorFalso("48.565")
+    releitor = Releitor(motor)
+    origem = Origem(str(pdf), 1, (300, 600, 150, 30), 300)
+    assert releitor([origem]) == ("48.565",)
+    assert releitor([origem]) == ("48.565",) and len(motor.recortes) == 1  # o mesmo recorte não é relido
+    largura, _ = motor.recortes[0]
+    assert largura == pytest.approx((150 + 2 * 7.5) * 400 / 300, abs=2)  # a 400 dpi, com a margem
+    assert releitor([Origem(str(tmp_path / "nao.pdf"), 1, (0, 0, 10, 30), 300)]) is None  # PDF que não abre
 
 
 # ----------------------------------------------------------------------------
@@ -154,8 +187,8 @@ def test_comparar_por_ocr_usa_a_releitura_so_com_ocr_releitura(tmp_path, monkeyp
 @pytest.mark.skipif(shutil.which("tesseract") is None, reason="Tesseract não instalado")
 def test_releitura_real_corrige_o_numero_lido_errado(tmp_path):
     """O OCR da página leu um número; simula que ele o leu errado (troca o texto e mantém a
-    caixa). A releitura do recorte, com os dois motores, dá o número certo: confere com o
-    caderno. E um caderno com outro número continua diferente."""
+    caixa). A releitura do recorte pelo RapidOCR dá o número certo: confere com o caderno.
+    E um caderno com outro número continua diferente."""
     from dbf_cepe.leitura.rapido import MotorRapido
 
     pdf = criar_pdf_imagem_de(AMOSTRAS / "Decreto 60929.pdf", tmp_path / "Decreto 60929.pdf", dpi=300)
@@ -167,7 +200,7 @@ def test_releitura_real_corrige_o_numero_lido_errado(tmp_path):
     alvo = next(i for i, p in enumerate(palavras) if p[0].rstrip(",.") == "60.929")
     errado = list(palavras)
     errado[alvo] = ("60.920", 96.0, palavras[alvo][2])
-    releitor = Releitor(leitor, MotorRapido())
+    releitor = Releitor(MotorRapido())
     assert comparar_com_ocr(texto, errado).nao_explicadas  # sem releitura: número diferente
     corrigido = comparar_com_ocr(texto, errado, releitor=releitor)
     assert corrigido.relidos_conferem >= 1, corrigido

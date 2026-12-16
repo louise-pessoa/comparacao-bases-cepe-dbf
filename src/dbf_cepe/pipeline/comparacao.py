@@ -180,11 +180,11 @@ def leitor_ocr(cfg: Configuracao) -> LeitorOcr | None:
 
 @lru_cache(maxsize=4)
 def _releitor(leitor: LeitorOcr):
-    """O releitor dos números (OCR_RELEITURA), um por leitor: Tesseract do leitor e RapidOCR."""
+    """O releitor dos números (OCR_RELEITURA), um por leitor: o RapidOCR relê o recorte."""
     from dbf_cepe.leitura.rapido import MotorRapido
     from dbf_cepe.leitura.releitura import Releitor
 
-    return Releitor(leitor, MotorRapido())
+    return Releitor(MotorRapido())
 
 
 def palavras_com_origem(pdf: Path, lidas, dpi: int) -> list[tuple]:
