@@ -23,12 +23,11 @@ Decisões e limites:
   - `OCR_TESSDATA`: pasta de idiomas fora da instalação do Tesseract (sem administrador).
     Vai para o Tesseract pela variável TESSDATA_PREFIX, só durante a chamada; o SHA-256 dos
     .traineddata usados entra na chave do cache (outro modelo, outra leitura);
-  - tratamento da imagem antes do OCR (`AjustesOcr.pre_processamento`, OCR_PRE_PROCESSAMENTO):
-    "nenhum"; "binarizar" (estica o contraste e deixa a página em preto e branco pelo limiar de
-    Otsu, que separa o texto do fundo amarelado ou manchado das digitalizações); "limpar" (o
-    mesmo, depois de um filtro de mediana que tira os pontinhos soltos). Para as digitalizações
-    ruins da base de 2018 a 2020, em que o OCR troca algarismos com confiança alta (calibração de
-    23/11/2026). Entra na chave do cache;
+  - a página inteira vai para o OCR sem tratamento. `tratar_imagem(..., "binarizar")` (estica o
+    contraste e deixa a imagem em preto e branco pelo limiar de Otsu) só é usada nos recortes
+    relidos (leitura/releitura.py e ferramentas/acervo_ocr.py). Na página inteira, a opção
+    OCR_PRE_PROCESSAMENTO não ajudou nas digitalizações reais de 2020 (`binarizar` piorou; medição
+    de 24 a 27/11/2026, docs/plano_ocr.md) e saiu em 14/12/2026;
   - o modo de segmentação padrão é o 3 (automático, sem detecção de orientação): o 1
     precisaria também do osd.traineddata, e as páginas do Diário não vêm giradas.
 """
@@ -47,7 +46,7 @@ from pathlib import Path
 import pymupdf
 
 from dbf_cepe.arquivos import trocar
-from dbf_cepe.config import DPI_MAXIMO, DPI_MINIMO, OCR_NAO, OCR_SIM, PRE_PROCESSAMENTOS, ConfiguracaoOcr
+from dbf_cepe.config import DPI_MAXIMO, DPI_MINIMO, OCR_NAO, OCR_SIM, ConfiguracaoOcr
 
 # Versão do formato do cache: mudar invalida o cache antigo (outra chave).
 VERSAO_DO_CACHE = 1
@@ -66,15 +65,12 @@ class AjustesOcr:
     dpi: int = 300
     psm: int = 3
     timeout: int = 120
-    pre_processamento: str = "nenhum"
 
     def __post_init__(self) -> None:
         if not DPI_MINIMO <= self.dpi <= DPI_MAXIMO:
             raise ValueError(f"dpi fora do limite ({DPI_MINIMO} a {DPI_MAXIMO}): {self.dpi}")
         if self.psm not in range(0, 14):
             raise ValueError(f"psm inválido: {self.psm}")
-        if self.pre_processamento not in PRE_PROCESSAMENTOS:
-            raise ValueError(f"pré-processamento inválido: {self.pre_processamento}")
 
     @property
     def opcoes(self) -> str:
@@ -217,25 +213,25 @@ def limiar_de_otsu(histograma: list[int]) -> int:
     return limiar
 
 
-def tratar_imagem(imagem, pre_processamento: str):
-    """A imagem em tons de cinza tratada para o OCR (ver o início do módulo)."""
-    from PIL import ImageFilter, ImageOps
+def tratar_imagem(imagem, tratamento: str):
+    """A imagem em tons de cinza tratada para o OCR: "nenhum" (a mesma imagem) ou "binarizar"
+    (ver o início do módulo)."""
+    from PIL import ImageOps
 
-    if pre_processamento == "nenhum":
+    if tratamento == "nenhum":
         return imagem
-    if pre_processamento == "limpar":
-        imagem = imagem.filter(ImageFilter.MedianFilter(3))
+    if tratamento != "binarizar":
+        raise ValueError(f"tratamento da imagem inválido: {tratamento}")
     imagem = ImageOps.autocontrast(imagem, cutoff=1)
     limiar = limiar_de_otsu(imagem.histogram())
     return imagem.point(lambda tom: 255 if tom > limiar else 0)
 
 
-def _imagem(pagina: pymupdf.Page, dpi: int, pre_processamento: str = "nenhum"):
+def _imagem(pagina: pymupdf.Page, dpi: int):
     from PIL import Image
 
     pixmap = pagina.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
-    imagem = Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
-    return tratar_imagem(imagem, pre_processamento)
+    return Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
 
 
 def montar_texto(dados: dict[str, list]) -> tuple[str, tuple[Palavra, ...]]:
@@ -277,7 +273,7 @@ def ler_pagina(pagina: pymupdf.Page, ajustes: AjustesOcr, executavel: Path, vers
     tempo."""
     pytesseract = _pytesseract(executavel)
     try:
-        imagem = _imagem(pagina, ajustes.dpi, ajustes.pre_processamento)
+        imagem = _imagem(pagina, ajustes.dpi)
         dados = pytesseract.image_to_data(
             imagem, lang=ajustes.idioma, config=ajustes.opcoes, timeout=ajustes.timeout,
             output_type=pytesseract.Output.DICT,
@@ -356,11 +352,8 @@ class LeitorOcr:
             for idioma in cfg.idioma.split("+")
         }
 
-    def ajustes(self, psm: int = 3, dpi: int | None = None, pre_processamento: str | None = None) -> AjustesOcr:
-        return AjustesOcr(
-            idioma=self.cfg.idioma, dpi=dpi or self.cfg.dpi, psm=psm, timeout=self.cfg.timeout,
-            pre_processamento=pre_processamento or self.cfg.pre_processamento,
-        )
+    def ajustes(self, psm: int = 3, dpi: int | None = None) -> AjustesOcr:
+        return AjustesOcr(idioma=self.cfg.idioma, dpi=dpi or self.cfg.dpi, psm=psm, timeout=self.cfg.timeout)
 
     def _hash(self, caminho: Path) -> str:
         info = caminho.stat()
@@ -375,7 +368,9 @@ class LeitorOcr:
         ajustes = ajustes or self.ajustes()
         chave = {
             "formato": VERSAO_DO_CACHE, "pdf": self._hash(caminho), "pagina": numero_pagina,
-            "ajustes": asdict(ajustes) | {"timeout": None}, "tesseract": self.versao,
+            # "pre_processamento" fica fixo na chave para o cache gravado antes de a opção sair
+            # (14/12/2026) continuar valendo: sem ele, todas as páginas seriam lidas de novo.
+            "ajustes": asdict(ajustes) | {"timeout": None, "pre_processamento": "nenhum"}, "tesseract": self.versao,
             "modelos": self.modelos,
         }
         if self.cache is not None and (guardado := self.cache.obter(chave)) is not None:

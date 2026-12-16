@@ -704,8 +704,9 @@ O significado de cada coluna e as regras de escopo estão em [`funcionamento.md`
 
 ## OCR (Tesseract): instalação e verificação
 
-Em implementação, na branch `claude/plano-ocr-tesseract` ([`plano_ocr.md`](plano_ocr.md)). Por enquanto o OCR só é usado
-pelo `--verificar-ocr` e pelo levantamento das páginas digitalizadas; o pipeline ainda não lê nada por OCR.
+O OCR lê o PDF da base em imagem ou com texto ilegível, para compará-lo com o decreto do caderno (fase 5 do
+[plano do OCR](plano_ocr.md); regras em [`funcionamento.md`](funcionamento.md)). As páginas digitalizadas dos cadernos
+ainda não são lidas (fase 3, a fazer).
 
 1. Instale o Tesseract 5 para Windows (instalador da UB Mannheim, o indicado na documentação do Tesseract) e marque o
    idioma **Portuguese** na instalação. Se ele já estiver instalado, basta conferir o passo 3.
@@ -747,10 +748,6 @@ SHA-256 do arquivo usado; ele também vai para a chave do cache do OCR, então t
 **Modelo mais preciso:** o `por.traineddata` do repositório `tesseract-ocr/tessdata_best` (mesmo comando acima, trocando
 `tessdata` por `tessdata_best` no endereço e na pasta) foi o que mais ajudou nas digitalizações ruins: `OCR_TESSDATA=dados/tessdata_best`.
 
-**Tratamento da imagem:** `OCR_PRE_PROCESSAMENTO=binarizar` (preto e branco) ou `limpar` (tira pontinhos soltos e
-binariza). Ajudou em imagens degradadas de teste, mas não nas digitalizações reais de 2020 (`binarizar` piorou); o
-padrão é `nenhum`.
-
 **Período de digitalização ruim:** `OCR_PERIODO_RUIM=2018-2020` (padrão; faixas separadas por vírgula, ou `nenhum`).
 Nesses anos da publicação o OCR erra algarismos com confiança alta e não decide sozinho: sem diferença, duplicata; com
 número diferente lido com confiança, `conferir duplicata`; só ruído, "já existe; não comparado" (como sem OCR). O
@@ -764,8 +761,8 @@ contava; a medição de 2020 mostrou que o Tesseract repetia o erro da base (ver
 Padrão: `nao`, até a medição mostrar, na linha `EFEITO DA RELEITURA`, que nenhum par do controle vira duplicata:
 
 ```powershell
-python -m ferramentas.medir_ocr dados\historico\2020 --parte base --releitura      # com a releitura
-python -m ferramentas.medir_ocr dados\historico\2020 --parte base --motor rapidocr  # a página lida pelo RapidOCR
+python -m ferramentas.medir_ocr dados\historico\2020 --releitura      # com a releitura
+python -m ferramentas.medir_ocr dados\historico\2020 --motor rapidocr  # a página lida pelo RapidOCR
 ```
 
 O `--verificar-ocr` mostra se o RapidOCR está instalado e lê a página de teste com ele.
@@ -778,7 +775,6 @@ garantia extra, o endereço pode ser bloqueado no firewall.
 ## Ferramentas (fora do pipeline)
 
 ```bash
-python -m ferramentas.localizar_exemplos            # acha erratas, republicações e formatos de edital/portaria
 python -m ferramentas.regressao_separador main      # a separação dos decretos mudou em relação ao commit main?
 python -m ferramentas.regressao_separador main --detalhes  # e o que mudou, decreto a decreto
 python -m ferramentas.regressao_separador main --especie Edital  # o mesmo para os editais
@@ -788,16 +784,11 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # 
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
 python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
 python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
-python -m ferramentas.levantar_digitalizadas dados/historico [--base PASTA] [--ocr]  # onde o OCR vai atuar
-python -m ferramentas.medir_ocr dados/historico/2010 dados/historico/2020 --json calibracao.json  # limiares do OCR
+python -m ferramentas.medir_ocr dados/historico/2020 --json medicao.json  # como a comparação com a base por OCR decide
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
 python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Poder Executivo do dia e faz o OCR
 ```
 
-- `localizar_exemplos` só lê `dados/cadernos`. Copia cada página achada, uma por PDF, para `dados/exemplos` (sem
-  sobrescrever) e grava um `relatorio.txt`. Use `--sem-paginas` para só o relatório e `--cabecalhos
-  EDITAL,PORTARIA,RESOLUÇÃO` para escolher as espécies. Os critérios são aproximados de propósito: é melhor olhar uma
-  página a mais do que perder um exemplo.
 - `regressao_separador` extrai um commit antigo e compara, caderno a caderno, os decretos separados. Sai com código 1 se
   algum diferir.
 - `medir_criterio` só lê. Procura PDFs nas pastas (e subpastas) dadas, aplica o critério de aprovação da leitura em
@@ -807,30 +798,15 @@ python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Pod
   `fecho repetido`, `sem abertura`, `outro cabeçalho`, `expediente`, `DBF sem tipo`), com alguns exemplos. `--json
   ARQUIVO` grava tudo; `--exemplos N` muda quantos exemplos aparecem por ano. Sai com código 1 se algum caderno não
   puder ser lido. Critério e motivos: [`funcionamento.md`](funcionamento.md#cadernos-antigos-ano-limite).
-- `levantar_digitalizadas` só lê (fase 0 do [plano do OCR](plano_ocr.md)). Mostra, por ano do caderno, quantos cadernos
-  e páginas há, quantos cadernos têm página digitalizada ou com texto ilegível, e alguns exemplos com os números das
-  páginas. Com `--base PASTA`, classifica também os PDFs da base da DBF (texto, imagem, texto ilegível, corrompido) e
-  lista os que estão em imagem. Com `--ocr`, lê as páginas sem texto com o Tesseract do `.env` e conta os cabeçalhos
-  `DECRETO Nº` achados nelas e, página a página, quantas palavras o OCR leu, o começo do texto, se cita anexo ou
-  decreto e a que decreto do caderno a página pode pertencer (o que a cobre, ou o que termina até 3 páginas antes: a
-  página pode ser o anexo dele). O resultado fica no cache do OCR, então a segunda rodada é rápida. Só com `--base`
-  (sem pastas), não lê cadernos. `--json ARQUIVO`
-  grava tudo; `--exemplos N` muda quantos exemplos aparecem. Sai com código 1 se algum PDF não puder ser lido.
-- `medir_ocr` só lê e não baixa nada (fase 2 do [plano do OCR](plano_ocr.md)). Usa o Tesseract e a base do `.env` (ou
-  `--base`). **Parte A** (`--parte paginas`): sorteia, sempre as mesmas, `--paginas-por-ano N` páginas com texto dos
-  cadernos (padrão 20), lê cada uma por OCR e compara com o texto do PDF, sem depender da ordem das colunas: acerto de
-  palavras e de números por ano e o erro por faixa de confiança, com a sugestão de `OCR_CONFIANCA_CRITICA` e
-  `OCR_CONFIANCA_MEDIA`. `--dpi 300,400` compara resoluções. **Parte B** (`--parte base`): para cada decreto da DBF
-  dos cadernos cujo arquivo na base é imagem ou tem texto ilegível, lê a base por OCR e compara com o texto do
-  caderno em duas medidas: similaridade (o texto todo) e cobertura (quanto do decreto do caderno está na base,
-  ignorando o que sobra nela, como o cabeçalho da página e pedaços dos atos vizinhos nos recortes de 2010). Como
-  controle, compara cada decreto com a base de outro número. Para cada medida, sugere um limiar (o par de números
-  diferentes mais parecido + 5%). A medida que decide é a terceira, **diferenças não explicadas pelo OCR**
-  (`pipeline/comparacao_ocr.py`): mostra quantas há no mesmo número e no controle, a regra "duplicata só com 0" e
-  quantos pares ficariam como duplicata, e lista os pares de mesmo número com alguma diferença não explicada, para
-  conferir à mão se é OCR ou texto diferente. `--max-pares N` para antes; sem `--parte`, faz as duas. O OCR fica no cache, então
-  rodar de novo é rápido. Leva alguns segundos por página lida. Não apague os cadernos de 2010 e 2020 antes de rodar:
-  são o material da calibração.
+- `medir_ocr` só lê e não baixa nada. Usa o Tesseract e a base do `.env` (ou `--base`). Para cada decreto da DBF dos
+  cadernos cujo arquivo na base é imagem ou tem texto ilegível, lê a base por OCR e conta as **diferenças não
+  explicadas pelo OCR** (`pipeline/comparacao_ocr.py`, a regra da comparação: duplicata só com 0). Como controle,
+  compara cada decreto com a base de outro número: mostra quantas diferenças há no mesmo número e no controle, avisa se
+  algum par do controle ficaria como duplicata, mostra a regra do período ruim nos dois grupos e lista os pares de
+  mesmo número com alguma diferença, para conferir à mão se é OCR ou texto diferente. `--releitura` e `--motor
+  rapidocr`: ver "Releitura dos números" acima. `--max-pares N` para antes; `--json ARQUIVO` grava tudo. O OCR fica no
+  cache, então rodar de novo é rápido. Leva alguns segundos por página lida. Não apague os cadernos de 2010 e 2020
+  antes de rodar: são o material da medição.
 - `acervo_sdoe` (experimental, decisão de 10/12/2026; o `lote_historico` o chama sozinho nos meses antes de 2004, com
   OCR e em `dados\historico`) baixa do acervo digitalizado da CEPE (`acervo.sdoe.com.br`) as
   páginas de um caderno (padrão: Poder Executivo; `--caderno` muda) dos meses sem PDF no site (até 2003). Sem `--dia`,

@@ -293,7 +293,7 @@ def test_tessdata_com_so_o_portugues(tmp_path):
 
 
 # ----------------------------------------------------------------------------
-# Tratamento da imagem antes do OCR (OCR_PRE_PROCESSAMENTO)
+# Tratamento da imagem (binarizar: só nos recortes relidos)
 # ----------------------------------------------------------------------------
 
 
@@ -311,20 +311,21 @@ def test_tratar_imagem_deixa_so_preto_e_branco():
     imagem = Image.new("L", (40, 20), 190)  # fundo cinza-claro
     for x in range(5, 35):
         imagem.putpixel((x, 10), 60)  # um traço escuro
-    imagem.putpixel((2, 2), 120)  # um pontinho solto
     assert ocr.tratar_imagem(imagem, "nenhum") is imagem
     binaria = ocr.tratar_imagem(imagem, "binarizar")
     assert {tom for tom, n in enumerate(binaria.histogram()) if n} == {0, 255} and binaria.getpixel((20, 10)) == 0 and binaria.getpixel((30, 3)) == 255
-    limpa = ocr.tratar_imagem(imagem, "limpar")
-    assert limpa.getpixel((2, 2)) == 255  # a mediana tirou o pontinho
-
-
-def test_pre_processamento_entra_nos_ajustes_e_no_cache(falso, tmp_path):
-    pdf = criar_pdf_texto(tmp_path / "a.pdf", "qualquer")
-    leitor = ocr.criar_leitor(ConfiguracaoOcr(tesseract_cmd=falso.executavel, pre_processamento="limpar"), tmp_path / "c")
-    assert leitor.ajustes().pre_processamento == "limpar"
-    leitor.ler(pdf, 1)
-    leitor.ler(pdf, 1, leitor.ajustes(pre_processamento="nenhum"))
-    assert falso.chamadas == 2  # outro tratamento, outra leitura
     with pytest.raises(ValueError):
-        ocr.AjustesOcr(pre_processamento="inventado")
+        ocr.tratar_imagem(imagem, "limpar")  # saiu com o OCR_PRE_PROCESSAMENTO (14/12/2026)
+
+
+def test_chave_do_cache_continua_a_de_antes_do_pre_processamento_sair(falso, tmp_path):
+    """Sem o "pre_processamento": "nenhum" na chave, todo o cache gravado antes de 14/12/2026
+    deixaria de valer e as páginas seriam lidas de novo."""
+    import json
+
+    pdf = criar_pdf_texto(tmp_path / "a.pdf", "qualquer")
+    leitor = ocr.criar_leitor(ConfiguracaoOcr(tesseract_cmd=falso.executavel), tmp_path / "c")
+    leitor.ler(pdf, 1)
+    (arquivo,) = (tmp_path / "c").glob("*.json")
+    ajustes = json.loads(arquivo.read_text(encoding="utf-8"))["chave"]["ajustes"]
+    assert ajustes == {"idioma": "por", "dpi": 300, "psm": 3, "timeout": None, "pre_processamento": "nenhum"}

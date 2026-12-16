@@ -29,8 +29,6 @@ OCR_AUTO, OCR_SIM, OCR_NAO = "auto", "sim", "nao"
 # Limites contra PDF defeituoso ou malicioso: a imagem de uma página a 600 dpi já tem
 # dezenas de milhões de pixels.
 DPI_MINIMO, DPI_MAXIMO = 150, 600
-# Tratamento da imagem antes do OCR (OCR_PRE_PROCESSAMENTO; ver leitura/ocr.py).
-PRE_PROCESSAMENTOS = ("nenhum", "binarizar", "limpar")
 # Idioma do Tesseract: só nomes de arquivo .traineddata ("por", "por+eng"). Vai para
 # a linha de comando do Tesseract, então nada além disso é aceito.
 _IDIOMA_DO_TESSERACT = re.compile(r"^[a-z_]{3,20}(?:\+[a-z_]{3,20}){0,3}$")
@@ -45,18 +43,13 @@ class ConfiguracaoOcr:
     # Pasta com os .traineddata (OCR_TESSDATA). None: a do próprio Tesseract. Serve para quem
     # não pode gravar na pasta do Tesseract (Program Files exige administrador).
     tessdata: Path | None = None
-    # Tratamento da imagem antes do OCR: "nenhum", "binarizar" ou "limpar" (ver leitura/ocr.py).
-    pre_processamento: str = "nenhum"
     idioma: str = "por"
     dpi: int = 300
     timeout: int = 120  # segundos por página
     # Páginas do acervo digitalizado lidas ao mesmo tempo (OCR_PROCESSOS). 0: metade dos
     # processadores lógicos (ferramentas/acervo_sdoe.py, processos_do_ocr).
     processos: int = 0
-    confianca_media: float = 95.0
     confianca_critica: float = 90.0
-    similaridade_duplicata: float = 0.95
-    gravar_na_base: bool = False  # piloto: só vira True depois de conferido à mão
     # Anos (da publicação) com digitalização ruim na base: ali vale a regra do período ruim
     # (comparacao_ocr.decidir_em_periodo_ruim). Decisão de 26/11/2026, medida em 2020.
     periodo_ruim: tuple[tuple[int, int], ...] = ((2018, 2020),)
@@ -298,15 +291,6 @@ def _ler_numero(variavel: str, valor: str, padrao: float, minimo: float, maximo:
     return numero
 
 
-def _ler_pre_processamento(valor: str) -> str:
-    texto = valor.strip().casefold() or "nenhum"
-    if texto not in PRE_PROCESSAMENTOS:
-        raise ErroConfiguracao(
-            f"OCR_PRE_PROCESSAMENTO={valor!r} é inválido. Use {', '.join(PRE_PROCESSAMENTOS)}."
-        )
-    return texto
-
-
 def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
     def valor(variavel: str) -> str:
         return (valores.get(variavel) or "").strip()
@@ -329,13 +313,7 @@ def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
         dpi=int(_ler_numero("OCR_DPI", valor("OCR_DPI"), 300, DPI_MINIMO, DPI_MAXIMO)),
         timeout=int(_ler_numero("OCR_TIMEOUT", valor("OCR_TIMEOUT"), 120, 10, 3600)),
         processos=int(_ler_numero("OCR_PROCESSOS", valor("OCR_PROCESSOS"), 0, 0, 64)),
-        confianca_media=_ler_numero("OCR_CONFIANCA_MEDIA", valor("OCR_CONFIANCA_MEDIA"), 95, 0, 100),
         confianca_critica=_ler_numero("OCR_CONFIANCA_CRITICA", valor("OCR_CONFIANCA_CRITICA"), 90, 0, 100),
-        similaridade_duplicata=_ler_numero(
-            "OCR_SIMILARIDADE_DUPLICATA", valor("OCR_SIMILARIDADE_DUPLICATA"), 0.95, 0.5, 1
-        ),
-        gravar_na_base=_ler_booleano("OCR_GRAVAR_NA_BASE", valor("OCR_GRAVAR_NA_BASE"), False),
-        pre_processamento=_ler_pre_processamento(valor("OCR_PRE_PROCESSAMENTO")),
         periodo_ruim=_ler_periodo_ruim(valores.get("OCR_PERIODO_RUIM")),
         releitura=_ler_booleano("OCR_RELEITURA", valor("OCR_RELEITURA"), False),
     )

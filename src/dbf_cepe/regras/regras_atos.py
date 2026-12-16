@@ -418,8 +418,6 @@ ORGAOS_PORTARIA_SEFAZ = frozenset({"SF"})
 # Errata: linha que começa com "ERRATA" ou "Errata" (não tem número próprio; a
 # chave é o ato referido).
 ERRATA_LINHA = re.compile(r"(?m)^[ \t]*(?:ERRATA|Errata)\b")
-# Retificação é outro mecanismo (não é errata); fica separada para não misturar.
-RETIFICACAO_LINHA = re.compile(r"(?m)^[ \t]*(?:AVISO DE )?RETIFICA[ÇC][ÃA]O\b")
 
 # Marcador de republicação. "republicado no DOE" dentro de texto normativo
 # ("o Decreto nº 56.378, republicado no DOE de 06/06/2024") e a "Revolução
