@@ -930,6 +930,14 @@ def saida_da_rodada(limite: int = 40) -> list[str]:
     return linhas
 
 
+def avisos_sem_os_resumos(avisos: list[str], nomes: list[str]) -> list[str]:
+    """Os avisos sem os resumos dos meses `nomes` ("1999-06: acervo digitalizado, ... | FALHA NO
+    DOWNLOAD"): a notificação já traz o resumo final de cada mês, e o do fim do download dele
+    (anterior ao OCR, com outra contagem de dias) só confundia."""
+    prefixos = tuple(f"{nome}: " for nome in nomes)
+    return [a for a in avisos if not _sem_o_mes(a).startswith(prefixos)]
+
+
 def _baixar_todos(cfg: Configuracao, todos: list[Mes]) -> None:
     """Baixa todos os meses antes de processar qualquer um: um problema no processamento (ou no
     download de um mês) não impede o download dos outros."""
@@ -1020,7 +1028,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             if todos or anteriores:
                 meses_da_rodada = [resumo_do_download(m) for m in todos] + [
                     f"OCR pendente de rodada anterior: {resumo_do_download(m)}" for m in anteriores]
-                avisos = [a for a in saida_da_rodada() if _sem_o_mes(a) not in meses_da_rodada]
+                avisos = avisos_sem_os_resumos([a for a in saida_da_rodada() if _sem_o_mes(a) not in meses_da_rodada],
+                                               [m.nome for m in todos + anteriores])
                 notificador.terminou(
                     not any(m.problema_no_download for m in todos),
                     meses_da_rodada

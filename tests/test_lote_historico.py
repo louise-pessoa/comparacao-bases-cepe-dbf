@@ -695,3 +695,16 @@ def test_main_mes_com_problema_nao_anota(cfg, monkeypatch):
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--de", "2020-03", "--ate", "2020-04", "--executar"]) == 1
     assert lh.ler_proximo_mes() is None
+
+
+def test_notificacao_nao_repete_o_resumo_do_fim_do_download_do_mes():
+    # Rodada de 16/12/2026: "1999-06 | 1999-06: acervo digitalizado, 4 dia(s), ..." vinha nos avisos, com
+    # outra contagem de dias que a do resumo final do mesmo mês.
+    avisos = [
+        "1999-06 | 1999-06: acervo digitalizado, 4 dia(s), 68 página(s) (0 baixada(s) agora), OCR depois do "
+        "download dos meses | FALHA NO DOWNLOAD: acervo digitalizado: o acervo não respondeu",
+        "1999-06 | 1999/06/01: a página 1 ficou sem OCR (passou do tempo duas vezes)",
+        "Havia uma trava de mais de 11:30:00, de uma rodada que não terminou; foi desfeita.",
+        "1999-09 | 1999-09: acervo digitalizado, 2 dia(s) | ok",  # de um mês fora da rodada: fica
+    ]
+    assert lh.avisos_sem_os_resumos(avisos, ["1999-06", "1999-07"]) == avisos[1:]

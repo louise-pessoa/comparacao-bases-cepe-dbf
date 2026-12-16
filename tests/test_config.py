@@ -288,7 +288,7 @@ def test_sem_variavel_de_ambiente_nao_ha_sinalizacao(tmp_path):
 # ----------------------------------------------------------------------------
 
 _VARIAVEIS_OCR = (
-    "OCR_ATIVO", "TESSERACT_CMD", "OCR_IDIOMA", "OCR_DPI", "OCR_TIMEOUT", "OCR_CONFIANCA_MEDIA",
+    "OCR_ATIVO", "TESSERACT_CMD", "OCR_IDIOMA", "OCR_DPI", "OCR_TIMEOUT", "OCR_PROCESSOS", "OCR_CONFIANCA_MEDIA",
     "OCR_CONFIANCA_CRITICA", "OCR_SIMILARIDADE_DUPLICATA", "OCR_GRAVAR_NA_BASE", "PASTA_CACHE_OCR", "OCR_TESSDATA",
 )
 
@@ -302,6 +302,7 @@ def sem_ocr_no_ambiente(monkeypatch):
 def test_ocr_padroes(tmp_path, sem_ocr_no_ambiente):
     cfg = carregar_configuracao(tmp_path / "nao_existe.env")
     assert cfg.ocr.ativo == "auto" and cfg.ocr.idioma == "por" and cfg.ocr.dpi == 300
+    assert cfg.ocr.processos == 0  # automático: metade dos processadores lógicos
     assert cfg.ocr.gravar_na_base is False  # piloto: desligado até ser conferido
     assert cfg.cache_ocr == RAIZ / "dados" / "cache ocr"
 
@@ -310,12 +311,12 @@ def test_ocr_le_o_env(tmp_path, sem_ocr_no_ambiente):
     env = tmp_path / ".env"
     env.write_text(
         "OCR_ATIVO=Não\nOCR_IDIOMA=por+eng\nOCR_DPI=400\nOCR_CONFIANCA_MEDIA=90,5\n"
-        "OCR_SIMILARIDADE_DUPLICATA=0.97\nOCR_GRAVAR_NA_BASE=sim\n",
+        "OCR_SIMILARIDADE_DUPLICATA=0.97\nOCR_GRAVAR_NA_BASE=sim\nOCR_PROCESSOS=3\n",
         encoding="utf-8",
     )
     cfg = carregar_configuracao(env).ocr
     assert (cfg.ativo, cfg.idioma, cfg.dpi, cfg.confianca_media) == ("nao", "por+eng", 400, 90.5)
-    assert cfg.similaridade_duplicata == 0.97 and cfg.gravar_na_base is True
+    assert cfg.similaridade_duplicata == 0.97 and cfg.gravar_na_base is True and cfg.processos == 3
 
 
 @pytest.mark.parametrize(
@@ -325,6 +326,8 @@ def test_ocr_le_o_env(tmp_path, sem_ocr_no_ambiente):
         "OCR_DPI=1200",
         "OCR_DPI=abc",
         "OCR_CONFIANCA_MEDIA=101",
+        "OCR_PROCESSOS=-1",
+        "OCR_PROCESSOS=muitos",
         "OCR_SIMILARIDADE_DUPLICATA=nan",
         "OCR_IDIOMA=por --tessdata-dir x",  # nada além do nome do idioma vai para o Tesseract
         "OCR_IDIOMA=../por",

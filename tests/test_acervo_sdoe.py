@@ -532,3 +532,205 @@ def test_sem_prazo_le_todos_os_dias(tmp_path):
     baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
     resultado = fazer_ocr_do_mes(tmp_path, leitor=LeitorFalso(), prazo=None)
     assert not resultado.ocr_pendente and len(resultado.decretos) == 2
+
+
+# ----------------------------------------------------------------------------
+# Correções da rodada de 16/12/2026 (issue do download automático)
+# ----------------------------------------------------------------------------
+
+
+def _conexao_caida(pedido, timeout):
+    import http.client
+    import urllib.error
+
+    raise urllib.error.URLError(http.client.RemoteDisconnected("Remote end closed connection without response"))
+
+
+class _Resposta:
+    status = 200
+
+    def __init__(self, corpo: bytes) -> None:
+        self.corpo = corpo
+
+    def read(self, limite):
+        return self.corpo
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def test_conexao_que_cai_e_pedida_de_novo(monkeypatch):
+    import acervo_sdoe
+
+    pausas: list[float] = []
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", pausas.append)
+    acervo, respostas = Acervo(pausa=0), [_conexao_caida, _conexao_caida]
+
+    def abrir(pedido, timeout):
+        if respostas:
+            return respostas.pop()(pedido, timeout)
+        return _Resposta(ARVORE.encode())
+
+    monkeypatch.setattr(acervo._opener, "open", abrir)
+    assert acervo.dias("1999-06") == [4, 5, 30]
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE[:2])
+
+
+def test_conexao_que_nunca_volta_vira_erro_de_rede_depois_das_tentativas(monkeypatch, tmp_path):
+    import acervo_sdoe
+
+    pausas: list[float] = []
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", pausas.append)
+    acervo = Acervo(pausa=0)
+    monkeypatch.setattr(acervo._opener, "open", _conexao_caida)
+    with pytest.raises(acervo_sdoe.ErroDeRede, match=r"não respondeu em 4 tentativas .*Remote end closed"):
+        acervo.dias("1999-06")
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE)
+    # Na página, as tentativas não se multiplicam: a do download da página não repete o erro de rede.
+    pausas.clear()
+    with pytest.raises(acervo_sdoe.ErroDeRede, match="página 1969"):
+        acervo.baixar_pagina("1999-06", 30, 1969, tmp_path / "p1969.jpg")
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE)
+
+
+def test_erro_que_nao_e_de_conexao_nao_e_pedido_de_novo(monkeypatch):
+    import ssl
+    import urllib.error
+
+    import acervo_sdoe
+
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", lambda s: pytest.fail("não devia esperar"))
+    acervo = Acervo(pausa=0)
+
+    def certificado_recusado(pedido, timeout):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed"))
+
+    monkeypatch.setattr(acervo._opener, "open", certificado_recusado)
+    with pytest.raises(urllib.error.URLError):
+        acervo.dias("1999-06")
+
+
+class AcervoQueCai(AcervoDoMes):
+    """Depois do primeiro download do mês, qualquer consulta de dia ou caderno cai."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.consultas = 0
+        self.caido = False
+
+    def dias(self, mes):
+        self.consultas += 1
+        return super().dias(mes)
+
+    def cadernos(self, mes, dia):
+        if self.caido:
+            raise ErroAcervo("o acervo não respondeu em 4 tentativas (Remote end closed connection)")
+        return super().cadernos(mes, dia)
+
+
+def test_dia_ja_baixado_nao_e_consultado_de_novo(tmp_path):
+    import json
+
+    acervo = AcervoQueCai()
+    baixar_mes(acervo, "1999-11", tmp_path)
+    assert {d["pasta"] for d in json.loads((tmp_path / NOME_DOS_DIAS).read_text("utf-8"))["dias"]} == {29, 30}
+    acervo.caido, acervo.baixadas = True, []
+    # 1999-06 e 1999-07 em 16/12/2026: tudo já baixado, e a conexão caiu na consulta dos cadernos.
+    resultado = baixar_mes(acervo, "1999-11", tmp_path)
+    assert (resultado.dias, resultado.paginas, resultado.baixadas) == (["1999/11/29", "1999/11/30"], 6, 0)
+    assert acervo.baixadas == []
+    # Faltando uma página, o dia é consultado (e aqui a conexão cai).
+    (tmp_path / "19991130_PoderExecutivo" / "p1970.jpg").unlink()
+    with pytest.raises(ErroAcervo, match="não respondeu"):
+        baixar_mes(acervo, "1999-11", tmp_path)
+
+
+def test_dia_anotado_antes_da_pasta_no_json_tambem_e_pulado(tmp_path):
+    import json
+
+    acervo = AcervoQueCai()
+    baixar_mes(acervo, "1999-11", tmp_path)
+    arquivo = tmp_path / NOME_DOS_DIAS
+    dados = json.loads(arquivo.read_text("utf-8"))
+    for dia in dados["dias"]:
+        del dia["pasta"]  # como as anotações de antes de 16/12/2026
+    arquivo.write_text(json.dumps(dados), encoding="utf-8")
+    acervo.caido = True
+    assert baixar_mes(acervo, "1999-11", tmp_path).dias == ["1999/11/29", "1999/11/30"]
+
+
+def test_processos_do_ocr(monkeypatch):
+    import acervo_sdoe
+
+    monkeypatch.setattr(acervo_sdoe.os, "cpu_count", lambda: 8)
+    assert acervo_sdoe.processos_do_ocr() == 4 and acervo_sdoe.processos_do_ocr(3) == 3
+    monkeypatch.setattr(acervo_sdoe.os, "cpu_count", lambda: 1)
+    assert acervo_sdoe.processos_do_ocr() == 1
+    monkeypatch.setattr(acervo_sdoe.os, "cpu_count", lambda: None)
+    assert acervo_sdoe.processos_do_ocr() == 1
+
+
+class LeitorQueContaOsParalelos(LeitorQueEsgota):
+    """Guarda quantas fases 1 rodam ao mesmo tempo (cada uma espera um pouco)."""
+
+    def __init__(self, esgotar=None) -> None:
+        import threading
+
+        super().__init__(esgotar)
+        self._trava = threading.Lock()
+        self.agora = 0
+        self.picos: list[tuple[int, int]] = []  # (página, quantas rodavam com ela)
+
+    def fase_1(self, caminho, pagina, timeout=120):
+        import time
+
+        with self._trava:
+            self.agora += 1
+            self.picos.append((pagina, self.agora))
+        try:
+            time.sleep(0.02)
+            return super().fase_1(caminho, pagina, timeout)
+        finally:
+            with self._trava:
+                self.agora -= 1
+
+
+def test_paginas_que_passam_do_tempo_reduzem_o_ocr_e_sao_relidas_em_paralelo(tmp_path):
+    from dbf_cepe.config import ConfiguracaoOcr
+
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    # O dia 29 inteiro passa do tempo na primeira vez (o PC não dá conta de 4 por vez).
+    leitor = LeitorQueContaOsParalelos(esgotar={1900: 1, 1901: 1, 1902: 1})
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=leitor, cfg_ocr=ConfiguracaoOcr(processos=4))
+    assert not resultado.ocr_pendente and sorted(resultado.decretos) == ["1999/11/29", "1999/11/30"]
+    # Um aviso só, para o mês (antes, uma linha por dia).
+    assert resultado.avisos == ["3 página(s) de 1 dia(s) passaram do tempo do OCR e foram lidas de novo no fim; "
+                                "o OCR terminou com 2 de 4 página(s) por vez (OCR_PROCESSOS no .env)"]
+    relidas = [p for p, limite in leitor.limites if limite == 300]
+    assert sorted(relidas) == [1900, 1901, 1902]
+    # A releitura respeita o limite reduzido (2 por vez); a primeira leitura, o de 4.
+    assert max(n for p, n in leitor.picos[-3:]) <= 2
+    assert max(n for _, n in leitor.picos) <= 4
+
+
+def test_uma_pagina_so_que_passa_do_tempo_nao_reduz_o_ocr(tmp_path):
+    from dbf_cepe.config import ConfiguracaoOcr
+
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    resultado = fazer_ocr_do_mes(tmp_path, leitor=LeitorQueEsgota(esgotar={1901: 1}), cfg_ocr=ConfiguracaoOcr(processos=4))
+    assert resultado.avisos == ["1 página(s) de 1 dia(s) passaram do tempo do OCR e foram lidas de novo no fim; "
+                                "o OCR terminou com 4 de 4 página(s) por vez (OCR_PROCESSOS no .env)"]
+
+
+def test_vagas_do_ocr_so_diminuem_ate_um():
+    from acervo_sdoe import _Vagas
+
+    vagas = _Vagas(5)
+    assert vagas.reduzir() and vagas.maximo == 2
+    assert vagas.reduzir() and vagas.maximo == 1
+    assert not vagas.reduzir() and vagas.maximo == 1
+    with vagas.vaga():
+        pass

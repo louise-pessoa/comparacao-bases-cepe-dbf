@@ -61,7 +61,8 @@ VARIANTES: tuple[tuple[int, str, int], ...] = (
 )
 TIMEOUT_POR_CHAMADA = 120
 # A página que passa de TIMEOUT_POR_CHAMADA (no teste de 14/12/2026, a 994 de 1999-04, com as outras
-# lidas em paralelo) é lida de novo no fim do mês, sozinha, com este limite. Falhando de novo, ela
+# lidas em paralelo) é lida de novo no fim do mês com este limite (em paralelo, no limite de páginas
+# por vez que o OCR tiver no fim: ferramentas/acervo_sdoe.py, _ocr_dos_dias). Falhando de novo, ela
 # entra no PDF sem texto e vai para o conferencia.csv como página a revisar.
 TIMEOUT_DA_NOVA_TENTATIVA = 300
 # Mudou o que a conferência grava? Suba a versão: o dia é refeito em vez de reaproveitado.

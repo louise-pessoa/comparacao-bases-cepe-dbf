@@ -50,6 +50,9 @@ class ConfiguracaoOcr:
     idioma: str = "por"
     dpi: int = 300
     timeout: int = 120  # segundos por página
+    # Páginas do acervo digitalizado lidas ao mesmo tempo (OCR_PROCESSOS). 0: metade dos
+    # processadores lógicos (ferramentas/acervo_sdoe.py, processos_do_ocr).
+    processos: int = 0
     confianca_media: float = 95.0
     confianca_critica: float = 90.0
     similaridade_duplicata: float = 0.95
@@ -325,6 +328,7 @@ def _ler_ocr(valores: dict[str, str | None]) -> ConfiguracaoOcr:
         idioma=idioma,
         dpi=int(_ler_numero("OCR_DPI", valor("OCR_DPI"), 300, DPI_MINIMO, DPI_MAXIMO)),
         timeout=int(_ler_numero("OCR_TIMEOUT", valor("OCR_TIMEOUT"), 120, 10, 3600)),
+        processos=int(_ler_numero("OCR_PROCESSOS", valor("OCR_PROCESSOS"), 0, 0, 64)),
         confianca_media=_ler_numero("OCR_CONFIANCA_MEDIA", valor("OCR_CONFIANCA_MEDIA"), 95, 0, 100),
         confianca_critica=_ler_numero("OCR_CONFIANCA_CRITICA", valor("OCR_CONFIANCA_CRITICA"), 90, 0, 100),
         similaridade_duplicata=_ler_numero(

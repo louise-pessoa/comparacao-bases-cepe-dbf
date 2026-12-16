@@ -240,9 +240,15 @@ pesquisável e um `.txt` por dia e o `conferencia.csv` (os CNPJs e CACEPEs dos d
 verificador), o resumo mostra os decretos achados e quantos números estão para revisar, e **nada vai para a base, com ou
 sem `--executar`**. Um erro do OCR não para o download nem conta como falha de download: o resumo diz `baixado; OCR
 PENDENTE` e os dias sem OCR são refeitos na rodada seguinte do download automático, ou com `--so-processar` (que, no mês
-do acervo, faz o OCR que falta, sem rede), sem baixar de novo. A página que passa do tempo do OCR (120 s, com as outras
-em paralelo) é lida de novo no fim, sozinha e com até 300 s; se falhar de novo, entra no PDF sem texto e vai para o
-`conferencia.csv` como `PÁGINA` a revisar. Ele para o lote se o acervo não tiver o mês, se o site do acervo falhar, ou
+do acervo, faz o OCR que falta, sem rede), sem baixar de novo. O OCR lê várias páginas ao mesmo tempo
+(`OCR_PROCESSOS` no `.env`; em branco, metade dos processadores lógicos). A página que passa do tempo do OCR (120 s) é
+lida de novo no fim do mês, com até 300 s; se falhar de novo, entra no PDF sem texto e vai para o `conferencia.csv` como
+`PÁGINA` a revisar. Quando mais de uma página de um dia passa do tempo, o PC não está dando conta: dali em diante, o OCR
+lê metade das páginas por vez (decisão de 16/12/2026; antes, centenas de páginas passavam do tempo e eram relidas uma
+por uma, e a rodada de 15/12 levou 9h23). O mês ganha um aviso só, com quantas páginas passaram do tempo e com quantas
+páginas por vez o OCR terminou: se for sempre bem menos que o começo, diminua o `OCR_PROCESSOS`. O dia já baixado por
+completo (anotado em `dias_do_acervo.json`, com todas as páginas na pasta) nem é consultado no acervo, e a conexão que
+cai sem resposta é tentada de novo depois de 15 s, 1 min e 3 min, antes de o mês contar como falha. Ele para o lote se o acervo não tiver o mês, se o site do acervo falhar, ou
 com OCR pendente (por exemplo, sem o Tesseract: o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`, que só desliga o OCR
 da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
 partir desse mês (`--de`). Os meses já
