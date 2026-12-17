@@ -350,3 +350,46 @@ def test_mes_que_nao_comeca_antes_do_prazo_fica_para_a_proxima_rodada(cfg, monke
     assert [c.split()[1] for c in r.chamadas] == ["2004-01", "2004-02"]
     assert list(_estado()) == ["2004-01", "2004-02"]  # o 2004-03 nem foi tentado: continua novo
     assert "Não começaram (limite de tempo da rodada): 2004-03" in capsys.readouterr().out
+
+
+# ---- acervo fora do ar ou recusando os pedidos (rodadas de 16 e 17/12/2026: 503 o dia todo) ----
+
+
+class _Notificador:
+    github = None  # sem GitHub: o aviso de download manual fica desligado
+
+    def __init__(self) -> None:
+        self.fim: tuple[bool, list[str]] | None = None
+
+    def comecou(self, *_, **__) -> None:
+        pass
+
+    def nada_a_fazer(self, *_, **__) -> None:
+        pass
+
+    def terminou(self, ok, linhas, **_) -> None:
+        self.fim = (ok, linhas)
+
+
+@pytest.mark.parametrize("erro, motivo", [
+    (lambda: lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503 (em 4 tentativas)"),
+     "o acervo fora do ar"),
+    (lambda: lh.acervo_sdoe.PossivelBloqueio("o acervo recusou o pedido (HTTP 429)"),
+     "possível bloqueio do servidor"),
+])
+def test_acervo_fora_do_ar_para_a_rodada_sem_contar_falha(cfg, monkeypatch, caplog, erro, motivo):  # noqa: F811
+    _anotar({"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}})
+    a = AcervoFalso(monkeypatch, erro=erro())
+    notificador = _Notificador()
+    assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
+    # Só o primeiro mês (o pendente) foi tentado: os outros dariam o mesmo.
+    assert a.chamadas == ["acervo 1999-04 em dados/historico/1999/1999-04"]
+    # A fila não muda: o pendente não ganha tentativa, e os novos não viram pendentes.
+    assert _estado() == {"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}}
+    saida = caplog.text
+    assert f"{motivo[0].upper()}{motivo[1:]} em 1999-04: os meses seguintes (1999-01, 1999-02, 1999-03) " \
+           "não foram baixados; ficam para a próxima rodada." in saida
+    assert "Os meses com falha vão primeiro" not in saida
+    ok, linhas = notificador.fim
+    assert not ok
+    assert sum("Pendentes de download" in linha for linha in linhas) == 1

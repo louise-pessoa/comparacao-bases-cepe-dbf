@@ -82,7 +82,9 @@ def test_rodada_com_falha_comeca_com_a_marca_que_o_workflow_procura(github, monk
     assert lh.main(["--automatico", "--de", "2004-01"]) == 1
     fim = github.comentarios[-1]
     assert fim.startswith(ng.MARCA_DE_FALHA + " **Terminou com falha**")
-    assert "2004-02: 5 caderno(s) | FALHA NO DOWNLOAD" in fim and "Avisos e erros:" in fim
+    assert "2004-02: 5 caderno(s) | FALHA NO DOWNLOAD" in fim
+    # A lista de pendentes vem uma vez só: os avisos não repetem as linhas do resumo (16 e 17/12/2026).
+    assert fim.count("Pendentes de download") == 1 and "Os meses com falha vão primeiro" not in fim
     assert "❌ FALHA em" in github.titulos[-1]
 
 
