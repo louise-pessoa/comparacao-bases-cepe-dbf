@@ -764,7 +764,8 @@ recorte do número é lido de novo pelo RapidOCR, outro motor de OCR (pacote `ra
 `requirements.txt`, com o modelo dentro do pacote: não baixa nada). Se ele dá o número do caderno, a diferença é tida
 como erro do OCR; senão, nada muda. Até 16/12/2026 o recorte era relido também pelo Tesseract, e só a unanimidade
 contava; a medição de 2020 mostrou que o Tesseract repetia o erro da base (ver o [plano do OCR](plano_ocr.md)).
-Padrão: `nao`, até a medição mostrar, na linha `EFEITO DA RELEITURA`, que nenhum par do controle vira duplicata:
+Padrão: `nao`. Medida em 2020 em 17/12/2026 (nenhum par do controle virou duplicata; duplicatas no mesmo número de 14
+para 20): pode ser ligada. Para medir de novo, veja a linha `EFEITO DA RELEITURA`:
 
 ```powershell
 python -m ferramentas.medir_ocr dados\historico\2020 --releitura      # com a releitura

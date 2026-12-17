@@ -13,7 +13,7 @@ decide a duplicata, os limites de confiança, as variáveis do `.env`), valem as
 | 2 — calibração | pronta e rodada (19 e 23/11/2026): confiança 90/95; duplicata só com 0 diferenças não explicadas |
 | 5 — base em imagem | implementada (23/11/2026) e testada na máquina da DBF (03/12/2026) |
 | Melhoria do OCR (24 a 27/11/2026) | `tessdata_best` recomendado; `OCR_PRE_PROCESSAMENTO` (não ajudou nas digitalizações reais; saiu em 14/12/2026); regra do período ruim (`OCR_PERIODO_RUIM`, 2018-2020) |
-| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); medições em 2020 (14 e 16/12/2026): a unanimidade quase nunca se forma, o RapidOCR acerta 43 de 46; desde 16/12/2026 só o RapidOCR relê, falta medir o efeito |
+| Releitura dos números (11/12/2026) | implementada, desligada (`OCR_RELEITURA=nao`); medições em 2020 (14 e 16/12/2026): a unanimidade quase nunca se forma, o RapidOCR acerta 43 de 46; desde 16/12/2026 só o RapidOCR relê; efeito medido em 17/12/2026: nenhum par do controle vira duplicata, liberada para ligar |
 | 3 — OCR das páginas dos cadernos | a fazer; o levantamento não achou decreto nas páginas ilegíveis |
 | 4 — pendentes e registro dos atos lidos por OCR | a fazer (depende da fase 3) |
 | 6 — piloto e documentação | a fazer |
@@ -248,6 +248,24 @@ controle). `OCR_RELEITURA` continua `nao` até essa medição ser rodada na máq
 controle virar duplicata. Pela lista de diferenças de 16/12, a releitura resolveria uns 6 pares de mesmo número (de 14
 para uns 20 duplicatas de 58); o resto do que vai para conferir não é número (cabeçalho da página da base no meio do
 texto, algarismo romano lido como letras, assinaturas que faltam na base).
+
+**Terceira medição, 17/12/2026** (os mesmos 58 pares de 2020, `medir_ocr --releitura`, só o RapidOCR):
+
+| | sem a releitura | com a releitura |
+|---|---|---|
+| mesmo número: duplicata (0 diferenças não explicadas) | 14 | **20** |
+| mesmo número, período ruim (duplicata / conferir / não comparado) | 14 / 26 / 18 | 20 / **3** / 35 |
+| controle: duplicata | 0 | **0** |
+| controle, período ruim (duplicata / conferir / não comparado) | 0 / 55 / 3 | 0 / 54 / 4 |
+
+- A releitura é segura pelo critério combinado: nenhum par de números diferentes virou duplicata. Releitura no mesmo número:
+  43 conferem com o caderno, 1 confirma a base, 2 divergentes; no controle, 19 / 252 / 8.
+- No período ruim, o mesmo número quase deixa de ir para conferir (de 26 para 3): os que sobram só com ruído viram "não
+  comparado", como sem OCR. O custo: 1 par do controle a mais (de 3 para 4) passaria como "não comparado".
+- *Liberada para ligar* (`OCR_RELEITURA=sim` no `.env`); a regra só com o RapidOCR está no `main` desde o PR 63.
+- O que ainda vai para conferir no mesmo número não é número relido: cabeçalho da página da base no meio do texto
+  (48514, 49358, 49359, 49361, 49798), algarismo romano lido como letras (III -> "IM"/"MM", IV -> "NM"/"y", V -> "wW"),
+  assinaturas e trechos que faltam na base, "vir"/"ur" e "art"/"ad". Com até 1 diferença, seriam 42 de 58.
 
 ## Objetivo e escopo
 
