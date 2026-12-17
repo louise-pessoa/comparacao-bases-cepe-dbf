@@ -224,7 +224,7 @@ def test_main_so_baixar_para_no_possivel_bloqueio(cfg, monkeypatch, capsys):
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--de", "2020-03", "--ate", "2020-05", "--so-baixar"]) == 1
     assert [c.split()[1] for c in r.chamadas] == ["2020-03"]
-    assert "não baixado: download interrompido por possível bloqueio em 2020-03" in capsys.readouterr().out
+    assert "não baixado: download interrompido por possível bloqueio do servidor em 2020-03" in capsys.readouterr().out
 
 
 def test_main_so_baixar_ok(cfg, monkeypatch):
@@ -474,7 +474,7 @@ def test_fonte_pelo_mes():
 class AcervoFalso:
     """O acervo sem rede e sem Tesseract: `chamadas` são os downloads, `ocr` as pastas lidas pelo
     OCR. `erro`: o download falha depois de `dias_antes_do_erro` dias; `erro_no_ocr`: os dias
-    ficam com o OCR pendente."""
+    ficam com o OCR pendente. `erro` também pode ser a própria exceção (SiteForaDoAr, por exemplo)."""
 
     def __init__(self, monkeypatch, dias=("1999/11/30",), erro=None, erro_no_ocr=None, dias_antes_do_erro=0):
         self.chamadas: list[str] = []
@@ -491,7 +491,7 @@ class AcervoFalso:
             if completos:
                 self.baixados[saida.as_posix()] = completos
             if erro:
-                raise lh.acervo_sdoe.ErroAcervo(erro)
+                raise erro if isinstance(erro, Exception) else lh.acervo_sdoe.ErroAcervo(erro)
             return resultado
 
         def fazer_ocr_do_mes(saida, *, cfg_ocr=None, registro=None, resultado=None, **_):
@@ -708,3 +708,14 @@ def test_notificacao_nao_repete_o_resumo_do_fim_do_download_do_mes():
         "1999-09 | 1999-09: acervo digitalizado, 2 dia(s) | ok",  # de um mês fora da rodada: fica
     ]
     assert lh.avisos_sem_os_resumos(avisos, ["1999-06", "1999-07"]) == avisos[1:]
+
+
+def test_notificacao_nao_repete_as_linhas_do_resumo_da_fila():
+    # Rodadas de 16 e 17/12/2026: a lista de pendentes vinha na notificação e de novo nos avisos.
+    avisos = [
+        "Pendentes de download (vão primeiro na próxima rodada, sem ocupar a vaga dos novos): 1999-06, 1999-07.",
+        "Os meses com falha vão primeiro na próxima rodada (o manifesto não baixa o que já veio).",
+        "Não começaram (limite de tempo da rodada): 1999-10; ficam para a próxima rodada.",
+        "1999-06 | 1999/06/01: a página 1 ficou sem OCR (passou do tempo duas vezes)",
+    ]
+    assert [a for a in avisos if not lh._sem_o_mes(a).startswith(lh._JA_NA_NOTIFICACAO)] == avisos[3:]

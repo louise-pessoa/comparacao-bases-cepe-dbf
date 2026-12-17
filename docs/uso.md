@@ -217,7 +217,8 @@ python -m ferramentas.lote_historico --de 2026-11 --ate 2026-12 --so-processar -
 - **Possível bloqueio do servidor** (muitos dias com edição respondendo só 403; ver "403" na etapa 1) é a exceção ao
   "nunca para": no 5º dia com edição seguido só com 403, o download do mês para na hora, e os meses seguintes não são
   baixados (vale também para o `--automatico`, sem contar como falha na fila). Espere algumas horas (ou até o dia
-  seguinte) e rode de novo a partir do mês que parou.
+  seguinte) e rode de novo a partir do mês que parou. No acervo digitalizado, o mesmo vale para HTTP 403 ou 429 e para o
+  site fora do ar (sem resposta ou com erro 5xx depois de todas as tentativas).
 - Não rode o `--so-baixar` e o processamento do mesmo mês ao mesmo tempo: os dois gravam o manifesto da pasta.
 
 O processamento **para antes de gravar o mês** no primeiro sinal de problema:
@@ -248,7 +249,12 @@ lê metade das páginas por vez (decisão de 16/12/2026; antes, centenas de pág
 por uma, e a rodada de 15/12 levou 9h23). O mês ganha um aviso só, com quantas páginas passaram do tempo e com quantas
 páginas por vez o OCR terminou: se for sempre bem menos que o começo, diminua o `OCR_PROCESSOS`. O dia já baixado por
 completo (anotado em `dias_do_acervo.json`, com todas as páginas na pasta) nem é consultado no acervo, e a conexão que
-cai sem resposta é tentada de novo depois de 15 s, 1 min e 3 min, antes de o mês contar como falha. Ele para o lote se o acervo não tiver o mês, se o site do acervo falhar, ou
+cai sem resposta, ou que recebe erro 5xx do site (como o `503 Service Unavailable` de 16 e 17/12/2026), é tentada
+de novo depois de 15 s, 1 min e 3 min (ou do `Retry-After` que o site pedir, até 10 min). Se o site continuar fora
+do ar, a rodada para nesse mês e não tenta os seguintes; nenhum deles conta como falha nem entra nos pendentes. Se
+o acervo **recusar** o pedido (HTTP 403 ou 429, o jeito comum de um site barrar quem pede demais), a rodada também
+para na hora, sem tentar de novo, com o aviso de **possível bloqueio**: espere algumas horas. Ele para o lote se o
+acervo não tiver o mês, se o site do acervo falhar, ou
 com OCR pendente (por exemplo, sem o Tesseract: o acervo usa o Tesseract mesmo com `OCR_ATIVO=nao`, que só desliga o OCR
 da comparação com a base). Ao parar, a ferramenta diz o mês e o motivo; resolva e rode de novo a
 partir desse mês (`--de`). Os meses já

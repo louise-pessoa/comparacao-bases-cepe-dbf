@@ -443,15 +443,21 @@ def test_erro_do_servidor_do_acervo_diz_que_e_do_site(monkeypatch):
     import io
     import urllib.error
 
+    import acervo_sdoe
+
     pagina = b"<html><head><title>The current identity (IIS APPPOOL\\DefaultAppPool) does not have write access</title>"
     acervo = Acervo()
+    pausas: list[float] = []
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", pausas.append)
 
     def abrir(pedido, timeout):
         raise urllib.error.HTTPError(pedido.full_url, 500, "Internal Server Error", {}, io.BytesIO(pagina))
 
     monkeypatch.setattr(acervo._opener, "open", abrir)
-    with pytest.raises(ErroAcervo, match=r"erro HTTP 500: The current identity .* não do lote: tente mais tarde"):
+    with pytest.raises(acervo_sdoe.SiteForaDoAr,
+                       match=r"erro HTTP 500: The current identity .* não do lote: tente mais tarde \(em 4 tentativas\)"):
         acervo.dias("1999-11")
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE)
 
 
 class AcervoComCadernoUnico(AcervoDoMes):
@@ -734,3 +740,95 @@ def test_vagas_do_ocr_so_diminuem_ate_um():
     assert not vagas.reduzir() and vagas.maximo == 1
     with vagas.vaga():
         pass
+
+
+# ----------------------------------------------------------------------------
+# Correções da rodada de 17/12/2026: o acervo respondeu 503 o dia todo
+# ----------------------------------------------------------------------------
+
+
+def _erro_http(codigo: int, cabecalhos: dict | None = None):
+    import io
+    import urllib.error
+
+    def abrir(pedido, timeout):
+        raise urllib.error.HTTPError(pedido.full_url, codigo, "Service Unavailable", cabecalhos or {},
+                                     io.BytesIO(b"<html><title>Service Unavailable</title></html>"))
+    return abrir
+
+
+def test_servidor_fora_do_ar_por_pouco_tempo_e_pedido_de_novo(monkeypatch):
+    import acervo_sdoe
+
+    pausas: list[float] = []
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", pausas.append)
+    acervo, respostas = Acervo(pausa=0), [_erro_http(503), _erro_http(502)]
+
+    def abrir(pedido, timeout):
+        if respostas:
+            return respostas.pop()(pedido, timeout)
+        return _Resposta(ARVORE.encode())
+
+    monkeypatch.setattr(acervo._opener, "open", abrir)
+    assert acervo.dias("1999-06") == [4, 5, 30]
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE[:2])
+
+
+def test_servidor_que_continua_fora_do_ar_vira_site_fora_do_ar(monkeypatch, tmp_path):
+    import acervo_sdoe
+
+    pausas: list[float] = []
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", pausas.append)
+    acervo = Acervo(pausa=0)
+    monkeypatch.setattr(acervo._opener, "open", _erro_http(503))
+    with pytest.raises(acervo_sdoe.SiteForaDoAr, match=r"erro HTTP 503: Service Unavailable.* \(em 4 tentativas\)"):
+        acervo.dias("1999-09")
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE)
+    # Também no download da página, que mantém o tipo do erro (o lote para a rodada com ele).
+    pausas.clear()
+    with pytest.raises(acervo_sdoe.SiteForaDoAr, match="página 1969"):
+        acervo.baixar_pagina("1999-09", 30, 1969, tmp_path / "p1969.jpg")
+    assert pausas == list(acervo_sdoe.PAUSAS_DA_REDE)
+
+
+def test_retry_after_do_site_e_respeitado_ate_o_limite(monkeypatch):
+    import acervo_sdoe
+
+    pausas: list[float] = []
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", pausas.append)
+    acervo = Acervo(pausa=0)
+    respostas = [_erro_http(503, {"Retry-After": "86400"}), _erro_http(503, {"Retry-After": "120"})]
+
+    def abrir(pedido, timeout):
+        if respostas:
+            return respostas.pop()(pedido, timeout)
+        return _Resposta(ARVORE.encode())
+
+    monkeypatch.setattr(acervo._opener, "open", abrir)
+    assert acervo.dias("1999-06") == [4, 5, 30]
+    # 120 s pedidos pelo site (mais que a primeira pausa); um dia inteiro vira ESPERA_MAXIMA.
+    assert pausas == [120, acervo_sdoe.ESPERA_MAXIMA]
+
+
+def test_erro_do_cliente_nao_e_pedido_de_novo(monkeypatch):
+    import urllib.error
+
+    import acervo_sdoe
+
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", lambda s: pytest.fail("não devia esperar"))
+    acervo = Acervo(pausa=0)
+    monkeypatch.setattr(acervo._opener, "open", _erro_http(404))
+    with pytest.raises(urllib.error.HTTPError):
+        acervo.dias("1999-06")
+
+
+@pytest.mark.parametrize("codigo", [403, 429])
+def test_recusa_do_acervo_vira_possivel_bloqueio_sem_insistir(monkeypatch, codigo):
+    import acervo_sdoe
+
+    monkeypatch.setattr(acervo_sdoe.time, "sleep", lambda s: pytest.fail("não devia esperar"))
+    acervo = Acervo(pausa=0)
+    monkeypatch.setattr(acervo._opener, "open", _erro_http(codigo, {"Retry-After": "3600"}))
+    with pytest.raises(acervo_sdoe.PossivelBloqueio,
+                       match=rf"HTTP {codigo}, pediu 3600 s de espera\): pode ser bloqueio"):
+        acervo.dias("1999-06")

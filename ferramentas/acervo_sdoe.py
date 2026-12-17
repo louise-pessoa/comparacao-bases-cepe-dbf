@@ -112,6 +112,32 @@ class ErroDeRede(ErroAcervo):
     """O acervo não respondeu (conexão caiu ou passou do tempo) em nenhuma das tentativas."""
 
 
+class SiteForaDoAr(ErroDeRede):
+    """O servidor do acervo respondeu com erro 5xx (503 Service Unavailable, por exemplo) em todas
+    as tentativas: o site está fora do ar, e insistir nos outros meses não adianta."""
+
+
+class PossivelBloqueio(ErroAcervo):
+    """O acervo recusou o pedido (HTTP 403) ou pediu para ir mais devagar (HTTP 429): pode ser
+    bloqueio do nosso endereço por excesso de pedidos. Não se tenta de novo, e o lote para a
+    rodada (insistir só piora)."""
+
+
+# Respostas que indicam recusa do nosso endereço, e não falha do site.
+CODIGOS_DE_BLOQUEIO = (403, 429)
+
+
+class _ErroDoServidor(ErroAcervo):
+    """Uma resposta 5xx (vale tentar de novo); `espera`: o Retry-After dela, em segundos, se veio."""
+
+    def __init__(self, mensagem: str, espera: float | None = None) -> None:
+        super().__init__(mensagem)
+        self.espera = espera
+
+
+ESPERA_MAXIMA = 600  # segundos: o Retry-After do site, acima disso, não é seguido
+
+
 # ----------------------------------------------------------------------------
 # Leitura das respostas do visualizador
 # ----------------------------------------------------------------------------
@@ -256,6 +282,12 @@ def _erro_do_servidor(erro: urllib.error.HTTPError) -> str:
             f"(https://{HOST}), não do lote: tente mais tarde")
 
 
+def _retry_after(erro: urllib.error.HTTPError) -> float | None:
+    """O Retry-After da resposta, em segundos (só a forma em segundos; a data é ignorada)."""
+    valor = (erro.headers.get("Retry-After") if erro.headers else None) or ""
+    return float(valor) if valor.strip().isdigit() else None
+
+
 def _falha_passageira(erro: BaseException) -> bool:
     """Conexão que caiu, foi recusada ou passou do tempo (vale tentar de novo). Não é: o erro HTTP
     (a resposta veio) e o certificado recusado (tentar de novo não muda nada)."""
@@ -295,11 +327,19 @@ class Acervo:
 
     def _abrir(self, url: str, dados: dict[str, str] | None = None) -> bytes:
         """O corpo da resposta (até MAX_BYTES_POR_PAGINA + 1 bytes). Conexão que cai ou passa do
-        tempo é pedida de novo depois de cada pausa de PAUSAS_DA_REDE; sem resposta em todas,
-        ErroDeRede. Os pedidos do visualizador só leem (o POST também), então repetir é seguro."""
+        tempo, e erro 5xx do servidor (503 em 16 e 17/12/2026, o dia todo), são pedidos de novo
+        depois de cada pausa de PAUSAS_DA_REDE (ou do Retry-After do site, até ESPERA_MAXIMA); sem
+        resposta em todas, ErroDeRede; com 5xx em todas, SiteForaDoAr. Os pedidos do visualizador
+        só leem (o POST também), então repetir é seguro."""
         for tentativa, pausa in enumerate((*PAUSAS_DA_REDE, None), start=1):
             try:
                 return self._abrir_uma_vez(url, dados)
+            except _ErroDoServidor as erro:
+                if pausa is None:
+                    raise SiteForaDoAr(f"{erro} (em {tentativa} tentativas)") from erro
+                espera = max(pausa, min(erro.espera or 0, ESPERA_MAXIMA))
+                log.warning("  o servidor do acervo deu erro (%s); tentando de novo em %d s", erro, espera)
+                time.sleep(espera)
             except (OSError, http.client.HTTPException) as erro:  # HTTPException: a leitura do corpo
                 if not _falha_passageira(erro):
                     raise
@@ -327,9 +367,16 @@ class Acervo:
                     raise ErroAcervo(f"HTTP {resposta.status} em {url}")
                 return resposta.read(MAX_BYTES_POR_PAGINA + 1)
         except urllib.error.HTTPError as erro:
+            if erro.code in CODIGOS_DE_BLOQUEIO:
+                espera = _retry_after(erro)
+                raise PossivelBloqueio(
+                    f"o acervo recusou o pedido (HTTP {erro.code}"
+                    + (f", pediu {espera:.0f} s de espera" if espera else "")
+                    + "): pode ser bloqueio por excesso de pedidos. Pare os downloads do acervo por "
+                    "algumas horas antes de tentar de novo") from erro
             if erro.code < 500:
                 raise
-            raise ErroAcervo(_erro_do_servidor(erro)) from erro
+            raise _ErroDoServidor(_erro_do_servidor(erro), _retry_after(erro)) from erro
 
     def _texto(self, url: str, dados: dict[str, str] | None = None) -> str:
         return self._abrir(url, dados).decode("utf-8", errors="replace")
@@ -395,7 +442,7 @@ class Acervo:
                 self._baixar_pagina(mes, dia, pagina, destino)
                 return
             except ErroDeRede as erro:  # já tentou de novo, com pausas maiores
-                raise ErroDeRede(f"página {pagina}: {erro}") from erro
+                raise type(erro)(f"página {pagina}: {erro}") from erro
             except (ErroAcervo, OSError) as erro:
                 self._formulario = None  # a próxima tentativa abre a página do zero
                 if tentativa == TENTATIVAS:
