@@ -12,7 +12,8 @@ mesmos da captura). Devolve: comentários numa issue fixa do repositório, uma p
   - ao começar: "⏳ Começou ..." com o que a execução vai fazer;
   - ao terminar: "✅ Terminou sem falha" ou "❌ Terminou com falha" (também "❌ Interrompido",
     "❌ Não começou", com o .env recusado, por exemplo, e "❌ A rodada anterior não terminou"),
-    com o resumo e os avisos e erros;
+    com o resumo e os avisos e erros; "⏸️ Parou: acervo fora do ar" quando o site do acervo não
+    responde (sem a marca de falha: não há o que corrigir aqui), com "❌" só depois de um dia assim;
   - o título da issue mostra o último estado ("Rotina diária — ✅ ok em 11/12 22:05"), que
     aparece na lista de issues sem abrir nada;
   - MANUAL (15/12/2026) é diferente: não acompanha uma execução, e sim a lista dos meses que o
@@ -103,6 +104,8 @@ class Assunto:
 
 _RODAPE = """
 - ⏳ começou; ✅ terminou sem falha; ❌ terminou com falha, foi interrompida ou a anterior não terminou.
+- ⏸️ parou porque o site do acervo está fora do ar (nada a corrigir aqui; tenta de novo na rodada \
+seguinte). Passado um dia assim, vem com ❌, uma vez por dia.
 - O título mostra o último estado.
 - Comentário com ❌ recebe uma resposta do github-actions (workflow `aviso-de-falha.yml`): é ela que \
 chega como notificação no celular e no e-mail.
@@ -283,10 +286,22 @@ class Notificador:
         """Só o título ("✅ nada a baixar", "⏸ desligada"), com a hora: a execução rodou e não tinha o que fazer."""
         self._titulo(f"{estado} (conferido em {_agora():%d/%m %H:%M})")
 
-    def terminou(self, ok: bool, linhas: list[str], interrompido: str = "") -> None:
+    def terminou(self, ok: bool, linhas: list[str], interrompido: str = "",
+                 acervo_fora_do_ar: datetime | None = None, avisar: bool = False) -> None:
+        """`acervo_fora_do_ar`: a rodada parou porque o acervo não responde, desde essa hora. Sem a
+        marca de falha (que notifica), a não ser com `avisar` (já faz um dia)."""
         fim = _agora()
         duracao = f" ({_duracao(fim - self.inicio)})" if self.inicio else ""
-        if interrompido and self.inicio is None:  # parou antes do comecou(): .env, fila, pastas...
+        if acervo_fora_do_ar is not None and not interrompido:
+            desde = f"fora do ar desde {acervo_fora_do_ar:%d/%m %H:%M}"
+            if avisar:
+                cabecalho = (f"{MARCA_DE_FALHA} **Acervo {desde}**: confira o site no navegador "
+                             "(https://acervo.sdoe.com.br); as rodadas continuam tentando sozinhas")
+                estado = f"❌ ACERVO {desde.upper()} (em {fim:%d/%m %H:%M})"
+            else:
+                cabecalho = f"⏸️ **Parou: acervo {desde}**; a próxima rodada tenta de novo"
+                estado = f"⏸ acervo {desde} (em {fim:%d/%m %H:%M})"
+        elif interrompido and self.inicio is None:  # parou antes do comecou(): .env, fila, pastas...
             cabecalho, estado = f"{MARCA_DE_FALHA} **Não começou**: {interrompido}", f"❌ NÃO COMEÇOU em {fim:%d/%m %H:%M}"
         elif interrompido:
             cabecalho, estado = f"{MARCA_DE_FALHA} **Interrompido**: {interrompido}", f"❌ INTERROMPIDO em {fim:%d/%m %H:%M}"
