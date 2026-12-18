@@ -372,34 +372,62 @@ class _Notificador:
         self.fim, self.extras = (ok, linhas), extras
 
 
-@pytest.mark.parametrize("erro, motivo", [
-    (lambda: lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503 (em 4 tentativas)"),
-     "pelo acervo fora do ar"),
-    (lambda: lh.acervo_sdoe.PossivelBloqueio("o acervo recusou o pedido (HTTP 429)"),
-     "por possível bloqueio do servidor"),
-])
-def test_acervo_fora_do_ar_para_a_rodada_sem_contar_falha(cfg, monkeypatch, caplog, erro, motivo):  # noqa: F811
+def _site_fora_do_ar() -> Exception:
+    return lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503 (em 4 tentativas)")
+
+
+def test_acervo_fora_do_ar_em_dois_meses_seguidos_para_a_rodada_sem_contar_falha(cfg, monkeypatch, caplog):  # noqa: F811
     _anotar({"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}})
-    a = AcervoFalso(monkeypatch, erro=erro())
+    a = AcervoFalso(monkeypatch, erro=_site_fora_do_ar())
     notificador = _Notificador()
     assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
-    # Só o primeiro mês (o pendente) foi tentado: os outros dariam o mesmo.
-    assert a.chamadas == ["acervo 1999-04 em dados/historico/1999/1999-04"]
+    # O pendente e o mês seguinte (para ver se era o site todo); os outros dariam o mesmo.
+    assert a.chamadas == ["acervo 1999-04 em dados/historico/1999/1999-04",
+                          "acervo 1999-01 em dados/historico/1999/1999-01"]
     # A fila não muda: o pendente não ganha tentativa, e os novos não viram pendentes.
     assert _estado() == {"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}}
     saida = caplog.text
-    assert f"Download interrompido {motivo} em 1999-04: os meses seguintes (1999-01, 1999-02, 1999-03) " \
-           "não foram baixados; ficam para a próxima rodada." in saida
+    assert "1999-04: o acervo não respondeu. Tentando 1999-01 para ver se é o site todo" in saida
+    assert "Download interrompido pelo acervo fora do ar em 1999-04 e 1999-01: os meses seguintes " \
+           "(1999-02, 1999-03) não foram baixados; ficam para a próxima rodada." in saida
     assert "Os meses com falha vão primeiro" not in saida
     ok, linhas = notificador.fim
     assert not ok
     assert sum("Pendentes de download" in linha for linha in linhas) == 1
     # Os meses não tentados vêm numa linha só (rodadas de 17 e 18/12/2026: uma linha para cada um).
-    assert linhas[0].startswith("1999-04: acervo digitalizado")
-    assert linhas[1] == (f"Não tentados (download interrompido {motivo} em 1999-04; ficam para a próxima "
-                         "rodada, sem contar falha): 1999-01, 1999-02, 1999-03")
-    assert not any(linha.startswith("1999-01:") for linha in linhas)
-    assert "Avisos e erros:" not in linhas  # o único aviso repetia a linha acima
+    assert linhas[0].startswith("1999-04: acervo digitalizado") and linhas[1].startswith("1999-01: acervo digitalizado")
+    assert linhas[2] == ("Não tentados (download interrompido pelo acervo fora do ar em 1999-04 e 1999-01; ficam "
+                         "para a próxima rodada, sem contar falha): 1999-02, 1999-03")
+    assert "Avisos e erros:" not in linhas  # os avisos repetiam as linhas acima
+
+
+def test_erro_do_acervo_so_num_mes_nao_trava_a_fila(cfg, monkeypatch):  # noqa: F811
+    # Decisão de 18/12/2026: com o erro de site num mês só, a rodada segue para os outros, e o
+    # mês conta falha (antes, ele parava toda rodada, ia primeiro na seguinte e nunca saía da fila).
+    _anotar({"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}})
+    a = AcervoFalso(monkeypatch, erros_por_mes={"1999-04": _site_fora_do_ar()})
+    notificador = _Notificador()
+    assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
+    assert [c.split()[1] for c in a.chamadas] == ["1999-04", "1999-01", "1999-02", "1999-03"]
+    estado = _estado()
+    assert estado["1999-04"]["situacao"] == "falha" and estado["1999-04"]["tentativas"] == 2
+    assert all(estado[m]["situacao"] == "baixado" for m in ("1999-01", "1999-02", "1999-03"))
+    assert notificador.extras["acervo_fora_do_ar"] is None  # não é o site: notificação comum (❌)
+    assert not (lh.PASTA_HISTORICO / lh.fila.NOME_FORA_DO_AR).exists()
+    ok, linhas = notificador.fim
+    assert not ok and not any(linha.startswith("Não tentados") for linha in linhas)
+    assert any("O acervo respondeu em 1999-01, então o erro de 1999-04 era só desse mês" in linha for linha in linhas)
+
+
+def test_possivel_bloqueio_para_a_rodada_na_hora(cfg, monkeypatch, caplog):  # noqa: F811
+    a = AcervoFalso(monkeypatch, erro=lh.acervo_sdoe.PossivelBloqueio("o acervo recusou o pedido (HTTP 429)"))
+    notificador = _Notificador()
+    assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
+    assert [c.split()[1] for c in a.chamadas] == ["1999-01"]  # insistir num bloqueio só piora
+    assert _estado() == {}
+    assert "Download interrompido por possível bloqueio do servidor em 1999-01: os meses seguintes " \
+           "(1999-02, 1999-03)" in caplog.text
+    assert notificador.extras["acervo_fora_do_ar"] is None  # bloqueio continua com ❌
 
 
 def test_acervo_fora_do_ar_avisa_so_depois_de_um_dia_e_esquece_quando_volta(cfg, monkeypatch):  # noqa: F811
