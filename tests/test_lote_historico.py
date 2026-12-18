@@ -474,9 +474,11 @@ def test_fonte_pelo_mes():
 class AcervoFalso:
     """O acervo sem rede e sem Tesseract: `chamadas` são os downloads, `ocr` as pastas lidas pelo
     OCR. `erro`: o download falha depois de `dias_antes_do_erro` dias; `erro_no_ocr`: os dias
-    ficam com o OCR pendente. `erro` também pode ser a própria exceção (SiteForaDoAr, por exemplo)."""
+    ficam com o OCR pendente. `erro` também pode ser a própria exceção (SiteForaDoAr, por exemplo);
+    `erros_por_mes` ({"1999-04": erro}): o erro só nesses meses."""
 
-    def __init__(self, monkeypatch, dias=("1999/11/30",), erro=None, erro_no_ocr=None, dias_antes_do_erro=0):
+    def __init__(self, monkeypatch, dias=("1999/11/30",), erro=None, erro_no_ocr=None, dias_antes_do_erro=0,
+                 erros_por_mes=None):
         self.chamadas: list[str] = []
         self.ocr: list[str] = []
         self.baixados: dict[str, list[str]] = {}  # pasta -> dias completos
@@ -484,14 +486,16 @@ class AcervoFalso:
 
         def baixar_mes(acervo, mes, saida, *, registro=None, resultado=None, **_):
             self.chamadas.append(f"acervo {mes} em {saida.as_posix()}")
-            completos = list(dias[:dias_antes_do_erro] if erro else dias)
+            erro_do_mes = (erros_por_mes or {}).get(mes, erro)
+            completos = list(dias[:dias_antes_do_erro] if erro_do_mes else dias)
             resultado.dias.extend(completos)
             resultado.paginas += 32 * len(completos)
             resultado.baixadas += 32 * len(completos)
             if completos:
                 self.baixados[saida.as_posix()] = completos
-            if erro:
-                raise erro if isinstance(erro, Exception) else lh.acervo_sdoe.ErroAcervo(erro)
+            if erro_do_mes:
+                raise (erro_do_mes if isinstance(erro_do_mes, Exception)
+                       else lh.acervo_sdoe.ErroAcervo(erro_do_mes))
             return resultado
 
         def fazer_ocr_do_mes(saida, *, cfg_ocr=None, registro=None, resultado=None, **_):

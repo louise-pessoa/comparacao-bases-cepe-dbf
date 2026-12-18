@@ -251,7 +251,10 @@ páginas por vez o OCR terminou: se for sempre bem menos que o começo, diminua 
 completo (anotado em `dias_do_acervo.json`, com todas as páginas na pasta) nem é consultado no acervo, e a conexão que
 cai sem resposta, ou que recebe erro 5xx do site (como o `503 Service Unavailable` de 16 e 17/12/2026), é tentada
 de novo depois de 15 s, 1 min e 3 min (ou do `Retry-After` que o site pedir, até 10 min). Se o site continuar fora
-do ar, a rodada para nesse mês e não tenta os seguintes; nenhum deles conta como falha nem entra nos pendentes. Se
+do ar num mês, a rodada **tenta o mês seguinte** para saber se é o site todo ou só aquele mês. Se o seguinte responde,
+o erro era do mês: ele fica pendente e conta como falha comum (e, depois de 3, vai para a issue de download manual),
+e a rodada segue com os outros. Só com **dois meses seguidos** sem resposta a rodada para, sem tentar os demais, e
+nenhum deles conta como falha nem entra nos pendentes. Assim, um mês com erro só dele nunca trava a fila. Se
 o acervo **recusar** o pedido (HTTP 403 ou 429, o jeito comum de um site barrar quem pede demais), a rodada também
 para na hora, sem tentar de novo, com o aviso de **possível bloqueio**: espere algumas horas. Ele para o lote se o
 acervo não tiver o mês, se o site do acervo falhar, ou
