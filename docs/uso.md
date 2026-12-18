@@ -322,7 +322,11 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
   novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
   Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta (com `--so-processar`, o
-  mês do acervo só refaz o OCR pendente, sem rede).
+  mês do acervo só refaz o OCR pendente, sem rede). Para revisar os itens `revisar` de um ano inteiro de uma vez:
+  `python -m ferramentas.revisao_do_acervo --ano 1999` gera, em `dados\historico\1999`, a `revisao_1999.html` (abra
+  no navegador: cada item com a imagem da página e o link para o PDF do dia) e a `revisao_1999.csv` (abra no Excel e
+  anote, na linha do mesmo nº, `valor_correto`, com a pontuação, e `observacao`). Salve como "CSV UTF-8"; rodar de
+  novo, com mais meses, mantém o que já foi anotado (a planilha anterior fica em `.bak`).
 - Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
   apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
   de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
