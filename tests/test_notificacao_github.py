@@ -69,10 +69,10 @@ def test_rodada_sem_falha_comenta_o_comeco_e_o_fim(github, monkeypatch):
     assert all(caminho == "/repos/dona/repo/issues/52" + ("/comments" if m == "POST" else "")
                for m, caminho, _ in github.chamadas)
     comeco, fim = github.comentarios
-    assert comeco.startswith("⏳ **Começou**") and "Meses desta rodada: 2004-01, 2004-02, 2004-03" in comeco
+    assert comeco.startswith("⏳ **Começou**") and "Meses desta rodada: 2004-01, 2004-02, 2004-03, 2004-04, 2004-05, 2004-06" in comeco
     assert "Histórico: 0 de 275 mês(es) baixados" in comeco
-    assert fim.startswith("✅ **Terminou sem falha**") and "2004-03: 5 caderno(s) | ok" in fim
-    assert "Histórico: 3 de 275" in fim
+    assert fim.startswith("✅ **Terminou sem falha**") and "2004-06: 5 caderno(s) | ok" in fim
+    assert "Histórico: 6 de 275" in fim
     assert github.titulos[0].startswith("Download automático do histórico — ⏳ em andamento desde")
     assert github.titulos[-1].startswith("Download automático do histórico — ✅ ok em")
 
@@ -100,7 +100,7 @@ def test_github_fora_do_ar_nao_para_o_download(github, monkeypatch, capsys):
     github.erro = ng.ErroNotificacao("sem resposta do GitHub: timeout")
     r = Roteiro(monkeypatch)
     assert lh.main(["--automatico", "--de", "2004-01"]) == 0
-    assert len(r.chamadas) == 3
+    assert len(r.chamadas) == 6
     assert len(github.chamadas) == 1  # desiste na primeira falha, sem esperar de novo a cada aviso
     assert "Notificação no GitHub não enviada: sem resposta do GitHub" in capsys.readouterr().out
 

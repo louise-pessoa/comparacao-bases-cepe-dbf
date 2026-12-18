@@ -287,24 +287,38 @@ noite; o **processamento** continua manual (quase todo mês ainda tem algum prob
 histórico estar em dia.
 
 ```powershell
-python -m ferramentas.lote_historico --automatico               # baixa os 3 próximos meses que faltam
+python -m ferramentas.lote_historico --automatico               # baixa os próximos meses que faltam (6; do acervo, 3)
 python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 ```
 
 - **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
   dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os pendentes de
-  download (abaixo) e os 3 meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
-  demorado e roda depois do download dos 3 meses), depois o S3 e o site atual. Mês do acervo com OCR pendente conta
-  como baixado; a rodada seguinte refaz o OCR dele (até 3 meses pendentes por rodada), sem baixar de novo.
-  `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
+  download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo
+  digitalizado (1999 a 2003, com o OCR, que é demorado e roda depois do download dos meses), depois o S3 e o site
+  atual. Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
+  pendentes por rodada), sem baixar de novo. `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
+  meses novos por rodada (do acervo, no máximo 3 mesmo assim).
+- **Quantos meses novos por rodada** (decisão de 18/12/2026): até **6**, dos quais no máximo **3 do acervo
+  digitalizado** (até 2003). O custo de um mês muda com o período (medido em 18/12/2026):
+
+  | | Acervo (1999–2003, com OCR) | S3 e site atual (2004 em diante, sem OCR) |
+  |---|---|---|
+  | O que baixa | uma imagem por página | um PDF por caderno do dia |
+  | Pedidos ao servidor por mês | cerca de 1.000 | cerca de 70 |
+  | Tempo | download longo e cerca de 3 h de OCR | poucos minutos (50 a 100 MB) |
+
+  No acervo, 3 meses já ocupam a rodada inteira (o OCR é no PC) e o servidor dele é o mais frágil (ficou fora do ar
+  de 16 a 18/12/2026); no S3, 6 meses são uns 400 pedidos e menos de 1 GB. Os meses seguem a ordem: com 3 do acervo, a
+  rodada não pula para 2004; na virada, os últimos do acervo e o S3 completam os 6 (por exemplo, 2003-11, 2003-12 e
+  2004-01 a 2004-04). Os pendentes de download continuam fora da conta, nos dois períodos.
 - **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
   data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
   `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
   download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
   manifesto não baixa o que já veio, então só os dias que faltavam).
 - **Mês com falha no download** (na rodada automática ou num lote manual, `--so-baixar` ou completo) fica **pendente
-  de download**. A rodada seguinte baixa **primeiro todos os pendentes** e **depois os 3 meses novos** de sempre: o
+  de download**. A rodada seguinte baixa **primeiro todos os pendentes** e **depois os meses novos** de sempre: o
   pendente não ocupa a vaga de um mês novo, então uma falha não atrasa o resto do histórico. O resumo e a notificação
   mostram a lista (`Pendentes de download (vão primeiro na próxima rodada): ...`) e o começo da rodada mostra a ordem
   (`pendentes de download primeiro: 1999-04; depois 1999-08, 1999-09, 1999-10`).
@@ -801,7 +815,7 @@ python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
-python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
+python -m ferramentas.lote_historico --automatico      # download automático: os próximos meses da fila
 python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
 python -m ferramentas.medir_ocr dados/historico/2020 --json medicao.json  # como a comparação com a base por OCR decide
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado

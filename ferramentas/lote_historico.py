@@ -5,7 +5,7 @@ Download e processamento são fases separadas: um problema no processamento (ou 
 um mês) não impede o download dos outros meses. As fases também rodam sozinhas:
   --so-baixar     só baixa; segue para o próximo mês mesmo com falha (lista as falhas no fim);
   --so-processar  só processa os cadernos que já estão nas pastas dos meses (não usa a rede);
-  --automatico    só baixa os próximos 3 meses do histórico que ainda faltam, para o agendador do
+  --automatico    só baixa os próximos meses do histórico que ainda faltam, para o agendador do
                   Windows (ver "Download automático" abaixo e ferramentas/download_automatico.py).
 
 Faz o mesmo que o passo a passo de docs/uso.md ("Lote histórico"):
@@ -54,13 +54,14 @@ Uso (da raiz do repositório, com o .env apontando para a base certa):
     python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa
     python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar [--executar]
     python -m ferramentas.lote_historico --reorganizar [--executar]  # AAAA-MM -> AAAA/AAAA-MM
-    python -m ferramentas.lote_historico --automatico [--meses 3]   # os próximos meses da fila
+    python -m ferramentas.lote_historico --automatico [--meses 6]   # os próximos meses da fila
 
 Download automático (decisão de 11/12/2026): o agendador do Windows roda o --automatico de manhã e
-à noite; cada rodada baixa os 3 meses mais antigos que ainda faltam, de 1999-01 até o mês anterior
+à noite; cada rodada baixa os 6 meses mais antigos que ainda faltam (do acervo, antes de 2004, no
+máximo 3: o OCR é demorado), de 1999-01 até o mês anterior
 ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), e anota o resultado em
 dados/historico/download_automatico.json. Mês com falha no download (no automático ou num lote
-manual) fica pendente de download: a rodada seguinte baixa primeiro os pendentes e depois os 3
+manual) fica pendente de download: a rodada seguinte baixa primeiro os pendentes e depois os
 meses novos de sempre (o pendente não ocupa a vaga de um mês novo). Depois de 3 falhas na rodada
 automática, o mês sai da fila e fica no resumo, até um --so-baixar manual dele dar certo. O processamento
 continua manual (--so-processar), um mês por vez, nos meses que o resumo dá como baixados.
@@ -718,7 +719,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="só baixa os próximos meses do histórico que ainda faltam (para o agendador); "
                        f"--de e --ate são opcionais (padrão: {fila.PRIMEIRO_MES:%Y-%m} até o mês anterior ao atual)")
     parser.add_argument("--meses", type=int, default=fila.MESES_POR_RODADA, metavar="N",
-                        help=f"com --automatico: quantos meses por rodada (padrão {fila.MESES_POR_RODADA})")
+                        help=f"com --automatico: quantos meses novos por rodada (padrão {fila.MESES_POR_RODADA}; "
+                        f"do acervo, antes de 2004, no máximo {fila.MESES_COM_OCR_POR_RODADA})")
     args = parser.parse_args(argv)
     if args.automatico and (args.executar or args.manter_cadernos or args.reorganizar):
         parser.error("--automatico só baixa: não se combina com --executar, --manter-cadernos nem --reorganizar")
@@ -1042,7 +1044,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             notificador.nada_a_fazer("⏳ outra rodada ainda em andamento")
             return 0
         estado = fila.ler_estado(PASTA_HISTORICO)
-        # Primeiro os que falharam antes (fora da conta), depois os `quantidade` meses novos.
+        # Primeiro os que falharam antes (fora da conta), depois até `quantidade` meses novos
+        # (do acervo, no máximo fila.MESES_COM_OCR_POR_RODADA).
         pendentes = fila.pendentes_de_download(estado, nomes)
         novos = fila.novos(estado, nomes, quantidade)
         escolhidos = pendentes + novos
@@ -1071,7 +1074,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             # Com o GitHub do notificador da rodada (desligado nele, desligado aqui também).
             _avisar_download_manual(replace(cfg, github=notificador.github), estado)
             # O OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo).
-            anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos, quantidade)
+            anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos,
+                                                fila.limite_com_ocr(quantidade))
             _ocr_dos_meses_do_acervo(cfg, anteriores, prazo)
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
@@ -1141,7 +1145,8 @@ def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
     if p.pendentes:
         log.warning("Pendentes de download (vão primeiro na próxima rodada, sem ocupar a vaga dos novos): %s.",
                     ", ".join(p.pendentes))
-    proximos_novos = [nome for nome in p.faltam if nome not in p.pendentes][:fila.MESES_POR_RODADA]
+    proximos_novos = fila.dentro_dos_limites([nome for nome in p.faltam if nome not in p.pendentes],
+                                            fila.MESES_POR_RODADA)
     if proximos_novos:
         log.info("Próximos da fila: %s.", ", ".join(proximos_novos))
     for nome, motivo in p.desistidos:

@@ -184,12 +184,12 @@ def test_com_a_rotina_diaria_ligada_a_fila_para_antes_do_primeiro_mes_dela(cfg, 
 def test_mes_com_falha_volta_na_rodada_seguinte_e_sai_depois_do_limite(cfg, monkeypatch, capsys):  # noqa: F811
     r = Roteiro(monkeypatch, sem_conexao_em={"2004-01"})
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
-    args = ["--automatico", "--de", "2004-01", "--ate", "2004-12"]
+    args = ["--automatico", "--de", "2004-01", "--ate", "2005-12"]
     for rodada in range(1, fila.LIMITE_DE_TENTATIVAS + 1):
         r.chamadas.clear()
         assert lh.main(args) == 1
         assert r.chamadas[0].split()[1] == "2004-01"
-        assert len(r.chamadas) == (3 if rodada == 1 else 4)  # o pendente não tira a vaga de um novo
+        assert len(r.chamadas) == (6 if rodada == 1 else 7)  # o pendente não tira a vaga de um novo
         assert _estado()["2004-01"]["tentativas"] == rodada
     r.chamadas.clear()
     assert lh.main(args) == 0
@@ -317,15 +317,16 @@ def test_pendente_vai_primeiro_e_a_rodada_ainda_baixa_os_novos(cfg, monkeypatch,
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     args = ["--automatico", "--de", "2004-01", "--ate", "2004-12"]
     assert lh.main(args) == 1
-    assert [c.split()[1] for c in r.chamadas] == ["2004-01", "2004-02", "2004-03"]
+    assert [c.split()[1] for c in r.chamadas] == [f"2004-{n:02}" for n in range(1, 7)]  # 6 do S3
     saida = capsys.readouterr().out
     assert "Pendentes de download (vão primeiro na próxima rodada" in saida and "2004-02" in saida
-    assert "Próximos da fila: 2004-04, 2004-05, 2004-06" in saida
+    assert "Próximos da fila: 2004-07, 2004-08, 2004-09, 2004-10, 2004-11, 2004-12" in saida
 
     r = Roteiro(monkeypatch)  # a conexão voltou
     assert lh.main(args) == 0
-    assert [c.split()[1] for c in r.chamadas] == ["2004-02", "2004-04", "2004-05", "2004-06"]
-    assert "pendentes de download primeiro: 2004-02; depois 2004-04, 2004-05, 2004-06" in capsys.readouterr().out
+    assert [c.split()[1] for c in r.chamadas] == ["2004-02"] + [f"2004-{n:02}" for n in range(7, 13)]
+    assert ("pendentes de download primeiro: 2004-02; depois 2004-07, 2004-08, 2004-09, 2004-10, 2004-11, "
+            "2004-12") in capsys.readouterr().out
     assert all(e["situacao"] == "baixado" for e in _estado().values())
 
 
@@ -338,7 +339,8 @@ def test_falha_no_lote_manual_entra_nos_pendentes_do_automatico(cfg, monkeypatch
                                                                  "em": "x", "motivo": "x"}
     r = Roteiro(monkeypatch)
     assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-12"]) == 0
-    assert [c.split()[1] for c in r.chamadas] == ["2004-08", "2004-06", "2004-07", "2004-09"]
+    assert [c.split()[1] for c in r.chamadas] == ["2004-08", "2004-06", "2004-07", "2004-09", "2004-10",
+                                                  "2004-11", "2004-12"]
 
 
 def test_mes_que_nao_comeca_antes_do_prazo_fica_para_a_proxima_rodada(cfg, monkeypatch, capsys):  # noqa: F811
@@ -472,3 +474,51 @@ def test_anotacao_ilegivel_do_acervo_fora_do_ar_recomeca_a_contagem(tmp_path):
     assert fila.anotar_acervo_fora_do_ar(tmp_path, agora) == fila.ForaDoAr(agora, False)
     assert json.loads((tmp_path / fila.NOME_FORA_DO_AR).read_text(encoding="utf-8")) == {
         "desde": "2026-12-18T07:34:00", "avisado": None}
+
+
+# ---- limite de meses novos por período (decisão de 18/12/2026) -------------------------------
+
+
+def test_acervo_tem_no_maximo_3_meses_novos_por_rodada():
+    nomes = [f"1999-{n:02}" for n in range(1, 13)]
+    assert fila.MESES_POR_RODADA == 6 and fila.MESES_COM_OCR_POR_RODADA == 3
+    assert fila.novos({}, nomes, fila.MESES_POR_RODADA) == ["1999-01", "1999-02", "1999-03"]
+
+
+def test_s3_tem_6_meses_novos_por_rodada():
+    nomes = [f"2005-{n:02}" for n in range(1, 13)]
+    assert fila.novos({}, nomes, fila.MESES_POR_RODADA) == [f"2005-{n:02}" for n in range(1, 7)]
+
+
+def test_na_virada_o_acervo_e_o_s3_completam_os_6_meses():
+    nomes = [f"2003-{n:02}" for n in range(9, 13)] + [f"2004-{n:02}" for n in range(1, 13)]
+    estado = {"2003-09": {"situacao": "baixado"}, "2003-10": {"situacao": "baixado"}}
+    assert fila.novos(estado, nomes, fila.MESES_POR_RODADA) == [
+        "2003-11", "2003-12", "2004-01", "2004-02", "2004-03", "2004-04"]
+
+
+def test_com_o_limite_do_acervo_cheio_a_rodada_nao_pula_para_2004():
+    # Um mês do acervo que nunca foi tentado não pode ficar para trás de meses do S3.
+    nomes = [f"2003-{n:02}" for n in range(8, 13)] + [f"2004-{n:02}" for n in range(1, 5)]
+    assert fila.novos({}, nomes, fila.MESES_POR_RODADA) == ["2003-08", "2003-09", "2003-10"]
+
+
+def test_pendentes_do_acervo_nao_ocupam_as_vagas_dos_novos():
+    nomes = [f"1999-{n:02}" for n in range(1, 13)]
+    estado = {"1999-01": {"situacao": "baixado"},
+              **{f"1999-{n:02}": {"situacao": "falha", "tentativas": 0} for n in range(2, 8)}}
+    assert fila.proximos(estado, nomes, fila.MESES_POR_RODADA) == [
+        "1999-02", "1999-03", "1999-04", "1999-05", "1999-06", "1999-07", "1999-08", "1999-09", "1999-10"]
+
+
+@pytest.mark.parametrize(("quantidade", "esperado"), [
+    (1, ["2003-11"]),
+    (2, ["2003-11", "2003-12"]),
+    (4, ["2003-11", "2003-12", "2004-01", "2004-02"]),
+    (10, ["2003-11", "2003-12"] + [f"2004-{n:02}" for n in range(1, 9)]),
+])
+def test_meses_manual_muda_o_total_e_o_acervo_continua_com_no_maximo_3(quantidade, esperado):
+    nomes = ["2003-11", "2003-12"] + [f"2004-{n:02}" for n in range(1, 13)]
+    assert fila.novos({}, nomes, quantidade) == esperado
+    assert fila.novos({}, [f"2000-{n:02}" for n in range(1, 13)], quantidade) == \
+        [f"2000-{n:02}" for n in range(1, min(quantidade, 3) + 1)]
