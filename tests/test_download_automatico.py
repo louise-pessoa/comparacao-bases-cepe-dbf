@@ -360,6 +360,7 @@ class _Notificador:
 
     def __init__(self) -> None:
         self.fim: tuple[bool, list[str]] | None = None
+        self.extras: dict = {}
 
     def comecou(self, *_, **__) -> None:
         pass
@@ -367,15 +368,15 @@ class _Notificador:
     def nada_a_fazer(self, *_, **__) -> None:
         pass
 
-    def terminou(self, ok, linhas, **_) -> None:
-        self.fim = (ok, linhas)
+    def terminou(self, ok, linhas, **extras) -> None:
+        self.fim, self.extras = (ok, linhas), extras
 
 
 @pytest.mark.parametrize("erro, motivo", [
     (lambda: lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503 (em 4 tentativas)"),
-     "o acervo fora do ar"),
+     "pelo acervo fora do ar"),
     (lambda: lh.acervo_sdoe.PossivelBloqueio("o acervo recusou o pedido (HTTP 429)"),
-     "possível bloqueio do servidor"),
+     "por possível bloqueio do servidor"),
 ])
 def test_acervo_fora_do_ar_para_a_rodada_sem_contar_falha(cfg, monkeypatch, caplog, erro, motivo):  # noqa: F811
     _anotar({"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}})
@@ -387,9 +388,59 @@ def test_acervo_fora_do_ar_para_a_rodada_sem_contar_falha(cfg, monkeypatch, capl
     # A fila não muda: o pendente não ganha tentativa, e os novos não viram pendentes.
     assert _estado() == {"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}}
     saida = caplog.text
-    assert f"{motivo[0].upper()}{motivo[1:]} em 1999-04: os meses seguintes (1999-01, 1999-02, 1999-03) " \
+    assert f"Download interrompido {motivo} em 1999-04: os meses seguintes (1999-01, 1999-02, 1999-03) " \
            "não foram baixados; ficam para a próxima rodada." in saida
     assert "Os meses com falha vão primeiro" not in saida
     ok, linhas = notificador.fim
     assert not ok
     assert sum("Pendentes de download" in linha for linha in linhas) == 1
+    # Os meses não tentados vêm numa linha só (rodadas de 17 e 18/12/2026: uma linha para cada um).
+    assert linhas[0].startswith("1999-04: acervo digitalizado")
+    assert linhas[1] == (f"Não tentados (download interrompido {motivo} em 1999-04; ficam para a próxima "
+                         "rodada, sem contar falha): 1999-01, 1999-02, 1999-03")
+    assert not any(linha.startswith("1999-01:") for linha in linhas)
+    assert "Avisos e erros:" not in linhas  # o único aviso repetia a linha acima
+
+
+def test_acervo_fora_do_ar_avisa_so_depois_de_um_dia_e_esquece_quando_volta(cfg, monkeypatch):  # noqa: F811
+    from datetime import datetime as dt
+
+    agora = [dt(2026, 12, 17, 19, 34)]
+    # O módulo da fila que o lote usa (importado como ferramentas.download_automatico).
+    anotar = lh.fila.anotar_acervo_fora_do_ar
+    monkeypatch.setattr(lh.fila, "anotar_acervo_fora_do_ar", lambda historico: anotar(historico, agora[0]))
+
+    def rodada(erro=None) -> _Notificador:
+        AcervoFalso(monkeypatch, erro=erro)
+        notificador = _Notificador()
+        lh.baixar_automatico(cfg, None, None, 1, notificador)
+        return notificador
+
+    def fora_do_ar() -> Exception:
+        return lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503 (em 4 tentativas)")
+
+    primeira = rodada(fora_do_ar())
+    assert primeira.extras == {"acervo_fora_do_ar": dt(2026, 12, 17, 19, 34), "avisar": False}
+    agora[0] = dt(2026, 12, 18, 7, 34)
+    assert rodada(fora_do_ar()).extras["avisar"] is False  # 12 h: ainda não
+    agora[0] = dt(2026, 12, 18, 19, 34)
+    terceira = rodada(fora_do_ar())
+    assert terceira.extras == {"acervo_fora_do_ar": dt(2026, 12, 17, 19, 34), "avisar": True}  # 24 h
+    agora[0] = dt(2026, 12, 19, 7, 34)
+    assert rodada(fora_do_ar()).extras["avisar"] is False  # já avisou há 12 h
+    agora[0] = dt(2026, 12, 19, 19, 34)
+    assert rodada(fora_do_ar()).extras["avisar"] is True  # e de novo um dia depois
+
+    voltou = rodada()  # o acervo respondeu: a contagem recomeça
+    assert voltou.extras == {"acervo_fora_do_ar": None, "avisar": False}
+    assert not (lh.PASTA_HISTORICO / fila.NOME_FORA_DO_AR).exists()
+    agora[0] = dt(2026, 12, 20, 7, 34)
+    assert rodada(fora_do_ar()).extras == {"acervo_fora_do_ar": dt(2026, 12, 20, 7, 34), "avisar": False}
+
+
+def test_anotacao_ilegivel_do_acervo_fora_do_ar_recomeca_a_contagem(tmp_path):
+    (tmp_path / fila.NOME_FORA_DO_AR).write_text("{quebrado", encoding="utf-8")
+    agora = datetime(2026, 12, 18, 7, 34)
+    assert fila.anotar_acervo_fora_do_ar(tmp_path, agora) == fila.ForaDoAr(agora, False)
+    assert json.loads((tmp_path / fila.NOME_FORA_DO_AR).read_text(encoding="utf-8")) == {
+        "desde": "2026-12-18T07:34:00", "avisado": None}

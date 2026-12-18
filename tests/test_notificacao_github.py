@@ -365,3 +365,31 @@ def test_criar_issue_manual(monkeypatch, capsys):
     assert "NOTIFICACAO_GITHUB_ISSUE_MANUAL=" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         ng.main(["--testar", "--manual", "--rotina"])
+
+
+
+def test_acervo_fora_do_ar_sem_marca_de_falha_ate_passar_um_dia(github, monkeypatch):
+    # Rodadas de 17 e 18/12/2026: 503 o dia todo. O problema é do site; a ❌ (que manda e-mail) só
+    # vem passado um dia assim.
+    from test_lote_historico import AcervoFalso
+
+    agora = [datetime(2026, 12, 17, 19, 34)]
+    anotar = fila.anotar_acervo_fora_do_ar
+    monkeypatch.setattr(fila, "anotar_acervo_fora_do_ar", lambda historico: anotar(historico, agora[0]))
+    monkeypatch.setattr(ng, "_agora", lambda: agora[0])
+    erro = lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503: Service Unavailable (em 4 tentativas)")
+
+    AcervoFalso(monkeypatch, erro=erro)
+    assert lh.main(["--automatico"]) == 1
+    fim = github.comentarios[-1]
+    assert fim.startswith("⏸️ **Parou: acervo fora do ar desde 17/12 19:34**; a próxima rodada tenta de novo")
+    assert not fim.startswith(ng.MARCA_DE_FALHA)
+    assert "Não tentados (download interrompido pelo acervo fora do ar em 1999-01" in fim
+    assert github.titulos[-1] == "Download automático do histórico — ⏸ acervo fora do ar desde 17/12 19:34 (em 17/12 19:34)"
+
+    agora[0] = datetime(2026, 12, 18, 19, 34)
+    AcervoFalso(monkeypatch, erro=erro)
+    assert lh.main(["--automatico"]) == 1
+    fim = github.comentarios[-1]
+    assert fim.startswith(ng.MARCA_DE_FALHA + " **Acervo fora do ar desde 17/12 19:34**: confira o site")
+    assert github.titulos[-1].startswith("Download automático do histórico — ❌ ACERVO FORA DO AR DESDE 17/12 19:34")

@@ -438,6 +438,11 @@ O que aparece em cada uma:
 - `❌ Interrompido`: um erro parou a execução no meio (sobra em `dados\pendentes`, `PASTA_DBF` inacessível, Ctrl+C);
 - `❌ A rodada anterior não terminou` (só no download): a trava dela ficou para trás (PC desligado no meio ou parada pelo
   limite de 11 horas);
+- `⏸️ Parou: acervo fora do ar desde ...` (só no download): o site do acervo não respondeu (503, por exemplo). Não há o
+  que corrigir aqui, então o comentário vem **sem** a marca ❌ (não manda e-mail), e as rodadas seguintes tentam de novo
+  sozinhas. Os meses que nem foram tentados vêm numa linha só (`Não tentados (...)`). Passado **um dia** com o acervo
+  fora do ar, vem `❌ Acervo fora do ar desde ...`, uma vez por dia, para conferir o site no navegador. A contagem fica em
+  `dados\historico\acervo_fora_do_ar.json`, que some na primeira rodada em que o acervo responde;
 - o **título** mostra o último estado (`Rotina diária — ✅ ok em 15/12 22:07`), visível na lista de issues sem abrir
   nada. Uma execução que começou e nunca terminou deixa o título em `⏳ em andamento desde ...`;
 - execução sem nada a fazer só atualiza o título: `✅ nada a baixar` (a fila do download acabou), `⏳ outra rodada ainda
