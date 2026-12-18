@@ -22,8 +22,16 @@ Decisões e limites:
     automático ou o manual (`--so-baixar`, ou o lote completo);
   - mês com falha no download (na rodada automática ou num lote manual) fica PENDENTE DE DOWNLOAD
     (decisão de 15/12/2026): a rodada seguinte baixa primeiro todos os pendentes e, depois, os
-    MESES_POR_RODADA meses novos de sempre. O pendente não ocupa a vaga de um mês novo: antes,
-    cada falha tirava um mês novo da rodada, e o histórico atrasava a cada falha;
+    meses novos de sempre. O pendente não ocupa a vaga de um mês novo: antes, cada falha tirava um
+    mês novo da rodada, e o histórico atrasava a cada falha;
+  - meses novos por rodada (decisão de 18/12/2026): até MESES_POR_RODADA (6), dos quais no
+    máximo MESES_COM_OCR_POR_RODADA (3) do acervo digitalizado (antes de PRIMEIRO_MES_SEM_OCR,
+    2004-01). O limite é do período porque o custo é outro: o mês do acervo é uma imagem por
+    página (cerca de 1.000 pedidos ao servidor do acervo, frágil, e ~3 h de OCR no PC; 3 meses
+    já enchem a rodada), e o mês do S3 ou do site atual é um PDF por caderno do dia (cerca de 70
+    pedidos e 50 a 100 MB, medidos em 18/12/2026, em poucos minutos, sem OCR). Os meses seguem
+    em ordem: com os 3 do acervo, a rodada para nele (não pula para 2004); na virada, os últimos
+    do acervo e o S3 completam os 6 (2003-11, 2003-12 e 2004-01 a 2004-04);
   - depois de LIMITE_DE_TENTATIVAS falhas na rodada automática, o mês sai da fila (para não
     gastar toda rodada num mês que o site não tem) e aparece em todo resumo, até um download
     manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa: é rede,
@@ -64,8 +72,12 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from dbf_cepe.captura import PRIMEIRO_DIA_DO_S3
+
 PRIMEIRO_MES = date(1999, 1, 1)
-MESES_POR_RODADA = 3
+MESES_POR_RODADA = 6  # meses novos por rodada (os pendentes vão por fora)
+MESES_COM_OCR_POR_RODADA = 3  # desses, no máximo 3 do acervo digitalizado (com OCR)
+PRIMEIRO_MES_SEM_OCR = PRIMEIRO_DIA_DO_S3  # 2004-01: daí em diante, PDF do S3 ou do site
 LIMITE_DE_TENTATIVAS = 3
 TRAVA_VENCIDA = timedelta(hours=11, minutes=30)
 DURACAO_DA_RODADA = timedelta(hours=9, minutes=30)
@@ -132,14 +144,42 @@ def pendentes_de_download(estado: dict[str, dict[str, Any]], nomes: list[str]) -
     return [nome for nome in nomes if pendente_de_download(estado.get(nome))]
 
 
+def com_ocr(nome: str) -> bool:
+    """O mês ("1999-01") é do acervo digitalizado: páginas escaneadas, com OCR."""
+    return date.fromisoformat(nome + "-01") < PRIMEIRO_MES_SEM_OCR
+
+
+def limite_com_ocr(quantidade: int) -> int:
+    """Quantos meses do acervo cabem numa rodada de `quantidade` meses novos."""
+    return min(quantidade, MESES_COM_OCR_POR_RODADA)
+
+
+def dentro_dos_limites(candidatos: list[str], quantidade: int) -> list[str]:
+    """Os primeiros de `candidatos` (em ordem) até `quantidade` meses, com no máximo
+    `limite_com_ocr(quantidade)` do acervo. Cheio o limite do acervo, para no primeiro mês do
+    acervo que sobra: não pula os que faltam para baixar meses mais novos antes deles."""
+    escolhidos: list[str] = []
+    do_acervo = 0
+    for nome in candidatos:
+        if len(escolhidos) >= quantidade:
+            break
+        if com_ocr(nome):
+            if do_acervo >= limite_com_ocr(quantidade):
+                break
+            do_acervo += 1
+        escolhidos.append(nome)
+    return escolhidos
+
+
 def novos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
-    """Os `quantidade` primeiros meses de `nomes` (em ordem) que nunca foram tentados."""
-    return [nome for nome in nomes if not estado.get(nome)][:quantidade]
+    """Os primeiros meses de `nomes` (em ordem) que nunca foram tentados, dentro dos limites da
+    rodada (`dentro_dos_limites`)."""
+    return dentro_dos_limites([nome for nome in nomes if not estado.get(nome)], quantidade)
 
 
 def proximos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
     """Os meses da rodada: primeiro os pendentes de download (fora da conta) e depois os
-    `quantidade` meses novos."""
+    meses novos (`novos`)."""
     return pendentes_de_download(estado, nomes) + novos(estado, nomes, quantidade)
 
 
