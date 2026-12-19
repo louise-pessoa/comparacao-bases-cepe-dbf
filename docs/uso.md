@@ -493,7 +493,11 @@ execução travada não comentam nada. Para isso, o workflow `.github/workflows/
 (`ferramentas/vigia_das_notificacoes.py`) roda no próprio GitHub de hora em hora e confere a data no fim do título de
 cada issue aberta: se ela é anterior ao último horário do Agendador com mais de 2 horas de atraso (download: todo dia
 07:30 e 19:30; rotina: terça a sábado 22:00, horário de Recife), comenta `⏰ Sem notícia` como `github-actions`, com as
-causas prováveis, e a notificação chega. Repete o aviso a cada 24 horas enquanto o título não mudar. Para conferir na
+causas prováveis, e a notificação chega. Exceção: com o título em `⏳ em andamento desde ...`, a execução está viva até
+o limite de tempo da tarefa no Agendador (download: 11 h; rotina: 4 h) mais as 2 horas. A tarefa roda uma execução por
+vez, então o Windows descarta o horário que cai no meio dela (por exemplo, a rodada iniciada à mão às 13:58 com OCR até
+as 23h faz o Windows descartar a das 19:30), e isso não é atraso. Repete o aviso a cada 24 horas enquanto o título não
+mudar. Para conferir na
 hora: aba **Actions** → **Vigia das notificações** → **Run workflow** (o resultado de cada issue fica no resumo da
 execução). Os horários são os padrões dos scripts `agendar_*.ps1`: se registrar a tarefa com outros (`-Manha`,
 `-Noite`, `-Hora`), mude também `AGENDAS` no script do vigia. O GitHub desliga workflows agendados de repositório
