@@ -728,6 +728,28 @@ def _pendente(resultado: ResultadoDoMes, dia: _Dia, motivo: str, registro: loggi
     registro.warning("%s", resultado.avisos[-1])
 
 
+def _pendente_pelo_prazo(resultado: ResultadoDoMes, dia: _Dia, prazo: datetime | None,
+                         registro: logging.Logger) -> None:
+    """O dia que não começou porque a rodada chegou ao limite de tempo: fica pendente, mas sem um
+    aviso por dia. O mês ganha um aviso só (`_avisar_os_dias_do_prazo`). Antes, a rodada de
+    18/12/2026 (9 meses do acervo) mandou 130 linhas iguais, uma por dia, na notificação."""
+    resultado.ocr_pendente[dia.data] = motivo_do_prazo(prazo)
+    registro.info("%s: OCR fica para a próxima vez (%s)", dia.data, motivo_do_prazo(prazo))
+
+
+def _avisar_os_dias_do_prazo(resultado: ResultadoDoMes, prazo: datetime | None, registro: logging.Logger) -> None:
+    """Um aviso por mês com os dias que ficaram sem OCR pelo limite de tempo da rodada."""
+    if prazo is None:  # sem prazo (lote manual), nenhum dia fica pelo limite de tempo
+        return
+    dias = sorted(d for d, motivo in resultado.ocr_pendente.items() if motivo == motivo_do_prazo(prazo))
+    if not dias:
+        return
+    quais = dias[0] if len(dias) == 1 else f"{dias[0]} a {dias[-1]}"
+    resultado.avisos.append(f"{len(dias)} dia(s) sem OCR ({quais}): {motivo_do_prazo(prazo)}; refeitos na próxima "
+                            "vez, sem baixar de novo")
+    registro.warning("%s", resultado.avisos[-1])
+
+
 def _contar_dia(resultado: ResultadoDoMes, dia: _Dia) -> None:
     """O dia lido da pasta (sem download nesta execução) entra nos dias e nas páginas do mês."""
     if dia.data not in resultado.dias:
@@ -771,7 +793,7 @@ def fazer_ocr_do_mes(
             a_fazer.append(dia)
     if a_fazer and passou_do_prazo(prazo):
         for dia in a_fazer:
-            _pendente(resultado, dia, motivo_do_prazo(prazo), registro)
+            _pendente_pelo_prazo(resultado, dia, prazo, registro)
         a_fazer = []
     if a_fazer:
         with ExitStack() as pilha:
@@ -790,6 +812,7 @@ def fazer_ocr_do_mes(
                 processos = processos_do_ocr(getattr(cfg_ocr, "processos", 0))
                 registro.info("OCR de %d dia(s) em %s, %d página(s) por vez...", len(a_fazer), saida, processos)
                 _ocr_dos_dias(leitor, pilha, saida, a_fazer, resultado, registro, prazo, processos)
+    _avisar_os_dias_do_prazo(resultado, prazo, registro)
     if resultado.decretos:
         resultado.conferencia = saida / NOME_DA_CONFERENCIA
         no_csv = acervo_ocr.gravar_csv_do_mes(saida, resultado.conferencia)
@@ -894,10 +917,10 @@ def _ocr_dos_dias(leitor, pilha: ExitStack, saida: Path, dias: list[_Dia], resul
             except (acervo_ocr.ErroOcrDoAcervo, OSError) as erro:  # OSError: JPEG quebrado, disco
                 _pendente(resultado, dia, str(erro), registro)
         for dia in dias[ate:]:
-            _pendente(resultado, dia, motivo_do_prazo(prazo), registro)
+            _pendente_pelo_prazo(resultado, dia, prazo, registro)
         for dia, leituras, sem_tempo in adiados:
             if passou_do_prazo(prazo):
-                _pendente(resultado, dia, motivo_do_prazo(prazo), registro)
+                _pendente_pelo_prazo(resultado, dia, prazo, registro)
                 continue
             try:
                 # Em paralelo, no limite atual (que já caiu, se o PC não dava conta).

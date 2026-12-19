@@ -367,7 +367,8 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
   acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte. Para não chegar a
   esse limite (que mata a rodada sem o aviso do fim no GitHub), depois de **9h30** a rodada não começa nenhum dia novo
   de OCR: termina, avisa, e os dias que faltaram ficam como OCR pendente, refeitos nas rodadas seguintes sem baixar de
-  novo.
+  novo. Na notificação, cada mês ganha um aviso só com esses dias (`17 dia(s) sem OCR (1999/12/08 a 1999/12/31): ...`),
+  não um por dia.
 - Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
   `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
   falha; o detalhe está no `logs\pipeline.log`).
