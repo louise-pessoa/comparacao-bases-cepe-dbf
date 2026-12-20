@@ -803,7 +803,7 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if feitos and feitos[-1].parada else 0
 
 
-def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None = None) -> None:
+def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None = None, com_ocr: bool = True) -> None:
     """Baixa os meses em ordem e, depois de todos, faz o OCR dos meses do acervo (só com a pasta).
     Um mês que falha por um problema dele fica com o problema anotado, e a rodada segue. Possível
     bloqueio do servidor para a rodada na hora (insistir só piora). Com o acervo fora do ar
@@ -814,7 +814,8 @@ def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None
     seguidos assim, a rodada para. Os meses que pararam a rodada, e os seguintes, não contam como
     falha na fila. Passado o `prazo` (rodada automática), nenhum mês novo começa: os que faltam
     ficam sem `baixado` e sem problema (`adiados_pelo_prazo`), e o OCR também respeita o prazo
-    (`fazer_ocr_do_acervo`)."""
+    (`fazer_ocr_do_acervo`). Sem `com_ocr`, só baixa: quem chama faz o OCR depois (a rodada
+    automática faz antes o OCR atrasado de rodadas anteriores)."""
     suspeito: Mes | None = None  # o mês anterior deu acervo fora do ar: é o mês ou o site?
     for i, mes in enumerate(todos):
         if i and acervo_sdoe.passou_do_prazo(prazo):
@@ -844,8 +845,13 @@ def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None
                 log.error("Download interrompido %s: os meses seguintes (%s) não foram baixados; ficam para a "
                           "próxima rodada.", _motivo_da_parada(parados), ", ".join(m.nome for m in todos[i + 1:]))
             break
-    # Também o mês do acervo com falha no meio: os dias completos ficam prontos.
-    _ocr_dos_meses_do_acervo(cfg, [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado], prazo)
+    if com_ocr:
+        _ocr_dos_meses_do_acervo(cfg, meses_do_acervo_baixados(todos), prazo)
+
+
+def meses_do_acervo_baixados(todos: list[Mes]) -> list[Mes]:
+    """Os meses do acervo para o OCR, também o que falhou no meio: os dias completos ficam prontos."""
+    return [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado]
 
 
 def _motivo_da_parada(parados: list[Mes]) -> str:
@@ -1063,7 +1069,7 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                                     rodada_anterior_morta=trava.dona if trava.vencida else "")
             else:
                 notificador.nada_a_fazer("✅ nada a baixar")
-            _baixar_cada_mes(cfg, todos, prazo)
+            _baixar_cada_mes(cfg, todos, prazo, com_ocr=False)  # o OCR vem depois, o atrasado primeiro
             adiados = adiados_pelo_prazo(todos)
             todos = [m for m in todos if m not in adiados]
             if todos:
@@ -1073,10 +1079,14 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             fora_do_ar = _acompanhar_acervo_fora_do_ar(todos)
             # Com o GitHub do notificador da rodada (desligado nele, desligado aqui também).
             _avisar_download_manual(replace(cfg, github=notificador.github), estado)
-            # O OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo).
+            # Primeiro o OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo),
+            # depois o dos meses desta rodada (decisão de 19/12/2026). Antes era o contrário: os 3 meses
+            # novos ocupavam quase toda a rodada, o atrasado ficava com umas 2 h, e os meses mais novos
+            # ficavam prontos antes dos mais antigos (na rodada de 18/12, 1999-12 a 2000-05 sem OCR).
             anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos,
                                                 fila.limite_com_ocr(quantidade))
             _ocr_dos_meses_do_acervo(cfg, anteriores, prazo)
+            _ocr_dos_meses_do_acervo(cfg, meses_do_acervo_baixados(todos), prazo)
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
                 log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))

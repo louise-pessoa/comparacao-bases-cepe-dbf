@@ -297,7 +297,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo
   digitalizado (1999 a 2003, com o OCR, que é demorado e roda depois do download dos meses), depois o S3 e o site
   atual. Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
-  pendentes por rodada), sem baixar de novo. `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
+  pendentes por rodada), sem baixar de novo, **antes** do OCR dos meses novos (decisão de 19/12/2026: assim os meses
+  ficam prontos em ordem, e o OCR atrasado não fica só com o tempo que sobra). `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
   meses novos por rodada (do acervo, no máximo 3 mesmo assim).
 - **Quantos meses novos por rodada** (decisão de 18/12/2026): até **6**, dos quais no máximo **3 do acervo
   digitalizado** (até 2003). O custo de um mês muda com o período (medido em 18/12/2026):
