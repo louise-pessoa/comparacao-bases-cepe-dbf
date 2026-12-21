@@ -9,6 +9,7 @@ import os
 import urllib.error
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -187,6 +188,38 @@ def test_limpar_tira_a_senha_e_corta():
     assert ng.limpar("proxy http://eu:s3nh4@10.0.0.1:8080 fora") == "proxy http://10.0.0.1:8080 fora"
     longo = ng.limpar("x" * (ng.LIMITE_DO_COMENTARIO + 10))
     assert len(longo) < ng.LIMITE_DO_COMENTARIO + 100 and longo.endswith("pipeline.log)")
+
+
+def test_limpar_troca_os_caminhos_locais(monkeypatch):
+    """O repositório é público: nem o nome do usuário do PC nem as pastas dele vão para a issue."""
+    monkeypatch.setattr(ng, "RAIZ", Path(r"C:\Users\Fulana\repos\comparacao"))
+    monkeypatch.setattr(ng.Path, "home", classmethod(lambda cls: Path(r"C:\Users\Fulana")))
+    dbf = Path(r"G:\Meu Drive\DBF\Decretos")
+    texto = ng.limpar(
+        r"erro em C:\Users\Fulana\repos\comparacao\logs\pipeline.log; "
+        r"base: g:\meu drive\DBF\Decretos\Decreto 1.pdf; "
+        r"venv: C:/Users/Fulana/.venv; outro: C:\Users\Beltrano\x.txt; wsl: /home/fulana/x e /mnt/c/Users/ciclano/y; "
+        r"vizinha: C:\Users\Fulana\repos\comparacao2\z; site: https://acervo.sdoe.com.br/home/x",
+        [("<PASTA_DBF>", dbf)],
+    )
+    assert texto == (
+        r"erro em .\logs\pipeline.log; "
+        r"base: <PASTA_DBF>\Decreto 1.pdf; "
+        r"venv: ~/.venv; outro: ~\x.txt; wsl: ~/x e ~/y; "
+        r"vizinha: ~\repos\comparacao2\z; site: https://acervo.sdoe.com.br/home/x"
+    )
+    assert "fulana" not in texto.casefold() and "drive" not in texto.casefold()
+
+
+def test_comentario_sem_o_nome_do_pc_e_sem_a_pasta_dbf(cfg, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("socket.gethostname", lambda: "pc-secreto")
+    falso = GitHubFalso()
+    notificador = ng.Notificador(replace(cfg, github=GITHUB), enviar=falso)
+    notificador.comecou("Meses desta rodada: 2004-01")
+    notificador.terminou(False, [f"2004-01 | sem acesso a {cfg.pasta_dbf / 'Decreto 1.pdf'}"])
+    assert falso.comentarios and all("pc-secreto" not in c for c in falso.comentarios)
+    assert f"<PASTA_DBF>{os.sep}Decreto 1.pdf" in falso.comentarios[-1]
+    assert str(cfg.pasta_dbf) not in falso.comentarios[-1]
 
 
 class OpenerFalso:

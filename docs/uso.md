@@ -488,7 +488,12 @@ O que aparece em cada uma:
 própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
 comentário que começa com ❌ nessas issues; essa resposta chega como notificação para quem acompanha a issue (quem
 a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
-`main`.
+`main`, e só responde a comentário da dona do repositório (a conta do token): o repositório é público, e o comentário
+"❌" de qualquer outra conta não vira aviso de falha.
+
+**O que não vai para a issue (repositório público):** o nome do PC e os caminhos locais. Antes de sair do PC, o texto
+troca a pasta do repositório por `.`, a `PASTA_DBF` por `<PASTA_DBF>` e a pasta do usuário (`C:\Users\nome`) por `~`;
+um endereço com usuário e senha (proxy) perde a senha. O caminho completo continua no `logs\pipeline.log`.
 
 **Vigia (execução que nem rodou):** PC desligado ou sem rede, tarefa do Agendador desativada, token vencido ou uma
 execução travada não comentam nada. Para isso, o workflow `.github/workflows/vigia-das-notificacoes.yml`

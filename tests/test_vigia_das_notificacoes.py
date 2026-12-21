@@ -186,3 +186,13 @@ def test_o_vigia_so_usa_a_biblioteca_padrao():
     importados = {linha.split()[1].split(".")[0] for linha in codigo.splitlines()
                   if linha.startswith(("import ", "from "))}
     assert importados <= {"__future__", "json", "os", "re", "sys", "urllib", "dataclasses", "datetime", "typing"}
+
+
+def test_a_chamada_nao_segue_redirecionamento():
+    """O urllib reenviaria o token ao novo endereço, mesmo de outro servidor: o vigia recusa."""
+    import urllib.error
+    import urllib.request
+
+    pedido = urllib.request.Request(vigia.API + "/repos/dona/repo/issues", headers={"Authorization": "Bearer x"})
+    with pytest.raises(urllib.error.HTTPError, match="redirecionamento recusado"):
+        vigia._SemRedirecionamento().redirect_request(pedido, None, 302, "Found", {}, "https://outro.exemplo/x")
