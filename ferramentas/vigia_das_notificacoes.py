@@ -40,6 +40,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -177,7 +178,17 @@ def vigiar(repositorio: str, chamar: Chamar, agora: datetime) -> list[str]:
     return resumo
 
 
-def chamar_pela_rede(token: str) -> Chamar:
+class _SemRedirecionamento(urllib.request.HTTPRedirectHandler):
+    """O urllib reenvia o Authorization ao seguir um redirecionamento, mesmo para outro servidor:
+    recusado, como na captura (o token só vai para a API do GitHub)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise urllib.error.HTTPError(req.full_url, code, f"redirecionamento recusado para {newurl}", headers, fp)
+
+
+def chamar_pela_rede(token: str, opener: urllib.request.OpenerDirector | None = None) -> Chamar:
+    opener = opener or urllib.request.build_opener(_SemRedirecionamento())
+
     def chamar(metodo: str, caminho: str, corpo: dict[str, Any] | None) -> Any:
         pedido = urllib.request.Request(
             API + caminho, method=metodo,
@@ -186,7 +197,7 @@ def chamar_pela_rede(token: str) -> Chamar:
                      "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json",
                      "User-Agent": "dbf-cepe-vigia"},
         )
-        with urllib.request.urlopen(pedido, timeout=30) as resposta:
+        with opener.open(pedido, timeout=30) as resposta:
             return json.loads(resposta.read().decode("utf-8") or "null")
 
     return chamar
