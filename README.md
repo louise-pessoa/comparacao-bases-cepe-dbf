@@ -7,7 +7,9 @@ publicados pela CEPE no Diário Oficial de Pernambuco:
 - descarta o que a DBF já tem e reconhece republicações (o mesmo número publicado de novo, em outra data);
 - recria cada decreto e edital inédito em um PDF limpo e linear, mais fácil de ler por IA ("Normalização na Fonte"),
   e a errata como `Decreto N Errata.pdf` / `Edital NNN-AAAA Errata.pdf`, no formato da base;
-- cataloga, só para leitura, decretos, editais, portarias, erratas e republicações.
+- cataloga, só para leitura, decretos, editais, portarias, despachos (presumidos), erratas e republicações;
+- reconhece o edital da DBF que tira o efeito de outro (cancelamento ou revogação) e o grava mesmo sem citar
+  programa: a DBF não publica despacho para isso ([detalhes](docs/funcionamento.md#cancelamento-de-edital-e-despacho)).
 
 Análise semântica dos atos **não** faz parte do projeto.
 
