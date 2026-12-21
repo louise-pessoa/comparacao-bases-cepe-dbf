@@ -5,8 +5,10 @@
 # notifica ninguém do que a pessoa mesma fez. Quando o comentário é de falha (começa com ❌), este
 # workflow responde como github-actions: o comentário de outra conta chega como notificação (celular
 # e e-mail) para quem acompanha a issue. Só as issues das notificações (pelo começo do título, o
-# `Assunto.titulo` de cada uma) e só comentário de falha: os outros comentários do repositório nem
-# iniciam o job (o `if` é avaliado antes).
+# `Assunto.titulo` de cada uma), só comentário de falha e só comentário da dona do repositório (a
+# conta do token do PC): os outros comentários do repositório nem iniciam o job (o `if` é avaliado
+# antes). O repositório é público, e sem a conferência do autor qualquer conta do GitHub geraria um
+# falso aviso de falha comentando "❌" numa dessas issues.
 name: Aviso de falha (download, rotina diária e download manual)
 
 on:
@@ -24,7 +26,7 @@ jobs:
        startsWith(github.event.issue.title, 'Rotina diária') ||
        startsWith(github.event.issue.title, 'Download manual pendente')) &&
       startsWith(github.event.comment.body, '❌') &&
-      github.event.comment.user.type != 'Bot'
+      github.event.comment.user.login == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

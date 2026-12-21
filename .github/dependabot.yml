@@ -1,5 +1,6 @@
 # Propõe, por pull request, a atualização das dependências fixadas em
-# requirements*.txt. Os alertas de segurança do Dependabot são ativados à
+# requirements*.txt e das actions dos workflows (fixadas pelo commit, com a
+# versão no comentário). Os alertas de segurança do Dependabot são ativados à
 # parte, nas configurações do repositório no GitHub (Settings > Code security).
 version: 2
 updates:
@@ -8,3 +9,7 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

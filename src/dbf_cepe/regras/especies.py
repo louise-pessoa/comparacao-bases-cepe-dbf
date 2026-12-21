@@ -8,8 +8,8 @@ ser reescrita.
 As RegEx (cabeçalhos e tipos) NÃO ficam aqui: moram em `regras_atos.py`, a fonte única
 das regras de reconhecimento, que também serve o catálogo. Este arquivo as importa e
 acrescenta o que é do pipeline (modelo de decreto, nome de arquivo, escopo por programa e
-por órgão, ano no nome, estrutura do texto). EDITAL e PORTARIA estão definidos, mas
-NÃO ativos: só entram em `ESPECIES_ATIVAS` por decisão da DBF.
+por órgão, ano no nome, estrutura do texto). EDITAL está ativo desde 30/11/2026; PORTARIA e
+DESPACHO estão definidos, mas NÃO ativos: só entram em `ESPECIES_ATIVAS` por decisão da DBF.
 """
 
 from __future__ import annotations
@@ -35,7 +35,10 @@ from dbf_cepe.regras.regras_atos import (
     ORGAOS_PORTARIA_SEFAZ,
     CARGO_ASSINANTE_EDITAL,
     FECHO_EDITAL,
+    CABECALHO_DESPACHO,
+    ORGAOS_DESPACHO_SEFAZ,
     ano_colado_no_cabecalho,
+    anula_edital,
     cabecalhos_de_edital_em_linhas,
     numero_e_ano_do_cabecalho,
     orgao_do_cabecalho,
@@ -96,6 +99,10 @@ class Especie:
     # Órgãos (sigla do cabeçalho) cujos atos entram no escopo. None = a espécie
     # não se divide por órgão (decreto). Usado por edital e portaria.
     orgaos_do_escopo: frozenset[str] | None = None
+    # O ato de um órgão do escopo entra mesmo sem citar programa quando isto é verdade no texto
+    # dele (do cabeçalho em diante). Edital e despacho da DBF que tiram o efeito de outro edital
+    # ("torna sem efeito o Edital DBF nº 142/2022") não citam o programa (decisão de 21/12/2026).
+    entra_sem_programa: Callable[[str], bool] | None = None
     # Estrutura do texto (etapa 4, normalizador). Cada linha do ato que casar
     # com um destes padrões abre um parágrafo novo; as demais continuam o
     # parágrafo anterior (o texto do Diário vem quebrado em linhas fixas).
@@ -354,6 +361,8 @@ EDITAL = Especie(
     tipos=tuple(Tipo(nome, padrao, None, evidencia) for nome, padrao, evidencia in _REGRAS_TIPOS_EDITAL),
     programas=PROGRAMAS_DE_CREDENCIAMENTO,
     orgaos_do_escopo=ORGAOS_EDITAL_SEFAZ,
+    # O edital de cancelamento ou revogação da DBF só cita o edital anulado, não o programa.
+    entra_sem_programa=anula_edital,
     orgao_do_cabecalho=_orgao_do_edital,
     cabecalhos_em_linhas=cabecalhos_de_edital_em_linhas,
     titulo_do_cabecalho=_titulo_do_edital,
@@ -385,12 +394,41 @@ PORTARIA = Especie(
 )
 
 # ----------------------------------------------------------------------------
+# Despacho (NÃO ATIVO, PRESUMIDO)
+# ----------------------------------------------------------------------------
+
+def _orgao_do_despacho(cabecalho: re.Match[str]) -> str | None:
+    return orgao_do_cabecalho(cabecalho, "Despacho")
+
+
+# Pedido de 21/12/2026: o despacho da DBF que tira o efeito de um edital ("DESPACHO DBF Nº X" /
+# "torna sem efeito o Edital Nº Y"). Nenhum despacho da DBF/DBM nos cadernos de 2010 a 2026: a
+# DBF faz isso por edital (tipos CANCELAMENTO e REVOGACAO do edital). Tudo aqui é presumido, no
+# formato do edital da DBF, e fica fora de ESPECIES_ATIVAS (só o catálogo o reconhece) até a DBF
+# dizer se a base guarda o despacho e com que nome. O nome abaixo é só uma proposta.
+DESPACHO = Especie(
+    nome="Despacho",
+    cabecalho=CABECALHO_DESPACHO,
+    padrao_arquivo="{especie} {numero:0>3}-{ano}.pdf",
+    programas=PROGRAMAS_DE_CREDENCIAMENTO,
+    orgaos_do_escopo=ORGAOS_DESPACHO_SEFAZ,
+    entra_sem_programa=anula_edital,
+    orgao_do_cabecalho=_orgao_do_despacho,
+    fecho=FECHO_EDITAL,
+    cargo_assinante=CARGO_ASSINANTE_EDITAL,
+    assinaturas_depois_do_cargo=False,
+    arquivada_na_base=False,
+    layout="edital",
+)
+
+# ----------------------------------------------------------------------------
 # Registro
 # ----------------------------------------------------------------------------
 
 # Espécies tratadas pelo pipeline. O pipeline lê esta tupla na hora de cada chamada (separador,
 # identificador, cascata), não no import. Decisões da DBF: o edital entra (30/11/2026); a
-# portaria não entra (27/11/2026), só é reconhecida pelo catálogo.
+# portaria não entra (27/11/2026), só é reconhecida pelo catálogo. O despacho (21/12/2026) é
+# presumido e também só é reconhecido pelo catálogo.
 ESPECIES_ATIVAS: tuple[Especie, ...] = (DECRETO, EDITAL)
 
 # Espécies que, quando o documento COMEÇA por elas, são reconhecidas como

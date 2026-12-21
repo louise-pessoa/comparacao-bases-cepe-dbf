@@ -252,7 +252,10 @@ páginas por vez o OCR terminou: se for sempre bem menos que o começo, diminua 
 completo (anotado em `dias_do_acervo.json`, com todas as páginas na pasta) nem é consultado no acervo, e a conexão que
 cai sem resposta, ou que recebe erro 5xx do site (como o `503 Service Unavailable` de 16 e 17/12/2026), é tentada
 de novo depois de 15 s, 1 min e 3 min (ou do `Retry-After` que o site pedir, até 10 min). Se o site continuar fora
-do ar, a rodada para nesse mês e não tenta os seguintes; nenhum deles conta como falha nem entra nos pendentes. Se
+do ar num mês, a rodada **tenta o mês seguinte** para saber se é o site todo ou só aquele mês. Se o seguinte responde,
+o erro era do mês: ele fica pendente e conta como falha comum (e, depois de 3, vai para a issue de download manual),
+e a rodada segue com os outros. Só com **dois meses seguidos** sem resposta a rodada para, sem tentar os demais, e
+nenhum deles conta como falha nem entra nos pendentes. Assim, um mês com erro só dele nunca trava a fila. Se
 o acervo **recusar** o pedido (HTTP 403 ou 429, o jeito comum de um site barrar quem pede demais), a rodada também
 para na hora, sem tentar de novo, com o aviso de **possível bloqueio**: espere algumas horas. Ele para o lote se o
 acervo não tiver o mês, se o site do acervo falhar, ou
@@ -285,24 +288,39 @@ noite; o **processamento** continua manual (quase todo mês ainda tem algum prob
 histórico estar em dia.
 
 ```powershell
-python -m ferramentas.lote_historico --automatico               # baixa os 3 próximos meses que faltam
+python -m ferramentas.lote_historico --automatico               # baixa os próximos meses que faltam (6; do acervo, 3)
 python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 ```
 
 - **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
   dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os pendentes de
-  download (abaixo) e os 3 meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo digitalizado (1999 a 2003, com o OCR, que é
-  demorado e roda depois do download dos 3 meses), depois o S3 e o site atual. Mês do acervo com OCR pendente conta
-  como baixado; a rodada seguinte refaz o OCR dele (até 3 meses pendentes por rodada), sem baixar de novo.
-  `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos meses por rodada.
+  download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo
+  digitalizado (1999 a 2003, com o OCR, que é demorado e roda depois do download dos meses), depois o S3 e o site
+  atual. Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
+  pendentes por rodada), sem baixar de novo, **antes** do OCR dos meses novos (decisão de 19/12/2026: assim os meses
+  ficam prontos em ordem, e o OCR atrasado não fica só com o tempo que sobra). `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
+  meses novos por rodada (do acervo, no máximo 3 mesmo assim).
+- **Quantos meses novos por rodada** (decisão de 18/12/2026): até **6**, dos quais no máximo **3 do acervo
+  digitalizado** (até 2003). O custo de um mês muda com o período (medido em 18/12/2026):
+
+  | | Acervo (1999–2003, com OCR) | S3 e site atual (2004 em diante, sem OCR) |
+  |---|---|---|
+  | O que baixa | uma imagem por página | um PDF por caderno do dia |
+  | Pedidos ao servidor por mês | cerca de 1.000 | cerca de 70 |
+  | Tempo | download longo e cerca de 3 h de OCR | poucos minutos (50 a 100 MB) |
+
+  No acervo, 3 meses já ocupam a rodada inteira (o OCR é no PC) e o servidor dele é o mais frágil (ficou fora do ar
+  de 16 a 18/12/2026); no S3, 6 meses são uns 400 pedidos e menos de 1 GB. Os meses seguem a ordem: com 3 do acervo, a
+  rodada não pula para 2004; na virada, os últimos do acervo e o S3 completam os 6 (por exemplo, 2003-11, 2003-12 e
+  2004-01 a 2004-04). Os pendentes de download continuam fora da conta, nos dois períodos.
 - **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
   data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
   `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o
   download foi depois do fim dele: um `--so-baixar` no meio do mês não o fecha, e a fila o baixa de novo depois (o
   manifesto não baixa o que já veio, então só os dias que faltavam).
 - **Mês com falha no download** (na rodada automática ou num lote manual, `--so-baixar` ou completo) fica **pendente
-  de download**. A rodada seguinte baixa **primeiro todos os pendentes** e **depois os 3 meses novos** de sempre: o
+  de download**. A rodada seguinte baixa **primeiro todos os pendentes** e **depois os meses novos** de sempre: o
   pendente não ocupa a vaga de um mês novo, então uma falha não atrasa o resto do histórico. O resumo e a notificação
   mostram a lista (`Pendentes de download (vão primeiro na próxima rodada): ...`) e o começo da rodada mostra a ordem
   (`pendentes de download primeiro: 1999-04; depois 1999-08, 1999-09, 1999-10`).
@@ -319,8 +337,13 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 - **Para processar:** o resumo de cada rodada mostra os meses já baixados (`Baixados: 1999-01 a 2004-01, ...`).
   Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
   novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
-  Os meses do acervo (até 2003) não têm processamento: confira os números que ficaram para revisar com
+  Os meses do acervo (até 2003) não têm processamento: confira os números que ficaram para revisar, um por um, com
   `python -m ferramentas.conferir_acervo` (com `--so-processar`, o mês do acervo só refaz o OCR pendente, sem rede).
+  Para ver os itens `revisar` de um ano inteiro de uma vez: `python -m ferramentas.revisao_do_acervo --ano 1999` gera,
+  em `dados\historico\1999`, a `revisao_1999.html` (abra no navegador: cada item com a imagem da página e o link para
+  o PDF do dia) e a `revisao_1999.csv`. O que já tiver sido anotado nela (`valor_correto` e `observacao`) o
+  `conferir_acervo` traz sozinho, sem perguntar de novo
+  ([conferência dos números](#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)).
 - Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
   apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
   de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
@@ -347,7 +370,8 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
   acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte. Para não chegar a
   esse limite (que mata a rodada sem o aviso do fim no GitHub), depois de **9h30** a rodada não começa nenhum dia novo
   de OCR: termina, avisa, e os dias que faltaram ficam como OCR pendente, refeitos nas rodadas seguintes sem baixar de
-  novo.
+  novo. Na notificação, cada mês ganha um aviso só com esses dias (`17 dia(s) sem OCR (1999/12/08 a 1999/12/31): ...`),
+  não um por dia.
 - Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
   `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
   falha; o detalhe está no `logs\pipeline.log`).
@@ -439,6 +463,11 @@ O que aparece em cada uma:
 - `❌ Interrompido`: um erro parou a execução no meio (sobra em `dados\pendentes`, `PASTA_DBF` inacessível, Ctrl+C);
 - `❌ A rodada anterior não terminou` (só no download): a trava dela ficou para trás (PC desligado no meio ou parada pelo
   limite de 11 horas);
+- `⏸️ Parou: acervo fora do ar desde ...` (só no download): o site do acervo não respondeu (503, por exemplo). Não há o
+  que corrigir aqui, então o comentário vem **sem** a marca ❌ (não manda e-mail), e as rodadas seguintes tentam de novo
+  sozinhas. Os meses que nem foram tentados vêm numa linha só (`Não tentados (...)`). Passado **um dia** com o acervo
+  fora do ar, vem `❌ Acervo fora do ar desde ...`, uma vez por dia, para conferir o site no navegador. A contagem fica em
+  `dados\historico\acervo_fora_do_ar.json`, que some na primeira rodada em que o acervo responde;
 - o **título** mostra o último estado (`Rotina diária — ✅ ok em 15/12 22:07`), visível na lista de issues sem abrir
   nada. Uma execução que começou e nunca terminou deixa o título em `⏳ em andamento desde ...`;
 - execução sem nada a fazer só atualiza o título: `✅ nada a baixar` (a fila do download acabou), `⏳ outra rodada ainda
@@ -461,14 +490,23 @@ O que aparece em cada uma:
 própria pessoa fez. Por isso o workflow `.github/workflows/aviso-de-falha.yml` responde, como `github-actions`, a todo
 comentário que começa com ❌ nessas issues; essa resposta chega como notificação para quem acompanha a issue (quem
 a criou acompanha). Ou seja: **falha notifica; o resto se vê abrindo a issue.** O workflow só roda depois de estar na
-`main`.
+`main`, e só responde a comentário da dona do repositório (a conta do token): o repositório é público, e o comentário
+"❌" de qualquer outra conta não vira aviso de falha.
+
+**O que não vai para a issue (repositório público):** o nome do PC e os caminhos locais. Antes de sair do PC, o texto
+troca a pasta do repositório por `.`, a `PASTA_DBF` por `<PASTA_DBF>` e a pasta do usuário (`C:\Users\nome`) por `~`;
+um endereço com usuário e senha (proxy) perde a senha. O caminho completo continua no `logs\pipeline.log`.
 
 **Vigia (execução que nem rodou):** PC desligado ou sem rede, tarefa do Agendador desativada, token vencido ou uma
 execução travada não comentam nada. Para isso, o workflow `.github/workflows/vigia-das-notificacoes.yml`
 (`ferramentas/vigia_das_notificacoes.py`) roda no próprio GitHub de hora em hora e confere a data no fim do título de
 cada issue aberta: se ela é anterior ao último horário do Agendador com mais de 2 horas de atraso (download: todo dia
 07:30 e 19:30; rotina: terça a sábado 22:00, horário de Recife), comenta `⏰ Sem notícia` como `github-actions`, com as
-causas prováveis, e a notificação chega. Repete o aviso a cada 24 horas enquanto o título não mudar. Para conferir na
+causas prováveis, e a notificação chega. Exceção: com o título em `⏳ em andamento desde ...`, a execução está viva até
+o limite de tempo da tarefa no Agendador (download: 11 h; rotina: 4 h) mais as 2 horas. A tarefa roda uma execução por
+vez, então o Windows descarta o horário que cai no meio dela (por exemplo, a rodada iniciada à mão às 13:58 com OCR até
+as 23h faz o Windows descartar a das 19:30), e isso não é atraso. Repete o aviso a cada 24 horas enquanto o título não
+mudar. Para conferir na
 hora: aba **Actions** → **Vigia das notificações** → **Run workflow** (o resultado de cada issue fica no resumo da
 execução). Os horários são os padrões dos scripts `agendar_*.ps1`: se registrar a tarefa com outros (`-Manha`,
 `-Noite`, `-Hora`), mude também `AGENDAS` no script do vigia. O GitHub desliga workflows agendados de repositório
@@ -790,7 +828,7 @@ python -m ferramentas.medir_criterio dados/cadernos  # quantos decretos, por ano
 python -m ferramentas.medir_criterio dados/cadernos --especie Edital  # o mesmo para os editais
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 [--executar]  # vários meses do lote histórico
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --so-baixar   # só o download (ou --so-processar)
-python -m ferramentas.lote_historico --automatico      # download automático: os 3 próximos meses da fila
+python -m ferramentas.lote_historico --automatico      # download automático: os próximos meses da fila
 python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por ROTINA_DIARIA_ATIVA (ver acima)
 python -m ferramentas.medir_ocr dados/historico/2020 --json medicao.json  # como a comparação com a base por OCR decide
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
@@ -876,6 +914,10 @@ estava guardada: a linha é procurada no texto do PDF do dia e, não achando, ab
 | | `d` | desfaz a decisão anterior (do mesmo mês) e volta a ela |
 | | `s` | sai (Ctrl+C também: nada do que já foi decidido se perde) |
 
+- **O que já foi anotado na planilha do ano** (`revisao_AAAA.csv`, da `revisao_do_acervo`: `valor_correto` e
+  `observacao`) vem sozinho, sem perguntar de novo: vira decisão, com a nota `anotado em revisao_AAAA.csv` (e
+  `não passa no dígito verificador`, se for o caso); só com `observacao`, o conferido fica `ver nota`. A planilha não
+  é alterada. Gerada de novo, ela não traz mais os itens já revisados (o `revisao_do_acervo` só lista os `revisar`).
 - Cada decisão é gravada **na hora** em `conferencia_manual.json`, na pasta do mês. No fim de cada mês, o
   `conferencia.csv` é refeito com elas: o item decidido fica com a situação `revisado` e as colunas `conferido` (o
   número, `ilegível` ou `conferido na imagem`) e `nota`, e o resumo do lote histórico passa a contá-lo como revisado,

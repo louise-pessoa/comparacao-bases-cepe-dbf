@@ -176,3 +176,31 @@ def test_caixa_no_pdf_acha_o_numero_pelo_texto(mes):
     assert caixa is not None and abs(caixa[0] - 400) < 6 and abs(caixa[1] - 600) < 20
     assert ca.caixa_no_pdf(mes / f"{NOME}.pdf", 0, "não está na página") is None
     assert ca.caixa_no_pdf(mes / f"{NOME}.pdf", 5, "03.095.118/0001-38") is None
+
+
+def test_respostas_da_planilha_do_ano_vem_sozinhas(mes):
+    from ferramentas import revisao_do_acervo as ra
+
+    planilha = ca.planilha_do_ano(mes)
+    ao.gravar_csv_do_mes(mes, mes / "conferencia.csv")  # o que o OCR do mês grava, e de onde a planilha lê
+    ra.gravar_planilha(ra.itens_do_ano(mes.parent.parent, 1999), planilha)
+    with planilha.open(encoding="utf-8-sig", newline="") as arquivo:
+        linhas = list(csv.DictReader(arquivo, delimiter=";"))
+    for linha in linhas:  # preenchida no Excel
+        if linha["tipo"] == CACEPE:
+            linha["valor_correto"] = "18.1.170.0259408-6"
+        elif linha["tipo"] == CARIMBO:
+            linha["observacao"] = "ilegível no carimbo"
+    with planilha.open("w", encoding="utf-8-sig", newline="") as arquivo:
+        escritor = csv.DictWriter(arquivo, ra.COLUNAS, delimiter=";")
+        escritor.writeheader()
+        escritor.writerows(linhas)
+    antes = planilha.read_bytes()
+    codigo, conversa = rodar(mes, ["s"])
+    assert codigo == 0 and "1999-11: 2 resposta(s) trazida(s) de revisao_1999.csv" in conversa.texto
+    assert "1 item(ns) a revisar" in conversa.texto  # só o CNPJ ficou para perguntar
+    assert situacoes(mes)[1] == (CACEPE, REVISADO, "18.1.170.0259408-6", "anotado em revisao_1999.csv")
+    assert situacoes(mes)[3] == (CARIMBO, REVISADO, ca.VER_NOTA, "ilegível no carimbo; anotado em revisao_1999.csv")
+    assert planilha.read_bytes() == antes  # a planilha não é alterada
+    # De novo: nada é trazido outra vez (já é decisão).
+    assert "trazida" not in rodar(mes, ["s"])[1].texto

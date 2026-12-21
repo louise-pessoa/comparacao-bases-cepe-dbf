@@ -7,7 +7,9 @@ publicados pela CEPE no Diário Oficial de Pernambuco:
 - descarta o que a DBF já tem e reconhece republicações (o mesmo número publicado de novo, em outra data);
 - recria cada decreto e edital inédito em um PDF limpo e linear, mais fácil de ler por IA ("Normalização na Fonte"),
   e a errata como `Decreto N Errata.pdf` / `Edital NNN-AAAA Errata.pdf`, no formato da base;
-- cataloga, só para leitura, decretos, editais, portarias, erratas e republicações.
+- cataloga, só para leitura, decretos, editais, portarias, despachos (presumidos), erratas e republicações;
+- reconhece o edital da DBF que tira o efeito de outro (cancelamento ou revogação) e o grava mesmo sem citar
+  programa: a DBF não publica despacho para isso ([detalhes](docs/funcionamento.md#cancelamento-de-edital-e-despacho)).
 
 Análise semântica dos atos **não** faz parte do projeto.
 
@@ -98,11 +100,11 @@ python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12              # s
 python -m ferramentas.lote_historico --de 2020-03 --ate 2020-12 --executar   # grava na base e apaga os cadernos processados
 python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa (ex.: o download diário)
 python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar --executar  # só processa o já baixado
-python -m ferramentas.lote_historico --automatico   # baixa os 3 próximos meses do histórico (para o agendador)
+python -m ferramentas.lote_historico --automatico   # baixa os próximos meses do histórico (para o agendador)
 ```
 
 O download do histórico roda sozinho, de manhã e à noite, pelo Agendador de Tarefas do Windows: cada rodada baixa
-primeiro os meses que falharam antes (pendentes de download) e depois os 3 meses mais antigos que faltam, de 1999-01 até o mês anterior ao atual (com a rotina diária ligada, até o mês antes do
+primeiro os meses que falharam antes (pendentes de download) e depois os 6 meses mais antigos que faltam (do acervo digitalizado, até 2003, no máximo 3, por causa do OCR), de 1999-01 até o mês anterior ao atual (com a rotina diária ligada, até o mês antes do
 primeiro dela). O processamento continua manual, mês a mês, com `--so-processar`. Com um token do GitHub no `.env`,
 cada rodada comenta numa issue quando começa e quando termina, e a falha chega como notificação no celular; se a
 rodada nem rodar (PC desligado, tarefa desativada, token vencido), um workflow do GitHub que vigia a issue de hora em
@@ -116,7 +118,8 @@ Detalhes: [`docs/uso.md`](docs/uso.md#download-automático-do-histórico---autom
 
 Os meses de antes de 2004 vêm do acervo digitalizado e só têm OCR (nada vai para a base). Os CNPJs e CACEPEs que o
 OCR não conseguiu confirmar se conferem pelo terminal, um por um, com o recorte da imagem aberto ao lado; as
-decisões ficam guardadas e não se perdem quando o OCR roda de novo
+decisões ficam guardadas e não se perdem quando o OCR roda de novo. O que já estiver anotado na planilha
+`revisao_AAAA.csv` (da `revisao_do_acervo`) vem sozinho
 ([como usar](docs/uso.md#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)):
 
 ```powershell

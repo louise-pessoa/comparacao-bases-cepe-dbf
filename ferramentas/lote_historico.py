@@ -5,7 +5,7 @@ Download e processamento são fases separadas: um problema no processamento (ou 
 um mês) não impede o download dos outros meses. As fases também rodam sozinhas:
   --so-baixar     só baixa; segue para o próximo mês mesmo com falha (lista as falhas no fim);
   --so-processar  só processa os cadernos que já estão nas pastas dos meses (não usa a rede);
-  --automatico    só baixa os próximos 3 meses do histórico que ainda faltam, para o agendador do
+  --automatico    só baixa os próximos meses do histórico que ainda faltam, para o agendador do
                   Windows (ver "Download automático" abaixo e ferramentas/download_automatico.py).
 
 Faz o mesmo que o passo a passo de docs/uso.md ("Lote histórico"):
@@ -34,7 +34,8 @@ O processamento para ANTES de gravar qualquer coisa do mês quando:
     a pasta do mês não tem caderno);
   - o download indicou possível bloqueio do servidor (muitos dias com edição, de terça a sábado,
     respondendo só 403: ver captura.suspeita_de_bloqueio; no acervo, HTTP 403 ou 429) ou, no
-    acervo, o site fora do ar (sem resposta ou com erro 5xx depois de todas as tentativas);
+    acervo, o site fora do ar (sem resposta ou com erro 5xx depois de todas as tentativas, em
+    dois meses seguidos: num mês só, é falha comum desse mês);
   - algum decreto da DBF foi reprovado no critério da leitura em cascata (texto cortado ou
     misturado: revisão manual);
   - algum decreto da DBF que a base já tem ficou com similaridade abaixo de 95%;
@@ -53,13 +54,14 @@ Uso (da raiz do repositório, com o .env apontando para a base certa):
     python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-baixar  # só baixa
     python -m ferramentas.lote_historico --de 2026-12 --ate 2026-12 --so-processar [--executar]
     python -m ferramentas.lote_historico --reorganizar [--executar]  # AAAA-MM -> AAAA/AAAA-MM
-    python -m ferramentas.lote_historico --automatico [--meses 3]   # os próximos meses da fila
+    python -m ferramentas.lote_historico --automatico [--meses 6]   # os próximos meses da fila
 
 Download automático (decisão de 11/12/2026): o agendador do Windows roda o --automatico de manhã e
-à noite; cada rodada baixa os 3 meses mais antigos que ainda faltam, de 1999-01 até o mês anterior
+à noite; cada rodada baixa os 6 meses mais antigos que ainda faltam (do acervo, antes de 2004, no
+máximo 3: o OCR é demorado), de 1999-01 até o mês anterior
 ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), e anota o resultado em
 dados/historico/download_automatico.json. Mês com falha no download (no automático ou num lote
-manual) fica pendente de download: a rodada seguinte baixa primeiro os pendentes e depois os 3
+manual) fica pendente de download: a rodada seguinte baixa primeiro os pendentes e depois os
 meses novos de sempre (o pendente não ocupa a vaga de um mês novo). Depois de 3 falhas na rodada
 automática, o mês sai da fila e fica no resumo, até um --so-baixar manual dele dar certo. O processamento
 continua manual (--so-processar), um mês por vez, nos meses que o resumo dá como baixados.
@@ -196,6 +198,7 @@ class Mes:
     problema_no_download: str = ""  # vazio = download sem falha
     bloqueio: bool = False  # o download indicou possível bloqueio do servidor
     fora_do_ar: bool = False  # acervo: o site não respondeu, ou deu erro 5xx, em todas as tentativas
+    nao_tentado: bool = False  # não baixado: um mês anterior da rodada parou o download (`interrompe`)
     parada: str = ""  # motivo da parada do processamento; vazio = mês concluído
     acervo: acervo_sdoe.ResultadoDoMes | None = None  # só nos meses do acervo digitalizado
     ocr_rodou: bool = False  # acervo: o OCR do mês rodou nesta execução
@@ -718,7 +721,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="só baixa os próximos meses do histórico que ainda faltam (para o agendador); "
                        f"--de e --ate são opcionais (padrão: {fila.PRIMEIRO_MES:%Y-%m} até o mês anterior ao atual)")
     parser.add_argument("--meses", type=int, default=fila.MESES_POR_RODADA, metavar="N",
-                        help=f"com --automatico: quantos meses por rodada (padrão {fila.MESES_POR_RODADA})")
+                        help=f"com --automatico: quantos meses novos por rodada (padrão {fila.MESES_POR_RODADA}; "
+                        f"do acervo, antes de 2004, no máximo {fila.MESES_COM_OCR_POR_RODADA})")
     args = parser.parse_args(argv)
     if args.automatico and (args.executar or args.manter_cadernos or args.reorganizar):
         parser.error("--automatico só baixa: não se combina com --executar, --manter-cadernos nem --reorganizar")
@@ -801,12 +805,20 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if feitos and feitos[-1].parada else 0
 
 
-def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None = None) -> None:
+def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None = None, com_ocr: bool = True) -> None:
     """Baixa os meses em ordem e, depois de todos, faz o OCR dos meses do acervo (só com a pasta).
-    Com possível bloqueio do servidor num mês, ou com o acervo fora do ar, não baixa os seguintes
-    (insistir só piora): eles ficam com o problema anotado, sem contar como falha na fila. Passado o `prazo` (rodada
-    automática), nenhum mês novo começa: os que faltam ficam sem `baixado` e sem problema
-    (`adiados_pelo_prazo`), e o OCR também respeita o prazo (`fazer_ocr_do_acervo`)."""
+    Um mês que falha por um problema dele fica com o problema anotado, e a rodada segue. Possível
+    bloqueio do servidor para a rodada na hora (insistir só piora). Com o acervo fora do ar
+    (sem resposta, ou erro 5xx, depois de todas as tentativas) num mês, a rodada tenta o mês
+    seguinte antes de concluir que é o site todo (decisão de 18/12/2026: concluir por um mês só
+    travaria a fila num mês com erro só dele, que vai primeiro em toda rodada e nunca contaria
+    falha): se o seguinte responde, o erro era do mês, que conta como falha comum; com dois meses
+    seguidos assim, a rodada para. Os meses que pararam a rodada, e os seguintes, não contam como
+    falha na fila. Passado o `prazo` (rodada automática), nenhum mês novo começa: os que faltam
+    ficam sem `baixado` e sem problema (`adiados_pelo_prazo`), e o OCR também respeita o prazo
+    (`fazer_ocr_do_acervo`). Sem `com_ocr`, só baixa: quem chama faz o OCR depois (a rodada
+    automática faz antes o OCR atrasado de rodadas anteriores)."""
+    suspeito: Mes | None = None  # o mês anterior deu acervo fora do ar: é o mês ou o site?
     for i, mes in enumerate(todos):
         if i and acervo_sdoe.passou_do_prazo(prazo):
             log.warning("A rodada chegou ao limite de tempo (%s): %s fica(m) para a próxima rodada.",
@@ -815,16 +827,39 @@ def _baixar_cada_mes(cfg: Configuracao, todos: list[Mes], prazo: datetime | None
         baixar_mes(cfg, mes)
         saida.bloco(log, f"FIM DO DOWNLOAD DE {mes.nome}", chave=mes.nome)
         log.log(logging.ERROR if mes.problema_no_download else logging.INFO, "%s", resumo_do_download(mes))
+        if suspeito is not None and not mes.fora_do_ar:
+            # O acervo respondeu (com ou sem falha neste mês): o erro do anterior era só dele.
+            suspeito.fora_do_ar = False
+            saida.aviso(log, "O acervo respondeu em %s, então o erro de %s era só desse mês: ele fica "
+                        "pendente e conta como falha.", mes.nome, suspeito.nome)
+            suspeito = None
+        if mes.fora_do_ar and suspeito is None and todos[i + 1:]:
+            suspeito = mes
+            log.warning("%s: o acervo não respondeu. Tentando %s para ver se é o site todo ou só esse mês.",
+                        mes.nome, todos[i + 1].nome)
+            continue
         if mes.interrompe:
-            motivo = "possível bloqueio do servidor" if mes.bloqueio else "o acervo fora do ar"
+            parados = [suspeito, mes] if suspeito is not None and mes.fora_do_ar else [mes]
             for seguinte in todos[i + 1:]:
-                seguinte.problema_no_download = f"não baixado: download interrompido por {motivo} em {mes.nome}"
+                seguinte.problema_no_download = f"não baixado: download interrompido {_motivo_da_parada(parados)}"
+                seguinte.nao_tentado = True
             if todos[i + 1:]:
-                log.error("%s em %s: os meses seguintes (%s) não foram baixados; ficam para a próxima rodada.",
-                          motivo[0].upper() + motivo[1:], mes.nome, ", ".join(m.nome for m in todos[i + 1:]))
+                log.error("Download interrompido %s: os meses seguintes (%s) não foram baixados; ficam para a "
+                          "próxima rodada.", _motivo_da_parada(parados), ", ".join(m.nome for m in todos[i + 1:]))
             break
-    # Também o mês do acervo com falha no meio: os dias completos ficam prontos.
-    _ocr_dos_meses_do_acervo(cfg, [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado], prazo)
+    if com_ocr:
+        _ocr_dos_meses_do_acervo(cfg, meses_do_acervo_baixados(todos), prazo)
+
+
+def meses_do_acervo_baixados(todos: list[Mes]) -> list[Mes]:
+    """Os meses do acervo para o OCR, também o que falhou no meio: os dias completos ficam prontos."""
+    return [m for m in todos if m.fonte == FONTE_ACERVO and m.baixado]
+
+
+def _motivo_da_parada(parados: list[Mes]) -> str:
+    """"por possível bloqueio do servidor em 2020-03" / "pelo acervo fora do ar em 1999-09 e 1999-10"."""
+    motivo = "por possível bloqueio do servidor" if parados[-1].bloqueio else "pelo acervo fora do ar"
+    return f"{motivo} em {' e '.join(m.nome for m in parados)}"
 
 
 def adiados_pelo_prazo(todos: list[Mes]) -> list[Mes]:
@@ -951,6 +986,9 @@ _JA_NA_NOTIFICACAO = (
     "Pendentes de download (vão primeiro",
     "Os meses com falha vão primeiro",
     "Não começaram (limite de tempo da rodada)",
+    "Download interrompido por possível bloqueio do servidor em",
+    "Download interrompido pelo acervo fora do ar em",
+    "O acervo está fora do ar desde",
 )
 
 
@@ -1014,7 +1052,8 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             notificador.nada_a_fazer("⏳ outra rodada ainda em andamento")
             return 0
         estado = fila.ler_estado(PASTA_HISTORICO)
-        # Primeiro os que falharam antes (fora da conta), depois os `quantidade` meses novos.
+        # Primeiro os que falharam antes (fora da conta), depois até `quantidade` meses novos
+        # (do acervo, no máximo fila.MESES_COM_OCR_POR_RODADA).
         pendentes = fila.pendentes_de_download(estado, nomes)
         novos = fila.novos(estado, nomes, quantidade)
         escolhidos = pendentes + novos
@@ -1032,18 +1071,24 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                                     rodada_anterior_morta=trava.dona if trava.vencida else "")
             else:
                 notificador.nada_a_fazer("✅ nada a baixar")
-            _baixar_cada_mes(cfg, todos, prazo)
+            _baixar_cada_mes(cfg, todos, prazo, com_ocr=False)  # o OCR vem depois, o atrasado primeiro
             adiados = adiados_pelo_prazo(todos)
             todos = [m for m in todos if m not in adiados]
             if todos:
                 estado = fila.ler_estado(PASTA_HISTORICO)  # relido: um --so-baixar manual pode ter anotado algo
                 fila.anotar(estado, _resultados_para_a_fila(todos), hoje, contar_falhas=True)
                 fila.gravar_estado(PASTA_HISTORICO, estado)
+            fora_do_ar = _acompanhar_acervo_fora_do_ar(todos)
             # Com o GitHub do notificador da rodada (desligado nele, desligado aqui também).
             _avisar_download_manual(replace(cfg, github=notificador.github), estado)
-            # O OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo).
-            anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos, quantidade)
+            # Primeiro o OCR que ficou pendente em rodadas anteriores (só a pasta, sem baixar de novo),
+            # depois o dos meses desta rodada (decisão de 19/12/2026). Antes era o contrário: os 3 meses
+            # novos ocupavam quase toda a rodada, o atrasado ficava com umas 2 h, e os meses mais novos
+            # ficavam prontos antes dos mais antigos (na rodada de 18/12, 1999-12 a 2000-05 sem OCR).
+            anteriores = meses_com_ocr_pendente(fila.progresso(estado, nomes).baixados, escolhidos,
+                                                fila.limite_com_ocr(quantidade))
             _ocr_dos_meses_do_acervo(cfg, anteriores, prazo)
+            _ocr_dos_meses_do_acervo(cfg, meses_do_acervo_baixados(todos), prazo)
             saida.fechar(log, "RESUMO DO DOWNLOAD AUTOMÁTICO")
             for mes in todos:
                 log.log(_nivel_do_download(mes), "%s", resumo_do_download(mes))
@@ -1055,7 +1100,9 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                 log.warning("Não começaram (limite de tempo da rodada): %s; ficam para a próxima rodada.",
                             ", ".join(m.nome for m in adiados))
             if todos or anteriores:
-                meses_da_rodada = [resumo_do_download(m) for m in todos] + [
+                tentados = [m for m in todos if not m.nao_tentado]
+                nao_tentados = [m for m in todos if m.nao_tentado]
+                meses_da_rodada = [resumo_do_download(m) for m in tentados] + [
                     f"OCR pendente de rodada anterior: {resumo_do_download(m)}" for m in anteriores]
                 avisos = avisos_sem_os_resumos([a for a in saida_da_rodada() if _sem_o_mes(a) not in meses_da_rodada],
                                                [m.nome for m in todos + anteriores])
@@ -1063,6 +1110,9 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                 notificador.terminou(
                     not any(m.problema_no_download for m in todos),
                     meses_da_rodada
+                    + ([f"Não tentados ({nao_tentados[0].problema_no_download.removeprefix('não baixado: ')}; "
+                        f"ficam para a próxima rodada, sem contar falha): {', '.join(m.nome for m in nao_tentados)}"]
+                       if nao_tentados else [])
                     + [f"Histórico: {len(depois.baixados)} de {depois.total} mês(es) baixados; "
                        f"faltam {len(depois.faltam)}."]
                     + ([f"Pendentes de download (vão primeiro na próxima rodada): {', '.join(depois.pendentes)}"]
@@ -1072,8 +1122,24 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                     + [f"{nome} saiu da fila depois de {fila.LIMITE_DE_TENTATIVAS} falhas ({motivo})"
                        for nome, motivo in depois.desistidos]
                     + (["", "Avisos e erros:"] + avisos if avisos else []),
+                    acervo_fora_do_ar=fora_do_ar.desde if fora_do_ar else None,
+                    avisar=bool(fora_do_ar and fora_do_ar.avisar),
                 )
     return 1 if any(m.problema_no_download for m in todos) else 0
+
+
+def _acompanhar_acervo_fora_do_ar(todos: list[Mes]) -> fila.ForaDoAr | None:
+    """Rodada que parou com o acervo fora do ar: anota (e diz desde quando, e se já é hora de
+    avisar). Rodada em que o acervo respondeu: apaga a anotação. Sem nenhum mês do acervo tentado,
+    não muda nada."""
+    if any(m.fora_do_ar for m in todos):
+        fora = fila.anotar_acervo_fora_do_ar(PASTA_HISTORICO)
+        log.error("O acervo está fora do ar desde %s: o download dele parou nesta rodada.", f"{fora.desde:%d/%m %H:%M}")
+        return fora
+    if any(m.baixado and m.fonte == FONTE_ACERVO and not m.interrompe for m in todos):
+        if fila.acervo_voltou(PASTA_HISTORICO):
+            log.info("O acervo voltou a responder.")
+    return None
 
 
 def descrever_rodada(pendentes: list[str], novos: list[str]) -> str:
@@ -1091,7 +1157,8 @@ def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
     if p.pendentes:
         log.warning("Pendentes de download (vão primeiro na próxima rodada, sem ocupar a vaga dos novos): %s.",
                     ", ".join(p.pendentes))
-    proximos_novos = [nome for nome in p.faltam if nome not in p.pendentes][:fila.MESES_POR_RODADA]
+    proximos_novos = fila.dentro_dos_limites([nome for nome in p.faltam if nome not in p.pendentes],
+                                            fila.MESES_POR_RODADA)
     if proximos_novos:
         log.info("Próximos da fila: %s.", ", ".join(proximos_novos))
     for nome, motivo in p.desistidos:

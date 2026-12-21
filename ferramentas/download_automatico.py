@@ -8,7 +8,9 @@ ainda tem algum problema a resolver à mão), com `--so-processar` nos meses já
 Recebe a pasta do histórico (dados/historico); guarda nela:
   - download_automatico.json: por mês ("1999-01"), {"situacao": "baixado", "em", "cadernos",
     "fonte"} ou {"situacao": "falha", "tentativas", "em", "motivo"};
-  - download_automatico.lock: existe enquanto uma rodada automática baixa (PID e hora dentro).
+  - download_automatico.lock: existe enquanto uma rodada automática baixa (PID e hora dentro);
+  - acervo_fora_do_ar.json: existe enquanto as rodadas param com o acervo fora do ar ({"desde",
+    "avisado"}); some na primeira rodada que o acervo responde.
 
 Decisões e limites:
   - a fila vai do primeiro mês do histórico (PRIMEIRO_MES: 1999-01, o ano do PRODEPE, Lei
@@ -20,8 +22,16 @@ Decisões e limites:
     automático ou o manual (`--so-baixar`, ou o lote completo);
   - mês com falha no download (na rodada automática ou num lote manual) fica PENDENTE DE DOWNLOAD
     (decisão de 15/12/2026): a rodada seguinte baixa primeiro todos os pendentes e, depois, os
-    MESES_POR_RODADA meses novos de sempre. O pendente não ocupa a vaga de um mês novo: antes,
-    cada falha tirava um mês novo da rodada, e o histórico atrasava a cada falha;
+    meses novos de sempre. O pendente não ocupa a vaga de um mês novo: antes, cada falha tirava um
+    mês novo da rodada, e o histórico atrasava a cada falha;
+  - meses novos por rodada (decisão de 18/12/2026): até MESES_POR_RODADA (6), dos quais no
+    máximo MESES_COM_OCR_POR_RODADA (3) do acervo digitalizado (antes de PRIMEIRO_MES_SEM_OCR,
+    2004-01). O limite é do período porque o custo é outro: o mês do acervo é uma imagem por
+    página (cerca de 1.000 pedidos ao servidor do acervo, frágil, e ~3 h de OCR no PC; 3 meses
+    já enchem a rodada), e o mês do S3 ou do site atual é um PDF por caderno do dia (cerca de 70
+    pedidos e 50 a 100 MB, medidos em 18/12/2026, em poucos minutos, sem OCR). Os meses seguem
+    em ordem: com os 3 do acervo, a rodada para nele (não pula para 2004); na virada, os últimos
+    do acervo e o S3 completam os 6 (2003-11, 2003-12 e 2004-01 a 2004-04);
   - depois de LIMITE_DE_TENTATIVAS falhas na rodada automática, o mês sai da fila (para não
     gastar toda rodada num mês que o site não tem) e aparece em todo resumo, até um download
     manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa: é rede,
@@ -41,6 +51,10 @@ Decisões e limites:
     o OCR de 3 meses do acervo (milhares de páginas) passava das 11 horas: o Agendador matava a
     rodada, que não avisava o fim no GitHub, e o título ficava parado em "⏳". A folga até as 11
     horas cobre o dia que está sendo lido e as páginas relidas no fim;
+  - com o acervo fora do ar (503 de 16/12/2026 em diante, dias seguidos), a rodada para sem
+    contar falha, e a notificação não usa a marca de falha (que manda e-mail): o problema é do
+    site, não há o que corrigir aqui. Só depois de AVISO_DO_ACERVO_FORA_DO_AR seguido fora do ar
+    ela notifica, no máximo uma vez a cada AVISO_DO_ACERVO_FORA_DO_AR (`anotar_acervo_fora_do_ar`);
   - enquanto a rodada roda, o Windows não suspende o PC por inatividade (`sem_suspender_o_pc`): a
     rodada da noite, com o PC suspenso no meio, ficava congelada até alguém mexer nele, e a da manhã
     era descartada pelo Agendador (uma execução por vez). A tela pode apagar e a sessão bloquear.
@@ -58,13 +72,19 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from dbf_cepe.captura import PRIMEIRO_DIA_DO_S3
+
 PRIMEIRO_MES = date(1999, 1, 1)
-MESES_POR_RODADA = 3
+MESES_POR_RODADA = 6  # meses novos por rodada (os pendentes vão por fora)
+MESES_COM_OCR_POR_RODADA = 3  # desses, no máximo 3 do acervo digitalizado (com OCR)
+PRIMEIRO_MES_SEM_OCR = PRIMEIRO_DIA_DO_S3  # 2004-01: daí em diante, PDF do S3 ou do site
 LIMITE_DE_TENTATIVAS = 3
 TRAVA_VENCIDA = timedelta(hours=11, minutes=30)
 DURACAO_DA_RODADA = timedelta(hours=9, minutes=30)
 NOME_ESTADO = "download_automatico.json"
 NOME_TRAVA = "download_automatico.lock"
+NOME_FORA_DO_AR = "acervo_fora_do_ar.json"
+AVISO_DO_ACERVO_FORA_DO_AR = timedelta(hours=24)
 
 BAIXADO = "baixado"
 FALHA = "falha"
@@ -124,14 +144,42 @@ def pendentes_de_download(estado: dict[str, dict[str, Any]], nomes: list[str]) -
     return [nome for nome in nomes if pendente_de_download(estado.get(nome))]
 
 
+def com_ocr(nome: str) -> bool:
+    """O mês ("1999-01") é do acervo digitalizado: páginas escaneadas, com OCR."""
+    return date.fromisoformat(nome + "-01") < PRIMEIRO_MES_SEM_OCR
+
+
+def limite_com_ocr(quantidade: int) -> int:
+    """Quantos meses do acervo cabem numa rodada de `quantidade` meses novos."""
+    return min(quantidade, MESES_COM_OCR_POR_RODADA)
+
+
+def dentro_dos_limites(candidatos: list[str], quantidade: int) -> list[str]:
+    """Os primeiros de `candidatos` (em ordem) até `quantidade` meses, com no máximo
+    `limite_com_ocr(quantidade)` do acervo. Cheio o limite do acervo, para no primeiro mês do
+    acervo que sobra: não pula os que faltam para baixar meses mais novos antes deles."""
+    escolhidos: list[str] = []
+    do_acervo = 0
+    for nome in candidatos:
+        if len(escolhidos) >= quantidade:
+            break
+        if com_ocr(nome):
+            if do_acervo >= limite_com_ocr(quantidade):
+                break
+            do_acervo += 1
+        escolhidos.append(nome)
+    return escolhidos
+
+
 def novos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
-    """Os `quantidade` primeiros meses de `nomes` (em ordem) que nunca foram tentados."""
-    return [nome for nome in nomes if not estado.get(nome)][:quantidade]
+    """Os primeiros meses de `nomes` (em ordem) que nunca foram tentados, dentro dos limites da
+    rodada (`dentro_dos_limites`)."""
+    return dentro_dos_limites([nome for nome in nomes if not estado.get(nome)], quantidade)
 
 
 def proximos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:
     """Os meses da rodada: primeiro os pendentes de download (fora da conta) e depois os
-    `quantidade` meses novos."""
+    meses novos (`novos`)."""
     return pendentes_de_download(estado, nomes) + novos(estado, nomes, quantidade)
 
 
@@ -222,6 +270,48 @@ def faixas(nomes: list[str]) -> str:
         partes.append(inicio if inicio == anterior else f"{inicio} a {anterior}")
         inicio = anterior = nome
     return ", ".join(partes)
+
+
+@dataclass(frozen=True)
+class ForaDoAr:
+    """O acervo fora do ar `desde` (a primeira rodada seguida que parou por isso); `avisar`: esta
+    rodada notifica (com a marca de falha)."""
+
+    desde: datetime
+    avisar: bool
+
+
+def anotar_acervo_fora_do_ar(historico: Path, agora: datetime | None = None) -> ForaDoAr:
+    """Anota mais uma rodada parada com o acervo fora do ar. Avisa quando já faz
+    AVISO_DO_ACERVO_FORA_DO_AR que ele está fora, e de novo a cada AVISO_DO_ACERVO_FORA_DO_AR.
+    Arquivo ilegível recomeça a contagem (é só um aviso: não vale parar a rodada por ele)."""
+    agora = agora or datetime.now()
+    arquivo = historico / NOME_FORA_DO_AR
+    desde, avisado = agora, None
+    try:
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+        desde = min(datetime.fromisoformat(dados["desde"]), agora)
+        avisado = datetime.fromisoformat(dados["avisado"]) if dados.get("avisado") else None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    avisar = agora - desde >= AVISO_DO_ACERVO_FORA_DO_AR and (
+        avisado is None or agora - avisado >= AVISO_DO_ACERVO_FORA_DO_AR)
+    historico.mkdir(parents=True, exist_ok=True)
+    conteudo = {"desde": desde.isoformat(timespec="seconds"),
+                "avisado": (agora if avisar else avisado).isoformat(timespec="seconds") if (avisar or avisado) else None}
+    temporario = arquivo.with_suffix(".tmp")
+    temporario.write_text(json.dumps(conteudo, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(temporario, arquivo)
+    return ForaDoAr(desde, avisar)
+
+
+def acervo_voltou(historico: Path) -> bool:
+    """O acervo respondeu: apaga a anotação de fora do ar. True se havia uma."""
+    arquivo = historico / NOME_FORA_DO_AR
+    if not arquivo.exists():
+        return False
+    arquivo.unlink(missing_ok=True)
+    return True
 
 
 class Trava:

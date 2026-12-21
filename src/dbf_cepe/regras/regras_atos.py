@@ -6,7 +6,11 @@ o identificador, o catálogo e as ferramentas usam estas regras. Reconhece, em t
 extraído do PDF de um caderno, estas espécies:
 
     Decreto, Edital, Portaria      -> cabeçalho, número, ano, órgão, tipo, data do ato
+    Despacho (presumido)           -> idem, só com número no cabeçalho
     Errata                         -> ato referido (espécie, número, ano) e destino
+
+Edital e despacho que tiram o efeito de outro edital ("torna sem efeito o Edital DBF nº
+142/2022") trazem esse edital em `ato_referido`.
     Republicação                   -> marcador "(REPUBLICADO ...)" ligado ao ato certo
 
 Uso mínimo:
@@ -341,6 +345,19 @@ CABECALHO_EDITAL_EM_LINHAS = re.compile(
 TIPOS_EDITAL: tuple[tuple[str, re.Pattern[str], str], ...] = (
     # "resolve descredenciar" apareceu em edital da DPC; falta um da DBF: presumido.
     ("DESCREDENCIAMENTO", _inicio(r"(?:Descredenciamento|Descredenciar)\b"), EVIDENCIA_PRESUMIDO),
+    # Edital que tira o efeito de outro edital (decisão de 21/12/2026). A DBF não publica
+    # despacho para isso: publica outro edital, com o título no cabeçalho ou na linha de baixo.
+    # Amostra (cadernos de 2012 a 2024): "EDITAL DBF 148/2022" / "CANCELAMENTO DE EDITAL" / "A
+    # Diretoria [...] – DBF torna sem efeito o Edital DBF nº 142/2022 [...]" (também 161/2022,
+    # 005/2023, 158/2023); "EDITAL DBF Nº 130/2014" / "CANCELAMENTO"; "CANCELAMENTO DE EDITAL DE
+    # CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA" (068/2014); "CANCELAMENTO DE
+    # CREDENCIAMENTO ..." (249/2024); "EDITAL DE CANCELAMENTO DBM Nº 001/2012". Vem antes de
+    # CREDENCIAMENTO, mas o .match() no início já separa os dois.
+    ("CANCELAMENTO", _inicio(r"Cancelamento\b"), EVIDENCIA_AMOSTRA),
+    # "EDITAL DE REVOGAÇÃO DBM Nº 001/2011 - CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA"
+    # (26/11/2011; também 002/2011, 27/12/2011) e "EDITAL DBF Nº 075/2015" / "REVOGAÇÃO DO
+    # CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA" (07/08/2015).
+    ("REVOGACAO", _inicio(r"Revoga[çc][ãâa]o\b"), EVIDENCIA_AMOSTRA),
     ("CREDENCIAMENTO", _inicio(r"Credenciamento\b"), EVIDENCIA_AMOSTRA),
     # "RENOVAÇÃO DO CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA" (Edital DBF 016/2020) e
     # "PRORROGAÇÃO DO CREDENCIAMENTO ..." (017/2020). O Diário às vezes traz "RENOVAÇÂO".
@@ -371,6 +388,28 @@ ORGAOS_EDITAL_SEFAZ = frozenset({"DBF", "DBM"})
 # Órgãos da própria Fazenda que o responsável pelo projeto EXCLUIU da demanda (a DPC não
 # faz parte): reconhecidos, mas sempre fora do escopo.
 ORGAOS_FORA_DA_DEMANDA = frozenset({"DPC"})
+
+# Ato que tira o efeito de um edital: verbo operativo e, logo depois (sem ponto nem
+# ponto e vírgula no meio), o edital com o número. Serve ao edital de cancelamento ou
+# revogação da DBF e ao despacho. Formatos vistos nos cadernos de 2011 a 2024:
+#   torna sem efeito o Edital DBF nº 142/2022              resolve CANCELAR o Edital DBF nº 244/2024
+#   e cancelar o Edital DBF nº 128/2014                     fica cancelado o edital do PROINFRA nº ...
+#   ficam revogados o edital de credenciamento nº 105/2011
+#   Fica revogado, a partir da data de publicação deste edital, o Edital DBF nº 066 ...
+# O substantivo não conta ("considerando o cancelamento do Edital DBF n° 034/2021", no
+# credenciamento que o substitui): "cancela" e "revoga" exigem o fim da palavra.
+ANULACAO_DE_EDITAL = re.compile(
+    r"\b(?:torna(?:r)?\s+sem\s+efeito|cancela(?:r)?|revoga(?:r)?|(?:cancelad|revogad)[oa]s?)\b"
+    r"[^.;]{0,80}?\bedita(?:l|is)\b"
+    r"(?P<qualificador>[^.;\d]{0,60}?)"
+    rf"\s*{_ORDINAL}\s*"
+    rf"(?P<numero>{_NUMERO})"
+    r"(?:\s*/\s*(?P<ano>\d{4}))?",
+    re.IGNORECASE,
+)
+# Até onde, desde o cabeçalho, a anulação é procurada (o edital de cancelamento a traz na
+# primeira frase; mais longe, é outra coisa citada no corpo).
+_JANELA_DA_ANULACAO = 1200
 
 # ----------------------------------------------------------------------------
 # 5. Portaria
@@ -410,6 +449,44 @@ _JANELA_TIPO_PORTARIA = 900  # caracteres depois do cabeçalho
 
 # Portaria da SEFAZ: órgão "SF" no cabeçalho (PORTARIA SF Nº 76, DE 24.04.2026).
 ORGAOS_PORTARIA_SEFAZ = frozenset({"SF"})
+
+# ----------------------------------------------------------------------------
+# 5b. Despacho (PRESUMIDO)
+# ----------------------------------------------------------------------------
+
+# Pedido de 21/12/2026: reconhecer o despacho da DBF que tira o efeito de um edital
+# ("DESPACHO DBF Nº X" / "torna sem efeito o Edital Nº Y"). Nos cadernos do Poder Executivo de
+# 2010 a 2026 (cerca de 4.200 baixados) não há nenhum despacho da DBF/DBM: ela faz isso por
+# edital (tipos CANCELAMENTO e REVOGACAO em TIPOS_EDITAL). Por isso tudo aqui é presumido, com
+# o formato copiado do edital da DBF. Os despachos dos cadernos são de outros órgãos: "DESPACHO
+# HOMOLOGATÓRIO Nº 38, DO DIA ...", "DESPACHO N° 01/2026. PROCESSO N° ... CONSULENTE: ...",
+# "DESPACHO CREDITO EXPORTAÇÃO Nº 001/2026" e centenas de despachos de pessoal sem número.
+INICIO_DESPACHO = re.compile(r"(?m)^[ \t]*DESPACHO\b")
+
+# Só o cabeçalho COM número conta (não há aviso de "sem número", ao contrário do edital): os
+# despachos de pessoal sem número ("DESPACHO DA DIRETORIA DE RECURSOS HUMANOS") são centenas
+# por ano e encheriam o catálogo de linhas a conferir. Mesmo formato do edital:
+#   DESPACHO DBF Nº 001/2026 (presumido)    DESPACHO HOMOLOGATÓRIO Nº 38, DO DIA 23 DE JANEIRO 2026
+#   DESPACHO N° 01/2026. PROCESSO N° ...    DESPACHO CREDITO EXPORTAÇÃO Nº 001/2026
+CABECALHO_DESPACHO = re.compile(
+    r"(?m)^[ \t]*DESPACHO\b"
+    r"(?P<qualificador>[^\n\d]{0,70}?)"
+    rf"(?:\s*{_ORDINAL}\s*|\s+(?=\d+\s*/\s*\d{{4}}))"
+    rf"(?P<numero>{_NUMERO})"
+    r"(?:\s*/\s*(?P<ano>\d{4}))?"
+)
+
+# Tipo = primeiro verbo operativo do despacho (procurado em qualquer ponto da janela, como na
+# portaria). Todos presumidos: nenhum despacho da DBF nos cadernos.
+TIPOS_DESPACHO: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    ("TORNA_SEM_EFEITO", _inicio(r"\btorna(?:r)?\s+sem\s+efeito\b"), EVIDENCIA_PRESUMIDO),
+    ("CANCELAMENTO", _inicio(r"\b(?:cancela(?:r)?|fica(?:m)?\s+cancelad[oa]s?)\b"), EVIDENCIA_PRESUMIDO),
+    ("REVOGACAO", _inicio(r"\b(?:revoga(?:r)?|fica(?:m)?\s+revogad[oa]s?)\b"), EVIDENCIA_PRESUMIDO),
+)
+_JANELA_TIPO_DESPACHO = 900  # caracteres depois do cabeçalho
+
+# Despacho da SEFAZ/DBF: os mesmos órgãos do edital (DBF e DBM).
+ORGAOS_DESPACHO_SEFAZ = ORGAOS_EDITAL_SEFAZ
 
 # ----------------------------------------------------------------------------
 # 6. Errata, retificação e republicação
@@ -538,6 +615,7 @@ _FECHO_POR_ESPECIE = {
     "Decreto": FECHO_DECRETO,
     "Portaria": re.compile(r"\bentra(?:r[áa])?\s+em\s+vigor\b|\bRESOLVE\b|\bPublique-se\b", re.IGNORECASE),
     "Edital": re.compile(r"Recife,?\s*\d", re.IGNORECASE),
+    "Despacho": re.compile(r"Recife,?\s*\d", re.IGNORECASE),
 }
 
 _LIMITE_DATA_DO_FECHO = 3000  # caracteres do ato em que se procura "Recife, <data>"
@@ -573,7 +651,7 @@ _ORGAO_DA_FAZENDA = re.compile(r"\bFAZENDA\b|\bFISCAL\b|\bSEFAZ\b|BENEF[ÍI]CIOS
 class Achado:
     """Um ato (ou errata, ou republicação sem ato) reconhecido no texto."""
 
-    especie: str  # "Decreto" | "Edital" | "Portaria" | "Errata" | "Republicação"
+    especie: str  # "Decreto" | "Edital" | "Portaria" | "Despacho" | "Errata" | "Republicação"
     numero: str | None  # sem separador de milhar ("60929"); None = sem número no cabeçalho
     ano: str | None
     orgao: str | None  # "DBF", "SF", "SEE/SEGP"; None = o cabeçalho não traz órgão
@@ -585,10 +663,12 @@ class Achado:
     sefaz: bool | None = None  # no escopo SEFAZ/DBF? None = não se aplica ou a confirmar
     republicacao: str = ""  # "" | "sim" (logo após o fecho / antes do cabeçalho) | "provavel"
     destino: str | None = None  # errata: "decreto" | "edital" | "portaria" | "outro"
-    ato_referido: str | None = None  # errata: "Decreto 61.560", "Despacho", "?"
-    ref_numero: str | None = None  # errata: número do ato referido, sem milhar
-    ref_ano: str | None = None  # errata: ano do ato referido, quando consta
-    ref_orgao: str | None = None  # errata: órgão do ato referido ("DPC"), quando consta
+    # Errata: o ato que ela corrige. Edital e despacho: o edital de que tiram o efeito
+    # ("Edital DBF 142/2022", `ANULACAO_DE_EDITAL`), quando há.
+    ato_referido: str | None = None  # "Decreto 61.560", "Despacho", "?"
+    ref_numero: str | None = None  # número do ato referido, sem milhar
+    ref_ano: str | None = None  # ano do ato referido, quando consta
+    ref_orgao: str | None = None  # órgão do ato referido ("DPC"), quando consta
     pagina: int | None = None  # base 1, se `inicios_de_pagina` foi passado
     # Órgão lido do título em maiúsculas acima do cabeçalho, quando o cabeçalho não o traz.
     # Pista de baixa confiança: só entra em `sefaz`, nunca em `orgao`.
@@ -618,7 +698,7 @@ def _qualificador(bruto: str, especie: str = "Edital", *, antes_do_numero: bool 
         return None, None
     m = re.match(r"(?:DE|DO|DA)\s+(.+)$", texto)
     if m:
-        if especie == "Portaria":
+        if especie in ("Portaria", "Despacho"):
             return m.group(1), None
         # "DE ADITAMENTO DBM" / "DE CREDENCIAMENTO ... PORTUÁRIA DBM" (2010): a sigla do órgão
         # vem no fim, depois do tipo.
@@ -824,17 +904,27 @@ def _classificar(tipos: tuple[tuple[str, re.Pattern[str], str], ...], texto: str
     return None
 
 
+def _primeiro_tipo(tipos: tuple[tuple[str, re.Pattern[str], str], ...], janela: str) -> str | None:
+    """O tipo cujo padrão aparece primeiro na janela (verbo operativo de portaria e despacho)."""
+    melhor: tuple[int, str] | None = None
+    for nome, padrao, _ in tipos:
+        achou = padrao.search(janela)
+        if achou and (melhor is None or achou.start() < melhor[0]):
+            melhor = (achou.start(), nome)
+    return melhor[1] if melhor else None
+
+
+def tipo_do_despacho(texto: str, fim_cabecalho: int = 0) -> str | None:
+    """Tipo do despacho pelo primeiro verbo operativo depois do cabeçalho (`TIPOS_DESPACHO`)."""
+    return _primeiro_tipo(TIPOS_DESPACHO, texto[fim_cabecalho : fim_cabecalho + _JANELA_TIPO_DESPACHO])
+
+
 def _tipo_da_portaria(texto: str, fim_cabecalho: int) -> str | None:
     janela = texto[fim_cabecalho : fim_cabecalho + _JANELA_TIPO_PORTARIA]
     resolve = _RESOLVE.search(janela)
     if resolve:
         janela = janela[resolve.end() :]
-    melhor: tuple[int, str] | None = None
-    for nome, padrao, _ in TIPOS_PORTARIA:
-        achou = padrao.search(janela)
-        if achou and (melhor is None or achou.start() < melhor[0]):
-            melhor = (achou.start(), nome)
-    return melhor[1] if melhor else None
+    return _primeiro_tipo(TIPOS_PORTARIA, janela)
 
 
 def _tipo_do_decreto(texto: str, fim_cabecalho: int) -> str | None:
@@ -913,6 +1003,29 @@ def ato_referido_da_errata(trecho: str) -> AtoReferido:
     return AtoReferido(
         especie, numero_texto, numero, ano, DESTINOS_ERRATA.get(especie.casefold(), "outro"), orgao
     )
+
+
+def edital_anulado(texto: str, inicio: int = 0, fim: int | None = None) -> AtoReferido | None:
+    """O edital de que o ato tira o efeito ("torna sem efeito o Edital DBF nº 142/2022" ->
+    Edital DBF 142/2022), procurado em `texto[inicio:fim]`, até `_JANELA_DA_ANULACAO`
+    caracteres; None se o ato não anula edital nenhum."""
+    limite = inicio + _JANELA_DA_ANULACAO if fim is None else min(fim, inicio + _JANELA_DA_ANULACAO)
+    achado = ANULACAO_DE_EDITAL.search(texto, inicio, limite)
+    if achado is None:
+        return None
+    orgao = _sigla_no_fim(juntar_linhas(achado["qualificador"]))
+    numero_texto = juntar_linhas(achado["numero"] + (f"/{achado['ano']}" if achado["ano"] else ""))
+    rotulo_do_numero = f"{orgao} {numero_texto}" if orgao else numero_texto
+    return AtoReferido(
+        "Edital", rotulo_do_numero, _numero_sem_milhar(achado["numero"]),
+        achado["ano"] or _ano_do_composto(achado["numero"]), "edital", orgao,
+    )
+
+
+def anula_edital(texto: str) -> bool:
+    """O ato (do cabeçalho em diante) tira o efeito de um edital? Usado no escopo do edital e
+    do despacho da DBF, que entram mesmo sem citar programa (`Especie.entra_sem_programa`)."""
+    return edital_anulado(texto) is not None
 
 
 def _e_linha_de_assinatura(linha: str) -> bool:
@@ -1027,16 +1140,16 @@ def _herdar_titulo_do_bloco(texto: str, atos: list[Achado]) -> list[Achado]:
         anterior = saida[-1] if saida else None
         if (
             anterior is not None
-            and atual.especie in ("Edital", "Portaria")
+            and atual.especie in ("Edital", "Portaria", "Despacho")
             and atual.orgao is None
             and atual.orgao_do_titulo is None
         ):
-            orgaos = ORGAOS_EDITAL_SEFAZ if atual.especie == "Edital" else ORGAOS_PORTARIA_SEFAZ
+            orgaos = ORGAOS_PORTARIA_SEFAZ if atual.especie == "Portaria" else ORGAOS_EDITAL_SEFAZ
             inicio = _fim_da_linha(texto, anterior.posicao)
             titulo = titulo_da_secao(texto[inicio : atual.posicao], atual.posicao - inicio, max_linhas=None)
             origem = "lido do título da seção acima, no fim do trecho do ato anterior"
             if titulo is None and (
-                anterior.especie in ("Edital", "Portaria")
+                anterior.especie in ("Edital", "Portaria", "Despacho")
                 and anterior.orgao_do_titulo is not None
                 and len(texto[anterior.fim : atual.posicao].strip()) <= _SOBRA_MAXIMA_NO_BLOCO
             ):
@@ -1088,7 +1201,7 @@ def _com(achado: Achado, **mudancas) -> Achado:
 
 
 def identificar(texto: str, inicios_de_pagina: list[int] | None = None) -> list[Achado]:
-    """Reconhece decretos, editais, portarias, erratas e republicações no texto de um
+    """Reconhece decretos, editais, portarias, despachos, erratas e republicações no texto de um
     caderno. Devolve os achados na ordem em que aparecem.
 
     `inicios_de_pagina` (opcional): posição, no texto limpo, em que cada página
@@ -1141,11 +1254,13 @@ def identificar(texto: str, inicios_de_pagina: list[int] | None = None) -> list[
             )
         )
 
-    # --- Edital e Portaria: o início da linha reconhece o ato; o cabeçalho completo
-    #     (com número) dá os detalhes. Sem número, o achado sai com aviso.
+    # --- Edital, Portaria e Despacho: o início da linha reconhece o ato; o cabeçalho completo
+    #     (com número) dá os detalhes. Sem número, o achado sai com aviso. No despacho só o
+    #     cabeçalho com número conta (ver CABECALHO_DESPACHO): ele é o próprio início.
     for especie, inicio_re, cabecalho_re, orgaos_sefaz in (
         ("Edital", INICIO_EDITAL, CABECALHO_EDITAL, ORGAOS_EDITAL_SEFAZ),
         ("Portaria", INICIO_PORTARIA, CABECALHO_PORTARIA, ORGAOS_PORTARIA_SEFAZ),
+        ("Despacho", CABECALHO_DESPACHO, CABECALHO_DESPACHO, ORGAOS_DESPACHO_SEFAZ),
     ):
         for inicio in inicio_re.finditer(texto):
             posicao = inicio.start()
@@ -1186,8 +1301,11 @@ def identificar(texto: str, inicios_de_pagina: list[int] | None = None) -> list[
             if especie == "Edital":
                 titulo = _titulo_do_edital(texto, fim_cabecalho, tipo_do_titulo)
                 tipo = _classificar(TIPOS_EDITAL, titulo, inicio=True)
+            elif especie == "Despacho":
+                tipo = tipo_do_despacho(texto, fim_cabecalho)
             else:
                 tipo = _tipo_da_portaria(texto, fim_cabecalho)
+            anulado = edital_anulado(texto, fim_cabecalho, fim) if especie in ("Edital", "Despacho") else None
             orgao_norm = orgao.upper() if orgao else None
             sefaz = (orgao_norm in orgaos_sefaz) if orgao_norm else None
             orgao_do_titulo = None
@@ -1205,6 +1323,10 @@ def identificar(texto: str, inicios_de_pagina: list[int] | None = None) -> list[
                     especie, numero, ano, orgao_norm, tipo, data, posicao, fim,
                     _compactar(texto[posicao : posicao + 200]),
                     sefaz=sefaz, pagina=pagina_de(posicao), orgao_do_titulo=orgao_do_titulo,
+                    ato_referido=anulado.rotulo if anulado else None,
+                    ref_numero=anulado.numero if anulado else None,
+                    ref_ano=anulado.ano if anulado else None,
+                    ref_orgao=anulado.orgao if anulado else None,
                     avisos=tuple(avisos),
                 )
             )

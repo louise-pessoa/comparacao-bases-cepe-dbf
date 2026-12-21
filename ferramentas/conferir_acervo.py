@@ -7,6 +7,10 @@ colava nele se perdia. Aqui cada decisão vai para conferencia_manual.json, na p
 que é tomada; o CSV passa a mostrá-la (situação "revisado", colunas conferido e nota) e o resumo
 do lote não a conta mais como "a revisar" (ferramentas/acervo_ocr.py, "Conferência humana").
 
+O que já foi anotado na planilha do ano (revisao_AAAA.csv, de ferramentas/revisao_do_acervo.py:
+valor_correto e observacao) vem sozinho, sem perguntar de novo: a resposta vira decisão, com a
+nota dizendo de onde veio. A planilha não é alterada.
+
 Para cada item, a ferramenta mostra o dia, a página, o decreto, o motivo e as leituras do OCR
 (dizendo quais passam no dígito verificador) e abre o recorte da imagem com a linha marcada em
 vermelho. Quando o dia foi lido antes de 21/12/2026 (sem a posição da linha guardada), a linha é
@@ -40,6 +44,7 @@ ilegível, 130 com Ctrl+C.
 from __future__ import annotations
 
 import argparse
+import csv
 import os
 import re
 import shutil
@@ -53,7 +58,7 @@ from datetime import datetime
 from pathlib import Path
 
 from dbf_cepe import saida
-from ferramentas import acervo_ocr, acervo_sdoe
+from ferramentas import acervo_ocr, acervo_sdoe, revisao_do_acervo
 from ferramentas.acervo_ocr import CACEPE, CNPJ, REVISADO, REVISAR, ItemDeConferencia
 
 PASTA_HISTORICO = Path("dados/historico")
@@ -62,6 +67,7 @@ _LEITURA = re.compile(r"^(.*) \((\d+)x\)$")
 _NUMERO_DIGITADO = re.compile(r"^[\d\s./\-–]+$")
 ILEGIVEL = "ilegível"
 CONFERIDO_NA_IMAGEM = "conferido na imagem"
+VER_NOTA = "ver nota"  # resposta da planilha só com observacao
 NAO_PASSA = "não passa no dígito verificador; impresso assim na imagem"
 # Recorte: margem em volta da linha (pixels da imagem original) e ampliação para ler os algarismos.
 MARGEM_LATERAL = 220
@@ -131,6 +137,45 @@ def fila_do_mes(pasta: Path, decisoes: dict[str, dict[str, str]], rever: bool = 
                 pdf = pdf if pdf.exists() else None
             fila.append(ItemNaFila(item, chave, imagem, pdf, indice))
     return fila
+
+
+def planilha_do_ano(pasta: Path) -> Path:
+    """A planilha de ferramentas/revisao_do_acervo.py: dados/historico/AAAA/revisao_AAAA.csv."""
+    return pasta.parent / f"revisao_{pasta.parent.name}.csv"
+
+
+def trazer_da_planilha(pasta: Path, decisoes: dict[str, dict[str, str]], escrever: Escrever) -> int:
+    """Passa para `decisoes` as respostas da planilha do ano para os itens do mês ainda a revisar
+    (pelo id da planilha: dia, página, tipo e o que o OCR leu); devolve quantas."""
+    planilha = planilha_do_ano(pasta)
+    try:
+        respostas = revisao_do_acervo.ler_respostas(planilha)
+    except (OSError, csv.Error) as erro:  # aberta no Excel, no Windows
+        saida.imprimir_aviso(f"não deu para ler {planilha} ({erro}): as respostas dela não vieram desta vez.")
+        return 0
+    trazidas = 0
+    for arquivo in sorted(pasta.glob("*.conferencia.json")):
+        crus = acervo_ocr.ler_conferencia_do_dia(arquivo) or []
+        for chave, item in zip(acervo_ocr.chaves(crus), crus, strict=True):
+            if item.situacao != REVISAR or chave in decisoes:
+                continue
+            resposta = respostas.get(f"{item.data}|p{item.pagina}|{item.tipo}|{item.lido}")
+            if not resposta:
+                continue
+            valor = resposta.get("valor_correto", "").removeprefix("'").strip()
+            notas = [resposta.get("observacao", "").removeprefix("'").strip()]
+            if item.tipo in (CNPJ, CACEPE) and len(_algarismos(item.tipo, valor)) == 14:
+                valor = acervo_ocr.formatar(item.tipo, _algarismos(item.tipo, valor))
+                if not _valido(item.tipo, valor):
+                    notas.append("não passa no dígito verificador")
+            notas.append(f"anotado em {planilha.name}")
+            decisoes[chave] = {"conferido": valor or VER_NOTA, "nota": "; ".join(n for n in notas if n),
+                               "quando": datetime.now().isoformat(timespec="seconds")}
+            trazidas += 1
+    if trazidas:
+        acervo_ocr.gravar_decisoes(pasta, decisoes)
+        escrever(f"{pasta.name}: {trazidas} resposta(s) trazida(s) de {planilha.name}.")
+    return trazidas
 
 
 # ----------------------------------------------------------------------------
@@ -438,10 +483,14 @@ def main(argv: list[str] | None = None, perguntar: Perguntar = input, escrever: 
                 raise ErroDeUso(f"{pasta} não existe")
             if not any(pasta.glob("*.conferencia.json")):
                 raise ErroDeUso(f"{pasta} não tem conferência do OCR do acervo (rode o OCR do mês antes)")
-        filas = {pasta: fila_do_mes(pasta, acervo_ocr.ler_decisoes(pasta), args.rever) for pasta in pastas}
+        decisoes = {pasta: acervo_ocr.ler_decisoes(pasta) for pasta in pastas}
     except (ErroDeUso, acervo_ocr.ErroDecisoes) as erro:
         saida.imprimir_erro(str(erro))
         return 2
+    for pasta in pastas:
+        if trazer_da_planilha(pasta, decisoes[pasta], escrever):
+            _refazer_csv(pasta, decisoes[pasta], escrever)
+    filas = {pasta: fila_do_mes(pasta, decisoes[pasta], args.rever) for pasta in pastas}
     com_itens = [pasta for pasta, fila in filas.items() if fila]
     total = sum(len(filas[p]) for p in com_itens)
     if not com_itens:

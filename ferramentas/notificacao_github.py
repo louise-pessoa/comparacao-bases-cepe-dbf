@@ -12,7 +12,8 @@ mesmos da captura). Devolve: comentários numa issue fixa do repositório, uma p
   - ao começar: "⏳ Começou ..." com o que a execução vai fazer;
   - ao terminar: "✅ Terminou sem falha" ou "❌ Terminou com falha" (também "❌ Interrompido",
     "❌ Não começou", com o .env recusado, por exemplo, e "❌ A rodada anterior não terminou"),
-    com o resumo e os avisos e erros;
+    com o resumo e os avisos e erros; "⏸️ Parou: acervo fora do ar" quando o site do acervo não
+    responde (sem a marca de falha: não há o que corrigir aqui), com "❌" só depois de um dia assim;
   - o título da issue mostra o último estado ("Rotina diária — ✅ ok em 11/12 22:05"), que
     aparece na lista de issues sem abrir nada;
   - MANUAL (15/12/2026) é diferente: não acompanha uma execução, e sim a lista dos meses que o
@@ -37,7 +38,10 @@ Decisões (11/12/2026):
     mudou depois do último horário do Agendador e, se não mudou, comenta como github-actions
     (14/12/2026). Por isso todo título leva a data e a hora da última execução;
   - textos longos são cortados (limite do GitHub: 65536 caracteres por comentário), e um endereço
-    com usuário e senha (proxy) perde a senha antes de sair do PC.
+    com usuário e senha (proxy) perde a senha antes de sair do PC;
+  - o repositório é público (21/12/2026): o comentário não leva o nome do PC, e os caminhos locais
+    saem trocados (a pasta do repositório por ".", a PASTA_DBF por "<PASTA_DBF>", a pasta do
+    usuário por "~"), para não publicar o nome de quem usa o PC nem a organização das pastas.
 
 Uso (da raiz do repositório):
     python -m ferramentas.notificacao_github --criar-issue [--rotina | --manual]  # cria a issue e mostra o número
@@ -52,16 +56,17 @@ import argparse
 import json
 import logging
 import re
-import socket
 import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any, Callable, Sequence
 
 from dbf_cepe import captura, proxy, saida
 from dbf_cepe.config import (
+    RAIZ,
     Configuracao,
     ConfiguracaoGithub,
     ErroConfiguracao,
@@ -77,6 +82,12 @@ LIMITE_DO_COMENTARIO = 60000
 TIMEOUT_S = 20
 # Esquema com tamanho limitado: com `\w+` a busca era quadrática num texto longo sem "://".
 _CREDENCIAIS_EM_URL = re.compile(r"\b([A-Za-z][A-Za-z0-9+.-]{0,15}://)[^/\s:@]{1,256}:[^/\s@]{1,256}@")
+# A pasta de um usuário que sobrou depois da troca das pastas conhecidas (C:\Users\nome,
+# /home/nome, /mnt/c/Users/nome): o nome dele não sai do PC. Só no começo de um caminho (não no
+# meio de um endereço, como https://site/home/x).
+_PASTA_DE_USUARIO = re.compile(r"(?i)(?<![\w.:/\\-])(?:[a-z]:|/mnt/[a-z])?[\\/](?:users|home)[\\/][^\\/\s\"'`<>|:]{1,128}")
+# O que pode vir logo depois de um caminho trocado (senão, "C:\proj" trocaria o começo de "C:\proj2").
+_FIM_DO_CAMINHO = r"(?=$|[\\/\s\"'`:,;)\]])"
 
 # (método, caminho da API, corpo) -> resposta já decodificada
 Enviar = Callable[[str, str, dict[str, Any]], dict[str, Any]]
@@ -103,6 +114,8 @@ class Assunto:
 
 _RODAPE = """
 - ⏳ começou; ✅ terminou sem falha; ❌ terminou com falha, foi interrompida ou a anterior não terminou.
+- ⏸️ parou porque o site do acervo está fora do ar (nada a corrigir aqui; tenta de novo na rodada \
+seguinte). Passado um dia assim, vem com ❌, uma vez por dia.
 - O título mostra o último estado.
 - Comentário com ❌ recebe uma resposta do github-actions (workflow `aviso-de-falha.yml`): é ela que \
 chega como notificação no celular e no e-mail.
@@ -161,9 +174,30 @@ def _agora() -> datetime:
     return datetime.now()
 
 
-def limpar(texto: str) -> str:
-    """Tira usuário e senha de endereços (http://u:s@host -> http://host) e corta o texto longo."""
+def _sem_caminhos_locais(texto: str, pastas: Sequence[tuple[str, Path | None]]) -> str:
+    """Troca as `pastas` (rótulo, caminho), a pasta do repositório e a do usuário pelo rótulo de
+    cada uma, da mais longa para a mais curta (a pasta de dentro antes da de fora), sem diferenciar
+    maiúsculas (Windows) e com as duas barras. A pasta de outro usuário que sobrar vira "~"."""
+    trocas: dict[str, str] = {}
+    for rotulo, caminho in [*pastas, (".", RAIZ), ("~", Path.home())]:
+        if caminho is None:
+            continue
+        bruto = str(caminho).rstrip("\\/")
+        if len(bruto) <= 3:  # nunca a raiz de um disco ("C:", "/")
+            continue
+        for forma in (bruto, bruto.replace("\\", "/"), bruto.replace("/", "\\")):
+            trocas.setdefault(forma, rotulo)
+    for forma in sorted(trocas, key=len, reverse=True):
+        rotulo = trocas[forma]
+        texto = re.sub(re.escape(forma) + _FIM_DO_CAMINHO, lambda _: rotulo, texto, flags=re.IGNORECASE)
+    return _PASTA_DE_USUARIO.sub("~", texto)
+
+
+def limpar(texto: str, pastas: Sequence[tuple[str, Path | None]] = ()) -> str:
+    """Tira usuário e senha de endereços (http://u:s@host -> http://host), troca os caminhos locais
+    pelo rótulo (ver `_sem_caminhos_locais`) e corta o texto longo."""
     texto = _CREDENCIAIS_EM_URL.sub(r"\1", texto)
+    texto = _sem_caminhos_locais(texto, pastas)
     if len(texto) > LIMITE_DO_COMENTARIO:
         texto = texto[:LIMITE_DO_COMENTARIO] + "\n\n(cortado: o resto está no logs\\pipeline.log)"
     return texto
@@ -230,7 +264,7 @@ class Notificador:
             saida.aviso(log, "Notificação no GitHub não enviada: %s", limpar(str(erro)))
 
     def _comentar(self, texto: str) -> None:
-        self._chamar("POST", "/comments", {"body": limpar(texto)})
+        self._chamar("POST", "/comments", {"body": limpar(texto, [("<PASTA_DBF>", self._cfg.pasta_dbf)])})
 
     def _titulo(self, estado: str, aberta: bool = True) -> None:
         self._chamar("PATCH", "", {"title": f"{self.assunto.titulo} — {estado}",
@@ -244,8 +278,7 @@ class Notificador:
         Devolve se avisou (ligado e sem erro de rede): só então os novos contam como avisados."""
         agora = _agora()
         if novos:
-            linhas = [f"{MARCA_DE_FALHA} 🛠️ **Download manual necessário** — {agora:%d/%m/%Y %H:%M} "
-                      f"({socket.gethostname()})", "",
+            linhas = [f"{MARCA_DE_FALHA} 🛠️ **Download manual necessário** — {agora:%d/%m/%Y %H:%M}", "",
                       "O download automático desistiu destes meses depois de várias falhas seguidas:"]
             linhas += [f"- **{nome}**: {motivo or 'sem motivo anotado'}" for nome, motivo in novos]
             linhas += ["", "Rode no PC da automação (da raiz do repositório):", "", "```text"]
@@ -276,17 +309,28 @@ class Notificador:
                            "ficou para trás: PC desligado no meio ou parada pelo limite do Agendador). "
                            "O que ela não terminou é feito de novo.")
         self._titulo(f"⏳ em andamento desde {self.inicio:%d/%m %H:%M}")
-        self._comentar(f"⏳ **Começou** {self.assunto.nome} — {self.inicio:%d/%m/%Y %H:%M} "
-                       f"({socket.gethostname()})\n\n{detalhes}")
+        self._comentar(f"⏳ **Começou** {self.assunto.nome} — {self.inicio:%d/%m/%Y %H:%M}\n\n{detalhes}")
 
     def nada_a_fazer(self, estado: str) -> None:
         """Só o título ("✅ nada a baixar", "⏸ desligada"), com a hora: a execução rodou e não tinha o que fazer."""
         self._titulo(f"{estado} (conferido em {_agora():%d/%m %H:%M})")
 
-    def terminou(self, ok: bool, linhas: list[str], interrompido: str = "") -> None:
+    def terminou(self, ok: bool, linhas: list[str], interrompido: str = "",
+                 acervo_fora_do_ar: datetime | None = None, avisar: bool = False) -> None:
+        """`acervo_fora_do_ar`: a rodada parou porque o acervo não responde, desde essa hora. Sem a
+        marca de falha (que notifica), a não ser com `avisar` (já faz um dia)."""
         fim = _agora()
         duracao = f" ({_duracao(fim - self.inicio)})" if self.inicio else ""
-        if interrompido and self.inicio is None:  # parou antes do comecou(): .env, fila, pastas...
+        if acervo_fora_do_ar is not None and not interrompido:
+            desde = f"fora do ar desde {acervo_fora_do_ar:%d/%m %H:%M}"
+            if avisar:
+                cabecalho = (f"{MARCA_DE_FALHA} **Acervo {desde}**: confira o site no navegador "
+                             "(https://acervo.sdoe.com.br); as rodadas continuam tentando sozinhas")
+                estado = f"❌ ACERVO {desde.upper()} (em {fim:%d/%m %H:%M})"
+            else:
+                cabecalho = f"⏸️ **Parou: acervo {desde}**; a próxima rodada tenta de novo"
+                estado = f"⏸ acervo {desde} (em {fim:%d/%m %H:%M})"
+        elif interrompido and self.inicio is None:  # parou antes do comecou(): .env, fila, pastas...
             cabecalho, estado = f"{MARCA_DE_FALHA} **Não começou**: {interrompido}", f"❌ NÃO COMEÇOU em {fim:%d/%m %H:%M}"
         elif interrompido:
             cabecalho, estado = f"{MARCA_DE_FALHA} **Interrompido**: {interrompido}", f"❌ INTERROMPIDO em {fim:%d/%m %H:%M}"
@@ -355,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         resposta = enviar("POST", f"/repos/{github.repositorio}/issues/{numero}/comments",
                           {"body": f"{MARCA_DE_FALHA} 🧪 **Teste da notificação** de {assunto.nome} "
                                    "(não é uma falha de verdade) — "
-                                   f"{_agora():%d/%m/%Y %H:%M} ({socket.gethostname()})"})
+                                   f"{_agora():%d/%m/%Y %H:%M}"})
         print(f"Comentário de teste enviado: {resposta.get('html_url')}")
         print("Em até 1 ou 2 minutos, o github-actions responde na issue e a notificação chega no celular e no "
               "e-mail. Se não chegar: o workflow aviso-de-falha.yml já está na main? (aba Actions do repositório)")

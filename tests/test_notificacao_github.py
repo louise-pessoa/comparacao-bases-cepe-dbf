@@ -9,6 +9,7 @@ import os
 import urllib.error
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -69,10 +70,10 @@ def test_rodada_sem_falha_comenta_o_comeco_e_o_fim(github, monkeypatch):
     assert all(caminho == "/repos/dona/repo/issues/52" + ("/comments" if m == "POST" else "")
                for m, caminho, _ in github.chamadas)
     comeco, fim = github.comentarios
-    assert comeco.startswith("⏳ **Começou**") and "Meses desta rodada: 2004-01, 2004-02, 2004-03" in comeco
+    assert comeco.startswith("⏳ **Começou**") and "Meses desta rodada: 2004-01, 2004-02, 2004-03, 2004-04, 2004-05, 2004-06" in comeco
     assert "Histórico: 0 de 275 mês(es) baixados" in comeco
-    assert fim.startswith("✅ **Terminou sem falha**") and "2004-03: 5 caderno(s) | ok" in fim
-    assert "Histórico: 3 de 275" in fim
+    assert fim.startswith("✅ **Terminou sem falha**") and "2004-06: 5 caderno(s) | ok" in fim
+    assert "Histórico: 6 de 275" in fim
     assert github.titulos[0].startswith("Download automático do histórico — ⏳ em andamento desde")
     assert github.titulos[-1].startswith("Download automático do histórico — ✅ ok em")
 
@@ -100,7 +101,7 @@ def test_github_fora_do_ar_nao_para_o_download(github, monkeypatch, capsys):
     github.erro = ng.ErroNotificacao("sem resposta do GitHub: timeout")
     r = Roteiro(monkeypatch)
     assert lh.main(["--automatico", "--de", "2004-01"]) == 0
-    assert len(r.chamadas) == 3
+    assert len(r.chamadas) == 6
     assert len(github.chamadas) == 1  # desiste na primeira falha, sem esperar de novo a cada aviso
     assert "Notificação no GitHub não enviada: sem resposta do GitHub" in capsys.readouterr().out
 
@@ -187,6 +188,38 @@ def test_limpar_tira_a_senha_e_corta():
     assert ng.limpar("proxy http://eu:s3nh4@10.0.0.1:8080 fora") == "proxy http://10.0.0.1:8080 fora"
     longo = ng.limpar("x" * (ng.LIMITE_DO_COMENTARIO + 10))
     assert len(longo) < ng.LIMITE_DO_COMENTARIO + 100 and longo.endswith("pipeline.log)")
+
+
+def test_limpar_troca_os_caminhos_locais(monkeypatch):
+    """O repositório é público: nem o nome do usuário do PC nem as pastas dele vão para a issue."""
+    monkeypatch.setattr(ng, "RAIZ", Path(r"C:\Users\Fulana\repos\comparacao"))
+    monkeypatch.setattr(ng.Path, "home", classmethod(lambda cls: Path(r"C:\Users\Fulana")))
+    dbf = Path(r"G:\Meu Drive\DBF\Decretos")
+    texto = ng.limpar(
+        r"erro em C:\Users\Fulana\repos\comparacao\logs\pipeline.log; "
+        r"base: g:\meu drive\DBF\Decretos\Decreto 1.pdf; "
+        r"venv: C:/Users/Fulana/.venv; outro: C:\Users\Beltrano\x.txt; wsl: /home/fulana/x e /mnt/c/Users/ciclano/y; "
+        r"vizinha: C:\Users\Fulana\repos\comparacao2\z; site: https://acervo.sdoe.com.br/home/x",
+        [("<PASTA_DBF>", dbf)],
+    )
+    assert texto == (
+        r"erro em .\logs\pipeline.log; "
+        r"base: <PASTA_DBF>\Decreto 1.pdf; "
+        r"venv: ~/.venv; outro: ~\x.txt; wsl: ~/x e ~/y; "
+        r"vizinha: ~\repos\comparacao2\z; site: https://acervo.sdoe.com.br/home/x"
+    )
+    assert "fulana" not in texto.casefold() and "drive" not in texto.casefold()
+
+
+def test_comentario_sem_o_nome_do_pc_e_sem_a_pasta_dbf(cfg, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("socket.gethostname", lambda: "pc-secreto")
+    falso = GitHubFalso()
+    notificador = ng.Notificador(replace(cfg, github=GITHUB), enviar=falso)
+    notificador.comecou("Meses desta rodada: 2004-01")
+    notificador.terminou(False, [f"2004-01 | sem acesso a {cfg.pasta_dbf / 'Decreto 1.pdf'}"])
+    assert falso.comentarios and all("pc-secreto" not in c for c in falso.comentarios)
+    assert f"<PASTA_DBF>{os.sep}Decreto 1.pdf" in falso.comentarios[-1]
+    assert str(cfg.pasta_dbf) not in falso.comentarios[-1]
 
 
 class OpenerFalso:
@@ -365,3 +398,31 @@ def test_criar_issue_manual(monkeypatch, capsys):
     assert "NOTIFICACAO_GITHUB_ISSUE_MANUAL=" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         ng.main(["--testar", "--manual", "--rotina"])
+
+
+
+def test_acervo_fora_do_ar_sem_marca_de_falha_ate_passar_um_dia(github, monkeypatch):
+    # Rodadas de 17 e 18/12/2026: 503 o dia todo. O problema é do site; a ❌ (que manda e-mail) só
+    # vem passado um dia assim.
+    from test_lote_historico import AcervoFalso
+
+    agora = [datetime(2026, 12, 17, 19, 34)]
+    anotar = fila.anotar_acervo_fora_do_ar
+    monkeypatch.setattr(fila, "anotar_acervo_fora_do_ar", lambda historico: anotar(historico, agora[0]))
+    monkeypatch.setattr(ng, "_agora", lambda: agora[0])
+    erro = lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503: Service Unavailable (em 4 tentativas)")
+
+    AcervoFalso(monkeypatch, erro=erro)
+    assert lh.main(["--automatico"]) == 1
+    fim = github.comentarios[-1]
+    assert fim.startswith("⏸️ **Parou: acervo fora do ar desde 17/12 19:34**; a próxima rodada tenta de novo")
+    assert not fim.startswith(ng.MARCA_DE_FALHA)
+    assert "Não tentados (download interrompido pelo acervo fora do ar em 1999-01" in fim
+    assert github.titulos[-1] == "Download automático do histórico — ⏸ acervo fora do ar desde 17/12 19:34 (em 17/12 19:34)"
+
+    agora[0] = datetime(2026, 12, 18, 19, 34)
+    AcervoFalso(monkeypatch, erro=erro)
+    assert lh.main(["--automatico"]) == 1
+    fim = github.comentarios[-1]
+    assert fim.startswith(ng.MARCA_DE_FALHA + " **Acervo fora do ar desde 17/12 19:34**: confira o site")
+    assert github.titulos[-1].startswith("Download automático do histórico — ❌ ACERVO FORA DO AR DESDE 17/12 19:34")

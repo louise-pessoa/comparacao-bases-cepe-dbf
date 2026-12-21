@@ -535,6 +535,10 @@ def test_com_o_prazo_vencido_nenhum_dia_comeca_e_todos_ficam_pendentes(tmp_path)
     assert list(resultado.ocr_pendente) == ["1999/11/29", "1999/11/30"]
     assert "limite de tempo" in resultado.ocr_pendente["1999/11/29"]
     assert dias_sem_ocr(tmp_path) == ["1999/11/29", "1999/11/30"]
+    # Um aviso só para o mês, não um por dia (a notificação de 18/12/2026 teve 130 linhas assim).
+    assert [a for a in resultado.avisos if "limite de tempo" in a] == [
+        f"2 dia(s) sem OCR (1999/11/29 a 1999/11/30): {acervo_sdoe_motivo(resultado)}; refeitos na próxima vez, "
+        "sem baixar de novo"]
 
 
 def test_prazo_que_vence_no_meio_termina_o_dia_lido_e_deixa_o_resto(tmp_path, monkeypatch):
@@ -551,6 +555,9 @@ def test_prazo_que_vence_no_meio_termina_o_dia_lido_e_deixa_o_resto(tmp_path, mo
     assert sorted(leitor.fase_1_lidas) == [1900, 1901, 1902]  # só o primeiro dia
     assert list(resultado.decretos) == ["1999/11/29"] and list(resultado.ocr_pendente) == ["1999/11/30"]
     assert "limite de tempo (15/12 05:00)" in resultado.ocr_pendente["1999/11/30"]
+    assert [a for a in resultado.avisos if "limite de tempo" in a] == [
+        "1 dia(s) sem OCR (1999/11/30): a rodada chegou ao limite de tempo (15/12 05:00); refeitos na próxima vez, "
+        "sem baixar de novo"]
     # Na vez seguinte, sem prazo, só o dia que faltou é lido.
     monkeypatch.undo()
     leitor = LeitorFalso()
@@ -856,3 +863,8 @@ def test_recusa_do_acervo_vira_possivel_bloqueio_sem_insistir(monkeypatch, codig
     with pytest.raises(acervo_sdoe.PossivelBloqueio,
                        match=rf"HTTP {codigo}, pediu 3600 s de espera\): pode ser bloqueio"):
         acervo.dias("1999-06")
+
+
+def acervo_sdoe_motivo(resultado) -> str:
+    """O motivo do prazo como ficou nos dias pendentes (a hora do prazo vem do teste)."""
+    return next(iter(resultado.ocr_pendente.values()))
