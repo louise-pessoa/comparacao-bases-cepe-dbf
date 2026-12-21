@@ -297,7 +297,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo
   digitalizado (1999 a 2003, com o OCR, que é demorado e roda depois do download dos meses), depois o S3 e o site
   atual. Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
-  pendentes por rodada), sem baixar de novo. `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
+  pendentes por rodada), sem baixar de novo, **antes** do OCR dos meses novos (decisão de 19/12/2026: assim os meses
+  ficam prontos em ordem, e o OCR atrasado não fica só com o tempo que sobra). `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
   meses novos por rodada (do acervo, no máximo 3 mesmo assim).
 - **Quantos meses novos por rodada** (decisão de 18/12/2026): até **6**, dos quais no máximo **3 do acervo
   digitalizado** (até 2003). O custo de um mês muda com o período (medido em 18/12/2026):
@@ -367,7 +368,8 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
   acervo, com OCR, podem demorar), e a trava da rodada parada pelo limite vence antes da seguinte. Para não chegar a
   esse limite (que mata a rodada sem o aviso do fim no GitHub), depois de **9h30** a rodada não começa nenhum dia novo
   de OCR: termina, avisa, e os dias que faltaram ficam como OCR pendente, refeitos nas rodadas seguintes sem baixar de
-  novo.
+  novo. Na notificação, cada mês ganha um aviso só com esses dias (`17 dia(s) sem OCR (1999/12/08 a 1999/12/31): ...`),
+  não um por dia.
 - Testar agora: `Start-ScheduledTask -TaskName "DBF CEPE - download do historico"`. Ver o último resultado:
   `Get-ScheduledTaskInfo -TaskName "DBF CEPE - download do historico"` (`LastTaskResult` 0 é sem falha, 1 é mês com
   falha; o detalhe está no `logs\pipeline.log`).

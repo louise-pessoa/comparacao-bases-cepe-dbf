@@ -152,7 +152,8 @@ def test_ocr_pendente_e_refeito_na_rodada_seguinte_sem_baixar_de_novo(cfg, monke
     b.baixados = a.baixados
     assert lh.main(["--automatico", "--meses", "1"]) == 0
     assert b.chamadas == ["acervo 1999-02 em dados/historico/1999/1999-02"]
-    assert b.ocr == ["dados/historico/1999/1999-02", "dados/historico/1999/1999-01"]
+    # O OCR atrasado vem antes do mês novo (decisão de 19/12/2026): os meses ficam prontos em ordem.
+    assert b.ocr == ["dados/historico/1999/1999-01", "dados/historico/1999/1999-02"]
     assert "OCR pendente de rodada anterior: 1999-01: acervo digitalizado, 1 dia(s)" in capsys.readouterr().out
 
     # Nada mais pendente: a rodada seguinte não lê 1999-01 de novo.
