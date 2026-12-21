@@ -19,6 +19,13 @@ Decisões (14/12/2026):
     estar ocupado, e o GitHub atrasa o cron): passou disso sem o título mudar, avisa;
   - os horários são os padrões de agendar_download_historico.ps1 e agendar_rotina.ps1, no horário de
     Recife (sem horário de verão). Mudou lá, mude em AGENDAS;
+  - execução em andamento (título "⏳ em andamento desde dd/mm HH:MM", decisão de 19/12/2026): está
+    viva até o limite de tempo que o Agendador dá à tarefa (`limite`, o -ExecutionTimeLimit do
+    script) mais a TOLERANCIA; o horário seguinte que cai no meio dela não conta. A tarefa tem
+    IgnoreNew: com uma execução rodando, o Windows descarta o horário seguinte sem rodar nada, e o
+    título fica parado. Acontecia com a rodada iniciada à mão à tarde (Start-ScheduledTask às 13:58
+    de 18/12/2026, com OCR até umas 23h): o horário das 19:30 foi descartado e o vigia avisou "Sem
+    notícia" às 21:43, com a rodada rodando. Passado o limite, o Agendador já a matou: avisa;
   - um aviso por vez: com um aviso do vigia há menos de REPETIR, não comenta de novo (avisa todo dia
     enquanto a issue continuar parada, não de hora em hora);
   - só as issues abertas: para desligar o vigia de uma, feche a issue (cada execução do PC a reabre);
@@ -58,18 +65,20 @@ class Agenda:
     dias: frozenset[int]  # datetime.weekday(): 0 = segunda
     quando: str
     script: str  # o que registra a tarefa no Agendador
+    limite: timedelta  # o -ExecutionTimeLimit da tarefa nesse script
     opcao: str  # a do notificacao_github para esta issue ("" ou " --rotina")
 
 
 TODO_DIA = frozenset(range(7))
 AGENDAS = (
     Agenda("Download automático do histórico", "o download automático", (time(7, 30), time(19, 30)), TODO_DIA,
-           "todo dia às 07:30 e às 19:30", "agendar_download_historico.ps1", ""),
+           "todo dia às 07:30 e às 19:30", "agendar_download_historico.ps1", timedelta(hours=11), ""),
     Agenda("Rotina diária", "a rotina diária", (time(22, 0),), frozenset({1, 2, 3, 4, 5}),
-           "de terça a sábado às 22:00", "agendar_rotina.ps1", " --rotina"),
+           "de terça a sábado às 22:00", "agendar_rotina.ps1", timedelta(hours=4), " --rotina"),
 )
 
 _DATA_NO_TITULO = re.compile(r"(\d{2})/(\d{2}) (\d{2}):(\d{2})")
+EM_ANDAMENTO = "⏳ em andamento desde"  # o título de Notificador.comecou (notificacao_github.py)
 
 
 def ultimo_horario(agenda: Agenda, ate: datetime) -> datetime:
@@ -105,6 +114,8 @@ def atraso(agenda: Agenda, titulo: str, criada_em: datetime, agora: datetime) ->
     """(o último sinal de vida, a execução prevista que não deu sinal), ou None se está em dia. Sem
     data no título (a issue acabou de ser criada), vale a data de criação."""
     sinal = data_do_titulo(titulo, agora) or criada_em
+    if EM_ANDAMENTO in titulo and agora - sinal < agenda.limite + TOLERANCIA:
+        return None  # ainda rodando: o Windows descarta o horário que cai no meio (IgnoreNew)
     previsto = ultimo_horario(agenda, agora - TOLERANCIA)
     if sinal >= previsto - FOLGA_DO_RELOGIO:
         return None

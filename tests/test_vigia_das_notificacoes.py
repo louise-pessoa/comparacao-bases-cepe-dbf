@@ -4,7 +4,7 @@ quando o vigia comenta. Sem rede: a API é trocada por um dicionário."""
 from __future__ import annotations
 
 import os
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 import pytest
 
@@ -31,6 +31,9 @@ def test_os_horarios_batem_com_os_scripts_do_agendador():
     assert DOWNLOAD.horarios == (time(7, 30), time(19, 30))
     rotina = open(os.path.join(RAIZ, "ferramentas", ROTINA.script), encoding="utf-8-sig").read()
     assert '$Hora = "22:00"' in rotina and "Tuesday" in rotina and "Saturday" in rotina
+    # O limite de tempo da tarefa, que diz até quando uma execução em andamento está viva.
+    assert "-ExecutionTimeLimit (New-TimeSpan -Hours 11)" in download and DOWNLOAD.limite == timedelta(hours=11)
+    assert "-ExecutionTimeLimit (New-TimeSpan -Hours 4)" in rotina and ROTINA.limite == timedelta(hours=4)
 
 
 def test_ultimo_horario():
@@ -69,6 +72,25 @@ def test_atraso_com_tolerancia():
     # O relógio do PC um pouco atrasado não conta como atraso.
     assert vigia.atraso(DOWNLOAD, "Download automático do histórico — ⏳ em andamento desde 14/12 19:25",
                         criada, quando("2026-12-14 23:00")) is None
+
+
+def test_rodada_em_andamento_que_passa_pelo_horario_seguinte_nao_e_atraso():
+    # 18/12/2026: rodada iniciada à mão às 13:58 (Start-ScheduledTask), com OCR até umas 23h. A tarefa
+    # tem IgnoreNew: o Windows descartou o horário das 19:30 e o título ficou parado em ⏳.
+    titulo = "Download automático do histórico — ⏳ em andamento desde 18/12 13:58"
+    criada = quando("2026-12-01 00:00")
+    assert vigia.atraso(DOWNLOAD, titulo, criada, quando("2026-12-18 21:43")) is None
+    assert vigia.atraso(DOWNLOAD, titulo, criada, quando("2026-12-19 02:57")) is None  # 11 h + 2 h - 1 min
+    # Passado o limite da tarefa (11 h) e a tolerância, o Agendador já a matou: é atraso.
+    assert vigia.atraso(DOWNLOAD, titulo, criada, quando("2026-12-19 02:58")) == (
+        quando("2026-12-18 13:58"), quando("2026-12-18 19:30"))
+
+
+def test_so_o_titulo_de_execucao_em_andamento_ganha_o_limite_da_tarefa():
+    # "outra rodada ainda em andamento" é a execução que não fez nada: o sinal é só o horário dela.
+    titulo = "Download automático do histórico — ⏳ outra rodada ainda em andamento (conferido em 18/12 07:30)"
+    assert vigia.atraso(DOWNLOAD, titulo, quando("2026-12-01 00:00"), quando("2026-12-18 21:43")) == (
+        quando("2026-12-18 07:30"), quando("2026-12-18 19:30"))
 
 
 def test_rotina_no_fim_de_semana_nao_e_atraso():
