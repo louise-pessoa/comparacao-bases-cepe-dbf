@@ -647,6 +647,8 @@ def _resumo_do_acervo(mes: Mes) -> str:
         return f"{texto}, OCR depois do download dos meses"
     texto += (f", {a.total_de_decretos} decreto(s) achados pelo OCR, CNPJ/CACEPE {a.conferidos} confere(m) e "
               f"{a.corrigidos} corrigido(s), {a.a_revisar} a revisar")
+    if a.revisados:
+        texto += f" ({a.revisados} já revisado(s) na imagem)"
     if a.paginas_sem_ocr:
         texto += f" ({a.paginas_sem_ocr} página(s) sem OCR)"
     return f"{texto}, nada vai para a base"
@@ -1143,7 +1145,8 @@ def _resumo_final(
         saida.linha_em_branco(log)
         log.info("Meses do acervo digitalizado (%s): o PDF pesquisável e o .txt de cada dia estão em "
                  "dados\\historico\\AAAA\\AAAA-MM. Os CNPJs e CACEPEs dos decretos foram conferidos pelo dígito "
-                 "verificador: veja o conferencia.csv da pasta (coluna situacao = revisar). Os outros números do "
+                 "verificador: confira os que ficaram para revisar, um por um, com python -m ferramentas.conferir_acervo "
+                 "(o resultado também vai para o conferencia.csv da pasta). Os outros números do "
                  "OCR (NBM, quantidades) não têm como ser conferidos assim: confira na imagem antes de levar um "
                  "decreto para a base.", ", ".join(m.nome for m in do_acervo))
     if feitos and feitos[-1].parada:

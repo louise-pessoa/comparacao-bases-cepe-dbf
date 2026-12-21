@@ -114,6 +114,16 @@ powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.
 
 Detalhes: [`docs/uso.md`](docs/uso.md#download-automático-do-histórico---automatico).
 
+Os meses de antes de 2004 vêm do acervo digitalizado e só têm OCR (nada vai para a base). Os CNPJs e CACEPEs que o
+OCR não conseguiu confirmar se conferem pelo terminal, um por um, com o recorte da imagem aberto ao lado; as
+decisões ficam guardadas e não se perdem quando o OCR roda de novo
+([como usar](docs/uso.md#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)):
+
+```powershell
+python -m ferramentas.conferir_acervo            # todos os meses com algo a revisar
+python -m ferramentas.conferir_acervo 1999-11    # só um mês
+```
+
 Passo a passo, o que conferir em cada etapa e o ano-limite (2020): [`docs/uso.md`](docs/uso.md#lote-histórico).
 
 ### Rotina diária (automática)

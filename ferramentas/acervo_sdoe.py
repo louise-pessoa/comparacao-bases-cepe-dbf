@@ -506,6 +506,8 @@ class ResultadoDoMes:
     conferidos: int = 0  # CNPJs e CACEPEs que passam no dígito verificador como lidos
     corrigidos: int = 0  # ... que a releitura corrigiu
     a_revisar: int = 0  # números sem leitura segura, pés de decreto sob o carimbo e páginas sem OCR
+    revisados: int = 0  # ... já conferidos na imagem (conferencia_manual.json)
+    decisoes: dict[str, dict[str, str]] = field(default_factory=dict)  # as de conferencia_manual.json
     conferencia: Path | None = None  # o conferencia.csv da pasta
     ocr_pendente: dict[str, str] = field(default_factory=dict)  # data -> por que o OCR do dia não terminou
     paginas_sem_ocr: int = 0  # páginas cujo OCR falhou duas vezes (no PDF sem texto, a revisar)
@@ -519,6 +521,7 @@ class ResultadoDoMes:
         self.conferidos += sum(i.situacao == acervo_ocr.CONFERE for i in itens)
         self.corrigidos += sum(i.situacao == acervo_ocr.CORRIGIDO for i in itens)
         self.a_revisar += sum(i.a_revisar for i in itens)
+        self.revisados += sum(i.situacao == acervo_ocr.REVISADO for i in itens)
         self.paginas_sem_ocr += sum(i.tipo == acervo_ocr.PAGINA for i in itens)
         self.ocr_pendente.pop(data, None)
 
@@ -714,12 +717,14 @@ def _terminar_dia(leitor, submeter: Callable[..., Future], saida: Path, dia: _Di
 
 def _registrar(resultado: ResultadoDoMes, dia: _Dia, texto: str, itens: list[acervo_ocr.ItemDeConferencia],
                registro: logging.Logger) -> None:
+    itens = acervo_ocr.aplicar_decisoes(itens, resultado.decisoes)
     resultado.registrar_dia(dia.data, texto, itens)
     contagem = {s: sum(i.situacao == s for i in itens)
-                for s in (acervo_ocr.CONFERE, acervo_ocr.CORRIGIDO, acervo_ocr.REVISAR)}
+                for s in (acervo_ocr.CONFERE, acervo_ocr.CORRIGIDO, acervo_ocr.REVISAR, acervo_ocr.REVISADO)}
     registro.info("  OCR de %s: %s.pdf; decretos no texto: %s; CNPJ/CACEPE: %d confere(m), %d corrigido(s); "
-                  "a revisar: %d", dia.data, dia.nome, ", ".join(resultado.decretos[dia.data]) or "nenhum",
-                  contagem[acervo_ocr.CONFERE], contagem[acervo_ocr.CORRIGIDO], contagem[acervo_ocr.REVISAR])
+                  "a revisar: %d%s", dia.data, dia.nome, ", ".join(resultado.decretos[dia.data]) or "nenhum",
+                  contagem[acervo_ocr.CONFERE], contagem[acervo_ocr.CORRIGIDO], contagem[acervo_ocr.REVISAR],
+                  f" (e {contagem[acervo_ocr.REVISADO]} já revisado(s))" if contagem[acervo_ocr.REVISADO] else "")
 
 
 def _pendente(resultado: ResultadoDoMes, dia: _Dia, motivo: str, registro: logging.Logger) -> None:
@@ -756,6 +761,11 @@ def fazer_ocr_do_mes(
     rodada automática terminar sozinha, antes do limite do Agendador. Levanta OSError só com
     NOME_DOS_DIAS ilegível."""
     resultado = resultado if resultado is not None else ResultadoDoMes()
+    try:
+        resultado.decisoes = acervo_ocr.ler_decisoes(saida)
+    except acervo_ocr.ErroDecisoes as erro:  # o OCR segue; o arquivo fica como está, para ser corrigido
+        resultado.avisos.append(f"conferência humana não aplicada: {erro}")
+        registro.warning("%s", resultado.avisos[-1])
     a_fazer: list[_Dia] = []
     for dia in dias_baixados(saida):
         if datas is not None and dia.data not in datas:
@@ -792,9 +802,17 @@ def fazer_ocr_do_mes(
                 _ocr_dos_dias(leitor, pilha, saida, a_fazer, resultado, registro, prazo, processos)
     if resultado.decretos:
         resultado.conferencia = saida / NOME_DA_CONFERENCIA
-        no_csv = acervo_ocr.gravar_csv_do_mes(saida, resultado.conferencia)
-        registro.info("Conferência dos CNPJs e CACEPEs dos decretos: %s (%d item(ns) a revisar na pasta)",
-                      resultado.conferencia, no_csv)
+        csv_do_mes = acervo_ocr.gravar_csv_do_mes(saida, resultado.conferencia, resultado.decisoes)
+        if csv_do_mes.copia is not None:
+            resultado.avisos.append(
+                f"o {resultado.conferencia.name} tinha sido editado à mão: guardado em {csv_do_mes.copia.name} antes de "
+                "ser refeito. Passe o que estava nele para a conferência pelo terminal "
+                "(python -m ferramentas.conferir_acervo), que não se perde quando o OCR roda de novo")
+            registro.warning("%s", resultado.avisos[-1])
+        registro.info("Conferência dos CNPJs e CACEPEs dos decretos: %s (%d item(ns) a revisar na pasta%s)%s",
+                      resultado.conferencia, csv_do_mes.a_revisar,
+                      f", {csv_do_mes.revisados} já revisado(s)" if csv_do_mes.revisados else "",
+                      ": confira com python -m ferramentas.conferir_acervo" if csv_do_mes.a_revisar else "")
     return resultado
 
 
