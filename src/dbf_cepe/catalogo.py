@@ -2,7 +2,7 @@
 
 `python main.py --catalogar <pasta de cadernos>` lê cada caderno (nada é movido,
 renomeado nem gravado nos cadernos nem na base da DBF), reconhece decretos,
-editais, portarias, erratas e republicações com `regras_atos.identificar` e grava
+editais, portarias, despachos (presumidos), erratas e republicações com `regras_atos.identificar` e grava
 um CSV com um ato por linha. Depois imprime as contagens por espécie e por tipo e a
 lista do que a RegEx não reconheceu por completo (página e trecho): nenhum ato
 some sem aviso.
@@ -19,9 +19,10 @@ Colunas do CSV (nesta ordem):
   - `republicacao`: "sim" (logo após o fecho ou em título acima do edital), "provavel"
     ou "nao"; marcador sem ato associado vira uma linha "Republicação" (a confirmar);
   - `situacao`: "no_escopo", "fora_do_escopo" ou "a_confirmar", seguida de ": <motivo>".
-    Escopo = decreto que cita programa da DBF no cabeçalho; edital de órgão DBF/DBM;
-    portaria de órgão SF QUE CITE programa da DBF (a SF que só designa ou dispensa servidor
-    fica fora). Se o cabeçalho não traz o órgão, vale o título em maiúsculas acima dele
+    Escopo = decreto que cita programa da DBF no cabeçalho; edital (e despacho) de órgão
+    DBF/DBM que cite programa ou que tire o efeito de outro edital ("tira o efeito do Edital
+    DBF 142/2022"); portaria de órgão SF QUE CITE programa da DBF (a SF que só designa ou
+    dispensa servidor fica fora). Se o cabeçalho não traz o órgão, vale o título em maiúsculas acima dele
     ("lido do título da seção"), sem nunca esconder ato que cite programa da DBF: esse fica
     "a_confirmar". O que depende de decisão da DBF (errata entra no catálogo?) fica
     "a_confirmar" em vez de ser decidido aqui.
@@ -42,7 +43,7 @@ from pathlib import Path
 
 from dbf_cepe.pipeline.duplicidade import ja_existe
 from dbf_cepe.saida import marcar, subtitulo, titulo
-from dbf_cepe.regras.especies import DECRETO, EDITAL, PORTARIA
+from dbf_cepe.regras.especies import DECRETO, DESPACHO, EDITAL, PORTARIA
 from dbf_cepe.regras.programas import PROGRAMAS_DBF, PROGRAMAS_DE_CREDENCIAMENTO, cita_programa_so_no_corpo, programas_do_ato
 from dbf_cepe.regras.regras_atos import Achado, identificar
 from dbf_cepe.leitura.separador import AVISO_PAGINAS_SEM_TEXTO, ErroSeparacao, ler_caderno
@@ -136,11 +137,13 @@ def _programas_da_dbf(texto_do_ato: str) -> tuple[str, ...]:
 
 
 def _escopo_por_orgao(achado: Achado, texto_do_ato: str) -> tuple[str, str]:
-    """(situação, detalhe) de edital e portaria.
+    """(situação, detalhe) de edital, despacho e portaria.
 
-    - Órgão do escopo (edital DBF/DBM, portaria SF): edital entra; PORTARIA só entra se citar
-      programa da DBF (a portaria SF 76, que dispensa e designa um servidor, não é de
-      estímulo fiscal). Sem programa, fica fora; programa só no corpo, a confirmar.
+    - Órgão do escopo (edital e despacho DBF/DBM, portaria SF): edital e despacho entram se
+      citarem programa ou se tirarem o efeito de outro edital (`ato_referido`); sem isso, a
+      confirmar. PORTARIA só entra se citar programa da DBF (a portaria SF 76, que dispensa e
+      designa um servidor, não é de estímulo fiscal). Sem programa, fica fora; programa só no
+      corpo, a confirmar.
     - Órgão lido só do TÍTULO da seção (o cabeçalho não o traz) é pista de baixa confiança:
       se aponta outro órgão mas o ato cita programa da DBF, fica a confirmar em vez de
       sumir como fora do escopo."""
@@ -149,12 +152,17 @@ def _escopo_por_orgao(achado: Achado, texto_do_ato: str) -> tuple[str, str]:
     origem = " (lido do título da seção)" if do_titulo else ""
 
     if achado.sefaz is True:
-        if achado.especie == "Edital":
+        if achado.especie in ("Edital", "Despacho"):
+            especie = EDITAL if achado.especie == "Edital" else DESPACHO
             # Credenciamento ligado ao programa pelo texto do edital (PRODEAUTO, Lei do Esporte...).
-            programas = tuple(p.sigla for p in programas_do_ato(texto_do_ato, EDITAL, PROGRAMAS_DE_CREDENCIAMENTO))
+            programas = tuple(p.sigla for p in programas_do_ato(texto_do_ato, especie, PROGRAMAS_DE_CREDENCIAMENTO))
             if programas:
                 return NO_ESCOPO, f"órgão {orgao}{origem}; {', '.join(programas)}"
-            return A_CONFIRMAR, f"órgão {orgao}{origem}: nenhum programa reconhecido no texto do edital"
+            # Cancelamento ou revogação de outro edital: não cita o programa (decisão de 21/12/2026).
+            # Só com o órgão no cabeçalho: o título da seção é pista fraca demais para isso.
+            if achado.ato_referido and not do_titulo:
+                return NO_ESCOPO, f"órgão {orgao}; tira o efeito do {achado.ato_referido}"
+            return A_CONFIRMAR, f"órgão {orgao}{origem}: nenhum programa reconhecido no texto do {achado.especie.lower()}"
         programas = _programas_da_dbf(texto_do_ato)
         if programas:
             return NO_ESCOPO, f"órgão {orgao}{origem}; {', '.join(programas)}"
@@ -193,7 +201,7 @@ def _situacao(achado: Achado, texto_do_ato: str, motivo: str) -> str:
             base, detalhe = A_CONFIRMAR, "programa da DBF citado só no corpo do decreto"
         else:
             base, detalhe = FORA_DO_ESCOPO, "nenhum programa da DBF no cabeçalho"
-    else:  # Edital e Portaria: pelo órgão (do cabeçalho ou, na falta dele, do título da seção)
+    else:  # Edital, Despacho e Portaria: pelo órgão (do cabeçalho ou, na falta dele, do título da seção)
         base, detalhe = _escopo_por_orgao(achado, texto_do_ato)
 
     if motivo:  # sem número, possível citação...: não dá para afirmar o escopo
@@ -359,14 +367,14 @@ def resumo_em_texto(resultado: ResultadoDoCatalogo, destino: Path | None = None,
         + "."
     )
     por_especie = Counter(linha.especie for linha in linhas)
-    ordem = ("Decreto", "Edital", "Portaria", "Errata", "Republicação")
+    ordem = ("Decreto", "Edital", "Portaria", "Despacho", "Errata", "Republicação")
     saida += ["", subtitulo("POR ESPÉCIE")]
     if por_especie:
         saida += [f"{por_especie[e]:5d}  {e}" for e in ordem if por_especie[e]]
     else:
         saida.append("nenhum ato reconhecido")
     saida += ["", subtitulo("POR TIPO")]
-    for especie in ordem[:3]:
+    for especie in ordem[:4]:
         tipos = Counter(linha.tipo or "(sem tipo: a confirmar)" for linha in linhas if linha.especie == especie)
         if tipos:
             saida.append(f"{especie}: " + ", ".join(f"{t} {n}" for t, n in tipos.most_common()))

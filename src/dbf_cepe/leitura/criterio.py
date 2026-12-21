@@ -49,9 +49,11 @@ JANELA_DA_ABERTURA = 1800
 
 def da_dbf(ato: AtoSeparado) -> bool:
     """O ato é de programa da DBF: o cabeçalho cita um programa e, se o programa estiver
-    só nos considerandos, a ementa tem tipo reconhecido (ver `fora_por_ementa_sem_tipo`)."""
+    só nos considerandos, a ementa tem tipo reconhecido (ver `fora_por_ementa_sem_tipo`). O
+    edital da DBF que torna sem efeito outro edital entra sem citar programa
+    (`Especie.entra_sem_programa`)."""
     programas = programas_do_ato(ato.texto, ato.especie)
-    return em_escopo(ato.especie, programas, ato.orgao) and not fora_por_ementa_sem_tipo(ato)
+    return em_escopo(ato.especie, programas, ato.orgao, ato.texto) and not fora_por_ementa_sem_tipo(ato)
 
 
 def fora_por_ementa_sem_tipo(ato: AtoSeparado) -> bool:

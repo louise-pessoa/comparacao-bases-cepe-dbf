@@ -8,7 +8,9 @@ pelo projeto aparecem com a data.
 - O **pipeline** (etapas 1b a 5) trata **decretos**, **editais** e as **erratas** deles (o edital entrou em 30/11/2026,
   a errata em 01/12/2026; ver "Nova espécie" e "Errata"). A portaria é só reconhecida pelo catálogo: não entra (decisão
   da DBF de 27/11/2026).
-- Edital: só os da DBF/DBM que citam programa (o mesmo escopo do catálogo), gravados como `Edital 035-2026.pdf`.
+- Edital: só os da DBF/DBM que citam programa (o mesmo escopo do catálogo), gravados como `Edital 035-2026.pdf`. O
+  edital da DBF/DBM que tira o efeito de outro edital entra mesmo sem citar programa (ver "Cancelamento de edital e
+  despacho").
 - Dentro dos decretos, só interessam os de **programas de benefício fiscal da DBF** (`regras/programas.py`). Crédito
   suplementar, utilidade pública e outros assuntos são ignorados.
 - Cada decreto que a DBF não tem ganha o próprio PDF; os decretos não são agrupados como no Diário.
@@ -520,7 +522,7 @@ recuperação; a regressão do separador (nível 1) segue idêntica.
 
 ## Catálogo
 
-Reconhece decretos, editais, portarias, erratas e republicações no texto dos cadernos. As RegEx ficam em
+Reconhece decretos, editais, portarias, despachos (presumidos), erratas e republicações no texto dos cadernos. As RegEx ficam em
 `regras/regras_atos.py`, a fonte única das regras de reconhecimento: `especies.py`, `separador.py`, `programas.py` e
 `pipeline/errata.py` importam dele. A tabela de exemplos (entrada -> resultado esperado) fica em
 `tests/test_regras_atos.py`.
@@ -551,7 +553,8 @@ acaba de ser validado contra a base e a mudança fica para depois das etapas da 
 | Espécie | No escopo quando |
 |---|---|
 | Decreto | cita programa da DBF no cabeçalho |
-| Edital | órgão `DBF` ou `DBM` **e** programa reconhecido no texto (a situação traz o programa, ex.: `no_escopo: órgão DBF; PRODEAUTO`); DBF sem programa reconhecido fica `a_confirmar` |
+| Edital | órgão `DBF` ou `DBM` **e** programa reconhecido no texto (a situação traz o programa, ex.: `no_escopo: órgão DBF; PRODEAUTO`) **ou** o edital tira o efeito de outro edital (`no_escopo: órgão DBF; tira o efeito do Edital DBF 142/2022`); DBF sem nenhum dos dois fica `a_confirmar` |
+| Despacho | o mesmo do edital (presumido: não há despacho da DBF nos cadernos) |
 | Portaria | órgão `SF` **e** programa da DBF citado no texto; SF que só designa ou dispensa servidor fica `fora_do_escopo` |
 | Errata | o ato referido é da DBF (ver abaixo) |
 
@@ -593,6 +596,58 @@ acaba de ser validado contra a base e a mudança fica para depois das etapas da 
   sinalizada, não descartada.
 - O tipo da portaria é o primeiro verbo operativo; os verbos não vistos nos cadernos saem sem tipo.
 
+## Cancelamento de edital e despacho
+
+*Pedido de 21/12/2026:* reconhecer o despacho da DBF que tira o efeito de um edital ("DESPACHO DBF Nº X" / "torna sem
+efeito o Edital Nº Y").
+
+**O que os cadernos mostram.** Nos cadernos do Poder Executivo (e da Extra) de 2010 a 2026, cerca de 4.200 baixados do
+endereço da captura, não há nenhum cabeçalho `DESPACHO DBF` ou `DESPACHO DBM`. Os despachos publicados são de outros
+órgãos: pessoal (`DESPACHO DA DIRETORIA DE RECURSOS HUMANOS`, sem número), PAF-ECF, TATE, consultas (`DESPACHO N°
+01/2026. PROCESSO N° ... CONSULENTE: ...`) e crédito de exportação. A DBF tira o efeito de um edital **por outro
+edital**:
+
+| Caderno | Cabeçalho | Texto |
+|---|---|---|
+| 26/11/2011 | `EDITAL DE REVOGAÇÃO DBM Nº 001/2011 - CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA` | "ficam revogados o edital de credenciamento nº 105/2011 [...] e o despacho autorizativo nº 343/2011" |
+| 19/07/2012 | `EDITAL DE CANCELAMENTO DBM Nº 001/2012` | "fica cancelado o edital do PROINFRA nº ..." |
+| 06/06/2014 | `EDITAL DBF Nº 068/2014` / `CANCELAMENTO DE EDITAL DE CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA` | |
+| 17/10/2014 | `EDITAL DBF Nº 130/2014` / `CANCELAMENTO` | "resolve manter o credenciamento [...] e cancelar o Edital DBF nº 128/2014" |
+| 07/08/2015 | `EDITAL DBF Nº 075/2015` / `REVOGAÇÃO DO CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA` | |
+| 08/02/2022 | `EDITAL DBF Nº 026/2022` / `CANCELAMENTO` | "resolve CANCELAR o Edital DBF nº 034/2021" |
+| 23/08/2022 | `EDITAL DBF 148/2022` / `CANCELAMENTO DE EDITAL` | "torna sem efeito o Edital DBF nº 142/2022 publicado no Diário Oficial [...]" (também 161/2022, 005/2023 e 158/2023) |
+| 29/08/2024 | `EDITAL DBF Nº 249/2024` / `CANCELAMENTO DE CREDENCIAMENTO DE ESTÍMULO À ATIVIDADE PORTUÁRIA` | "resolve CANCELAR o Edital DBF nº 244/2024" |
+
+Até aqui esses editais saíam **sem tipo**: os que não citam programa (148/2022, 026/2022, 001/2012...) ficavam fora do
+escopo e nunca chegavam à base; os que citam (068/2014, 130/2014, 249/2024) iam para revisão manual com `DBF sem tipo`.
+
+**Edital (pipeline e catálogo).**
+
+- Tipos novos, pelo título: `CANCELAMENTO` (`CANCELAMENTO`, `CANCELAMENTO DE EDITAL`, `CANCELAMENTO DE CREDENCIAMENTO
+  ...`, `EDITAL DE CANCELAMENTO DBM`) e `REVOGACAO` (`REVOGAÇÃO DO CREDENCIAMENTO ...`, `EDITAL DE REVOGAÇÃO DBM`).
+- O edital anulado é lido da primeira frase (`regras_atos.ANULACAO_DE_EDITAL`, até 1.200 caracteres depois do
+  cabeçalho): "torna sem efeito", "cancela(r)", "revoga(r)", "fica(m) cancelado(s)/revogado(s)" seguido, na mesma frase,
+  de "Edital ... nº N/AAAA". O substantivo não conta ("considerando o cancelamento do Edital DBF nº 034/2021", no
+  credenciamento que o substitui). Fica em `Achado.ato_referido` (`Edital DBF 142/2022`).
+- **Escopo:** o edital de órgão `DBF`/`DBM` que tira o efeito de outro edital entra no escopo mesmo sem citar programa
+  (`Especie.entra_sem_programa`, usado por `programas.em_escopo`). Ele é gravado como qualquer edital (`Edital
+  148-2022.pdf`). O edital anulado continua na base: o arquivo novo é o do cancelamento.
+- O edital da "lista negativa" do PEAP ("Fica revogado, a partir da data de publicação deste edital, o Edital DBF nº
+  066") já entrava pelo programa e continua sem tipo (revisão manual): a revogação ali é da lista anterior.
+
+**Despacho (presumido, só no catálogo).** A espécie `DESPACHO` (`regras/especies.py`) segue o formato do edital da DBF:
+cabeçalho `DESPACHO DBF Nº 004/2026`, órgãos `DBF`/`DBM`, tipo pelo primeiro verbo operativo (`TORNA_SEM_EFEITO`,
+`CANCELAMENTO`, `REVOGACAO`, todos presumidos) e o mesmo escopo do edital. Fica **fora de `ESPECIES_ATIVAS`**: o
+separador não o grava em pendentes e a base não o guarda (`arquivada_na_base=False`), até a DBF dizer se ele vai para a
+base e com que nome (`Despacho 004-2026.pdf` é só uma proposta). No catálogo:
+
+- só conta o cabeçalho **com número**: os despachos de pessoal sem número são centenas por ano e encheriam a lista de
+  atos a conferir;
+- os despachos numerados de outros órgãos (`DESPACHO HOMOLOGATÓRIO Nº 38, ...`, `DESPACHO CREDITO EXPORTAÇÃO Nº
+  001/2026`) saem como linhas `Despacho` fora do escopo ou a confirmar, como as portarias de outros órgãos;
+- `DESPACHO` já encerrava o trecho do ato anterior (`MARCADOR_DE_ATO`), e `DESPACHO / DATA.` (cabeçalho de tabela)
+  continua não sendo ato.
+
 ## Nova espécie
 
 Para tratar uma espécie nova, defina uma `Especie` em `regras/especies.py` e inclua-a em `ESPECIES_ATIVAS`; as demais
@@ -620,7 +675,10 @@ etapas não precisam ser reescritas.
 - `ESPECIES_ATIVAS` é lida na hora de cada chamada (separador, identificador, cascata), não no import: ativar uma
   espécie é mudar só essa tupla.
 - `ESPECIES_ATIVAS = (DECRETO, EDITAL)` desde 30/11/2026. `PORTARIA` está definida (cabeçalho, órgão, tipo,
-  `orgaos_do_escopo`, programas), mas não entra (decisão da DBF de 27/11/2026).
+  `orgaos_do_escopo`, programas), mas não entra (decisão da DBF de 27/11/2026). `DESPACHO` (21/12/2026) também está
+  definido e não entra: é presumido (ver "Cancelamento de edital e despacho").
+- **Escopo sem programa.** `entra_sem_programa` recebe o texto do ato e diz se ele entra no escopo mesmo sem citar
+  programa (edital e despacho que tiram o efeito de outro edital: `regras_atos.anula_edital`).
 - **Edital (fase 3, 27/11/2026).** Decisões da DBF: o edital entra no pipeline; a portaria não entra. O que já está
   pronto, medido nos 48 editais da DBF/DBM dos cadernos de 2010, 2019, 2020, 2025 e 2026 (todos terminam no cargo,
   passam no critério e têm tipo, menos o 016/2020, que é uma errata com o cabeçalho do edital):
