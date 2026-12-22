@@ -28,7 +28,12 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-por   # testes marcados "ocr"
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: pip-audit -r requirements.txt   # vulnerabilidades conhecidas nas dependências
+      # Vulnerabilidades conhecidas nas dependências. Exceções, uma por vulnerabilidade, só sem versão corrigida e com
+      # o motivo; tire a exceção assim que a correção sair (o Dependabot abre o PR da versão nova):
+      # - CVE-2026-137940 (Pillow 13.0.0, sem versão corrigida em 22/12/2026): divisão ou resto no ImageMath com
+      #   pixel INT32_MIN de um TIFF malicioso derruba o processo. O projeto não usa ImageMath (só abre, amplia,
+      #   converte e recorta imagens), então não é afetado.
+      - run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
       - run: pip install --no-deps -e .   # o pacote instala e o comando responde
       - run: dbf-cepe --help
       - run: dbf-cepe --verificar-ocr
