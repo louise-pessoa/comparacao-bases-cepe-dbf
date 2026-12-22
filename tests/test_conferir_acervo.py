@@ -1,0 +1,206 @@
+"""Conferência pelo terminal dos números do OCR do acervo (ferramentas/conferir_acervo.py), com as
+respostas simuladas e sem abrir imagem de verdade."""
+
+from __future__ import annotations
+
+import csv
+import json
+
+import pytest
+
+from ferramentas import acervo_ocr as ao
+from ferramentas import conferir_acervo as ca
+from ferramentas.acervo_ocr import CACEPE, CARIMBO, CNPJ, CONFERE, REVISADO, REVISAR, ItemDeConferencia
+
+DATA, NOME, PAGINA = "1999/11/30", "19991130_PoderExecutivo", 1991
+CACEPE_SO_UMA = ItemDeConferencia(
+    DATA, PAGINA, "21.886", CACEPE, "18.1.170.0259408-5", "18.1.170.0259408-6", REVISAR,
+    "só uma leitura passa no dígito verificador", "18.1.170.0259408-5 (6x); 18.1.170.0259408-6 (1x)",
+    (100, 130, 800, 150))
+CNPJ_NENHUMA = ItemDeConferencia(
+    DATA, PAGINA, "21.886", CNPJ, "03.095.118/0001-38", "03.095.118/0001-38", REVISAR,
+    "nenhuma das 7 leituras passa no dígito verificador", "03.095.118/0001-38 (7x)")  # sem caixa: dia antigo
+CARIMBO_NO_PE = ItemDeConferencia(DATA, PAGINA, "21.886", CARIMBO, "NBM/SH 2201.10.00 - até", "", REVISAR,
+                                  "o carimbo cobre o pé", "", (100, 1880, 800, 1900))
+JA_CONFERE = ItemDeConferencia(DATA, PAGINA, "21.886", CNPJ, "01.297.552/0001-76", "01.297.552/0001-76", CONFERE, "")
+
+
+@pytest.fixture
+def mes(tmp_path):
+    """dados/historico/1999/1999-11 com um dia: a página (JPEG), o PDF pesquisável e a conferência."""
+    from PIL import Image
+
+    pasta = tmp_path / "1999" / "1999-11"
+    (pasta / NOME).mkdir(parents=True)
+    jpeg = pasta / NOME / f"p{PAGINA:04d}.jpg"
+    Image.new("L", (1651, 2013), 235).save(jpeg, "JPEG")
+    (pasta / "dias_do_acervo.json").write_text(json.dumps(
+        {"versao": 1, "dias": [{"data": DATA, "nome": NOME, "primeira": PAGINA, "ultima": PAGINA}]}), encoding="utf-8")
+    palavras = (ao.Palavra(400, 600, 700, 630, "03.095.118/0001-38"),)
+    ao.montar_pdf([ao.LeituraDaPagina(PAGINA, "", (), 2013, 1651, jpeg, palavras)], pasta / f"{NOME}.pdf",
+                  pasta / f"{NOME}.txt")
+    ao.gravar_conferencia_do_dia([JA_CONFERE, CACEPE_SO_UMA, CNPJ_NENHUMA, CARIMBO_NO_PE],
+                                 pasta / f"{NOME}.conferencia.json")
+    return pasta
+
+
+class Conversa:
+    def __init__(self, respostas):
+        self.respostas, self.saida, self.abertas = list(respostas), [], []
+
+    def perguntar(self, texto):
+        self.saida.append(texto)
+        if not self.respostas:
+            raise EOFError
+        return self.respostas.pop(0)
+
+    def escrever(self, texto):
+        self.saida.append(texto)
+
+    def abrir(self, caminho):
+        self.abertas.append(caminho)
+
+    @property
+    def texto(self):
+        return "\n".join(self.saida)
+
+
+def rodar(mes, respostas, *argumentos):
+    conversa = Conversa(respostas)
+    codigo = ca.main([str(mes), *argumentos], conversa.perguntar, conversa.escrever, conversa.abrir, base=mes.parent.parent)
+    return codigo, conversa
+
+
+def situacoes(mes):
+    with (mes / "conferencia.csv").open(encoding="utf-8-sig", newline="") as arquivo:
+        return [(linha["tipo"], linha["situacao"], linha["conferido"], linha["nota"])
+                for linha in csv.DictReader(arquivo, delimiter=";")]
+
+
+def test_confere_um_por_um_e_grava_no_csv(mes):
+    codigo, conversa = rodar(mes, [
+        "a",                                          # CACEPE: aceita a sugestão
+        "03.095.118/0001-39",                         # CNPJ: digitado da imagem (passa no verificador)
+        "o", "as duas últimas linhas estão legíveis",  # carimbo: conferido, com nota
+    ])
+    assert codigo == 0
+    assert situacoes(mes) == [
+        (CNPJ, CONFERE, "", ""),
+        (CACEPE, REVISADO, "18.1.170.0259408-6", ""),
+        (CNPJ, REVISADO, "03.095.118/0001-39", ""),
+        (CARIMBO, REVISADO, ca.CONFERIDO_NA_IMAGEM, "as duas últimas linhas estão legíveis"),
+    ]
+    assert "3 item(ns) a revisar em 1 mês(es)" in conversa.texto and "3 revisado(s)" in conversa.texto
+    # Recorte com a caixa guardada, recorte pela busca no PDF (dia antigo) e o do carimbo.
+    assert [p.name for p in conversa.abertas] == ["recorte_0000.png", "recorte_0001.png", "recorte_0002.png"]
+    # De novo: nada a revisar; o CSV foi refeito sem cópia de "editado à mão".
+    codigo, conversa = rodar(mes, [])
+    assert (codigo, conversa.texto) == (0, "Nada a revisar.")
+    assert not list(mes.glob("conferencia_editado_*"))
+
+
+def test_as_decisoes_sobrevivem_ao_ocr_do_mes_rodar_de_novo(mes):
+    rodar(mes, ["a", "", "s"])
+    ao.gravar_csv_do_mes(mes, mes / "conferencia.csv")  # o que o fazer_ocr_do_mes faz no fim
+    assert [s for _, s, _, _ in situacoes(mes)] == [CONFERE, REVISADO, REVISAR, REVISAR]
+
+
+def test_numero_que_nao_passa_no_verificador_pede_confirmacao(mes):
+    codigo, conversa = rodar(mes, ["", "123", "03.095.118/0001-38", "n", "1", "s", "s"])
+    assert codigo == 0
+    assert "o CNPJ tem 14 algarismos; esse tem 3" in conversa.texto
+    assert "Nada gravado" in conversa.texto  # respondeu "n" ao "impresso assim?"
+    assert situacoes(mes)[2] == (CNPJ, REVISADO, "03.095.118/0001-38", ca.NAO_PASSA)
+    assert situacoes(mes)[1][1] == REVISAR  # o CACEPE foi pulado
+
+
+def test_desfazer_volta_ao_item_anterior(mes):
+    codigo, conversa = rodar(mes, ["a", "d", "i", "s"])
+    assert codigo == 0 and "Desfeita a decisão do item 1" in conversa.texto
+    assert situacoes(mes)[1] == (CACEPE, REVISADO, ca.ILEGIVEL, "")
+    assert "Nada a desfazer" in rodar(mes, ["d", "s"])[1].texto
+
+
+def test_rever_mostra_o_ja_revisado_e_desfazer_volta_a_decisao_anterior(mes):
+    rodar(mes, ["a", "s"])
+    codigo, conversa = rodar(mes, ["2", "d", "s"], "--rever")
+    assert "Já revisado: 18.1.170.0259408-6" in conversa.texto
+    assert situacoes(mes)[1] == (CACEPE, REVISADO, "18.1.170.0259408-6", "")
+
+
+def test_ver_de_novo_e_pagina_inteira(mes):
+    codigo, conversa = rodar(mes, ["v", "g", "s"])
+    assert [p.name for p in conversa.abertas] == ["recorte_0000.png", "recorte_0000.png", f"p{PAGINA:04d}.jpg"]
+    assert not (mes / "conferencia_manual.json").exists()  # nada decidido
+
+
+def test_sem_imagem_e_resposta_invalida(mes):
+    codigo, conversa = rodar(mes, ["xyz", "s"], "--sem-imagem")
+    assert codigo == 0 and conversa.abertas == [] and "Não entendi" in conversa.texto
+
+
+def test_sem_mes_confere_todos_os_meses_da_base(mes):
+    conversa = Conversa(["s"])
+    assert ca.main([], conversa.perguntar, conversa.escrever, conversa.abrir, base=mes.parent.parent) == 0
+    assert "em 1 mês(es): 1999-11" in conversa.texto
+    assert ca.resolver_mes("1999-11", mes.parent.parent) == mes
+
+
+def test_ctrl_c_guarda_o_que_ja_foi_decidido(mes):
+    respostas = iter(["a"])
+
+    def perguntar(texto):
+        try:
+            return next(respostas)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+
+    assert ca.main([str(mes)], perguntar, lambda texto: None, lambda caminho: None) == 130
+    assert situacoes(mes)[1][1] == REVISADO
+
+
+def test_decisoes_ilegiveis_param_antes_de_perguntar(mes, capsys):
+    (mes / ao.NOME_DAS_DECISOES).write_text("{quebrado", encoding="utf-8")
+    codigo, conversa = rodar(mes, ["a"])
+    assert codigo == 2 and "ilegível" in capsys.readouterr().err
+    assert (mes / ao.NOME_DAS_DECISOES).read_text(encoding="utf-8") == "{quebrado"  # não sobrescrito
+
+
+def test_mes_que_nao_existe(tmp_path, capsys):
+    assert ca.main(["1999-13"], lambda t: "", lambda t: None, lambda c: None, base=tmp_path) == 2
+    assert "não existe" in capsys.readouterr().err
+
+
+def test_caixa_no_pdf_acha_o_numero_pelo_texto(mes):
+    caixa = ca.caixa_no_pdf(mes / f"{NOME}.pdf", 0, "03.095.118/0001-38")
+    assert caixa is not None and abs(caixa[0] - 400) < 6 and abs(caixa[1] - 600) < 20
+    assert ca.caixa_no_pdf(mes / f"{NOME}.pdf", 0, "não está na página") is None
+    assert ca.caixa_no_pdf(mes / f"{NOME}.pdf", 5, "03.095.118/0001-38") is None
+
+
+def test_respostas_da_planilha_do_ano_vem_sozinhas(mes):
+    from ferramentas import revisao_do_acervo as ra
+
+    planilha = ca.planilha_do_ano(mes)
+    ao.gravar_csv_do_mes(mes, mes / "conferencia.csv")  # o que o OCR do mês grava, e de onde a planilha lê
+    ra.gravar_planilha(ra.itens_do_ano(mes.parent.parent, 1999), planilha)
+    with planilha.open(encoding="utf-8-sig", newline="") as arquivo:
+        linhas = list(csv.DictReader(arquivo, delimiter=";"))
+    for linha in linhas:  # preenchida no Excel
+        if linha["tipo"] == CACEPE:
+            linha["valor_correto"] = "18.1.170.0259408-6"
+        elif linha["tipo"] == CARIMBO:
+            linha["observacao"] = "ilegível no carimbo"
+    with planilha.open("w", encoding="utf-8-sig", newline="") as arquivo:
+        escritor = csv.DictWriter(arquivo, ra.COLUNAS, delimiter=";")
+        escritor.writeheader()
+        escritor.writerows(linhas)
+    antes = planilha.read_bytes()
+    codigo, conversa = rodar(mes, ["s"])
+    assert codigo == 0 and "1999-11: 2 resposta(s) trazida(s) de revisao_1999.csv" in conversa.texto
+    assert "1 item(ns) a revisar" in conversa.texto  # só o CNPJ ficou para perguntar
+    assert situacoes(mes)[1] == (CACEPE, REVISADO, "18.1.170.0259408-6", "anotado em revisao_1999.csv")
+    assert situacoes(mes)[3] == (CARIMBO, REVISADO, ca.VER_NOTA, "ilegível no carimbo; anotado em revisao_1999.csv")
+    assert planilha.read_bytes() == antes  # a planilha não é alterada
+    # De novo: nada é trazido outra vez (já é decisão).
+    assert "trazida" not in rodar(mes, ["s"])[1].texto

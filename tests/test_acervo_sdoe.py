@@ -309,7 +309,7 @@ def test_mes_com_ocr_em_paralelo_e_reaproveitado(tmp_path):
     leitor2 = LeitorFalso()
     de_novo = processar_mes(acervo, "1999-11", tmp_path, leitor=leitor2)
     assert (de_novo.baixadas, leitor2.fase_1_lidas, de_novo.corrigidos) == (0, [], 2)
-    assert gravar_csv_do_mes(tmp_path, tmp_path / "outro.csv") == 0
+    assert gravar_csv_do_mes(tmp_path, tmp_path / "outro.csv").a_revisar == 0
 
 
 def test_pagina_ja_baixada_no_meio_do_dia_fica_na_ordem(tmp_path):
@@ -363,6 +363,30 @@ def test_download_anota_os_dias_completos_e_o_ocr_so_le_a_pasta(tmp_path):
     lido = fazer_ocr_do_mes(tmp_path, leitor=LeitorFalso())
     assert lido.dias == ["1999/11/29", "1999/11/30"] and lido.paginas == 6 and lido.corrigidos == 2
     assert dias_sem_ocr(tmp_path) == [] and lido.conferencia == tmp_path / "conferencia.csv"
+
+
+def test_ocr_do_mes_de_novo_mantem_a_conferencia_humana(tmp_path):
+    from ferramentas import acervo_ocr
+
+    baixar_mes(AcervoDoMes(), "1999-11", tmp_path)
+    assert fazer_ocr_do_mes(tmp_path, leitor=LeitorQueEsgota(esgotar={1902: 2})).a_revisar == 1
+    arquivo = tmp_path / "19991129_PoderExecutivo.conferencia.json"
+    itens = acervo_ocr.ler_conferencia_do_dia(arquivo)
+    [chave] = [c for c, i in zip(acervo_ocr.chaves(itens), itens, strict=True) if i.a_revisar]
+    acervo_ocr.gravar_decisoes(tmp_path, {chave: {"conferido": "conferido na imagem", "nota": "", "quando": "x"}})
+    # Editado à mão no Excel: o OCR do mês guarda uma cópia antes de refazer o CSV, e avisa.
+    csv_do_mes = tmp_path / "conferencia.csv"
+    csv_do_mes.write_text(csv_do_mes.read_text(encoding="utf-8-sig") + "colado;à;mão\n", encoding="utf-8-sig")
+    de_novo = fazer_ocr_do_mes(tmp_path, leitor=LeitorFalso())  # reaproveitado: nada lido
+    assert (de_novo.a_revisar, de_novo.revisados) == (0, 1)
+    assert "revisado;" in csv_do_mes.read_text(encoding="utf-8-sig")
+    [copia] = tmp_path.glob("conferencia_editado_*.csv")
+    assert "colado" in copia.read_text(encoding="utf-8-sig") and "editado à mão" in de_novo.avisos[0]
+    # Decisões ilegíveis: o OCR segue, com aviso, sem apagar o arquivo.
+    (tmp_path / acervo_ocr.NOME_DAS_DECISOES).write_text("{quebrado", encoding="utf-8")
+    ilegivel = fazer_ocr_do_mes(tmp_path, leitor=LeitorFalso())
+    assert ilegivel.a_revisar == 1 and "conferência humana não aplicada" in ilegivel.avisos[0]
+    assert (tmp_path / acervo_ocr.NOME_DAS_DECISOES).read_text(encoding="utf-8") == "{quebrado"
 
 
 def test_erro_no_download_guarda_o_que_ja_veio(tmp_path):

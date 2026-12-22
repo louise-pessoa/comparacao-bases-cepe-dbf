@@ -238,8 +238,9 @@ acervo (sem PDF no site) só baixa as páginas escaneadas do Poder Executivo e f
 "Ferramentas"), na fase de download (também com `--so-baixar`): **primeiro o download de todos os meses, depois o OCR**
 dos meses do acervo, só com o que está na pasta (decisão de 14/12/2026). Fica em `dados\historico\AAAA\AAAA-MM` um PDF
 pesquisável e um `.txt` por dia e o `conferencia.csv` (os CNPJs e CACEPEs dos decretos conferidos pelo dígito
-verificador), o resumo mostra os decretos achados e quantos números estão para revisar, e **nada vai para a base, com ou
-sem `--executar`**. Um erro do OCR não para o download nem conta como falha de download: o resumo diz `baixado; OCR
+verificador), o resumo mostra os decretos achados e quantos números estão para revisar (confira-os um por um com
+`python -m ferramentas.conferir_acervo`, em ["Conferência dos números do OCR do acervo"](#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)),
+e **nada vai para a base, com ou sem `--executar`**. Um erro do OCR não para o download nem conta como falha de download: o resumo diz `baixado; OCR
 PENDENTE` e os dias sem OCR são refeitos na rodada seguinte do download automático, ou com `--so-processar` (que, no mês
 do acervo, faz o OCR que falta, sem rede), sem baixar de novo. O OCR lê várias páginas ao mesmo tempo
 (`OCR_PROCESSOS` no `.env`; em branco, metade dos processadores lógicos). A página que passa do tempo do OCR (120 s) é
@@ -336,12 +337,13 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 - **Para processar:** o resumo de cada rodada mostra os meses já baixados (`Baixados: 1999-01 a 2004-01, ...`).
   Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
   novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
-  Os meses do acervo (até 2003) não têm processamento: confira o `conferencia.csv` da pasta (com `--so-processar`, o
-  mês do acervo só refaz o OCR pendente, sem rede). Para revisar os itens `revisar` de um ano inteiro de uma vez:
-  `python -m ferramentas.revisao_do_acervo --ano 1999` gera, em `dados\historico\1999`, a `revisao_1999.html` (abra
-  no navegador: cada item com a imagem da página e o link para o PDF do dia) e a `revisao_1999.csv` (abra no Excel e
-  anote, na linha do mesmo nº, `valor_correto`, com a pontuação, e `observacao`). Salve como "CSV UTF-8"; rodar de
-  novo, com mais meses, mantém o que já foi anotado (a planilha anterior fica em `.bak`).
+  Os meses do acervo (até 2003) não têm processamento: confira os números que ficaram para revisar, um por um, com
+  `python -m ferramentas.conferir_acervo` (com `--so-processar`, o mês do acervo só refaz o OCR pendente, sem rede).
+  Para ver os itens `revisar` de um ano inteiro de uma vez: `python -m ferramentas.revisao_do_acervo --ano 1999` gera,
+  em `dados\historico\1999`, a `revisao_1999.html` (abra no navegador: cada item com a imagem da página e o link para
+  o PDF do dia) e a `revisao_1999.csv`. O que já tiver sido anotado nela (`valor_correto` e `observacao`) o
+  `conferir_acervo` traz sozinho, sem perguntar de novo
+  ([conferência dos números](#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)).
 - Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
   apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
   de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
@@ -831,6 +833,7 @@ python -m ferramentas.rotina_diaria [--situacao]  # a rotina diária, ligada por
 python -m ferramentas.medir_ocr dados/historico/2020 --json medicao.json  # como a comparação com a base por OCR decide
 python -m ferramentas.acervo_sdoe --mes 1999-11 --listar           # dias e cadernos do acervo digitalizado
 python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Poder Executivo do dia e faz o OCR
+python -m ferramentas.conferir_acervo [1999-11 ...]                # confere pelo terminal os números a revisar
 ```
 
 - `regressao_separador` extrai um commit antigo e compara, caderno a caderno, os decretos separados. Sai com código 1 se
@@ -871,9 +874,63 @@ python -m ferramentas.acervo_sdoe --mes 1999-11 --dia 30 --ocr     # baixa o Pod
   linha diz o que o OCR da página tinha lido) ou `revisar` (nenhuma passa, ou passam duas diferentes, ou o CACEPE —
   que tem um só dígito verificador — passa numa leitura só). O decreto cujo texto chega ao pé da página também vai
   para `revisar`: o carimbo de autenticação da CEPE (2005) foi impresso por cima das últimas linhas. Tudo fica no
-  `conferencia.csv` da pasta (abre no Excel; filtre a coluna `situacao`). Em 30/11/1999, os 10 números dos decretos
+  `conferencia.csv` da pasta (abre no Excel; filtre a coluna `situacao`); o que ficou em `revisar` se confere pelo
+  terminal (`conferir_acervo`, abaixo), não no CSV. Em 30/11/1999, os 10 números dos decretos
   do PRODEPE saíram certos (8 confere e 2 corrigidos, conferidos na imagem) e 1 decreto foi para revisar pelo carimbo.
   **Não grava nada na base e não serve ao lote.** O texto corrido sai quase todo certo (a imagem é ampliada 2x antes
   do OCR), mas os outros números (códigos NBM, quantidades) continuam saindo com dígitos trocados e não têm
   verificador: confira-os na imagem antes de levar qualquer coisa para a base. O layout desses anos (jornal em
   colunas, capa com notícias) também não passa pelo separador do lote.
+
+### Conferência dos números do OCR do acervo (`conferir_acervo`)
+
+Os CNPJs, CACEPEs, pés de decreto sob o carimbo e páginas sem OCR que ficaram em `revisar` no `conferencia.csv` se
+conferem pelo terminal, um por um (decisão de 21/12/2026), e **não editando o CSV**: ele é refeito a partir dos
+`.conferencia.json` dos dias sempre que o OCR do mês roda (também no `--so-processar` do lote histórico), e o que se
+digitava nele se perdia.
+
+```powershell
+python -m ferramentas.conferir_acervo                    # todos os meses do acervo com algo a revisar, em ordem
+python -m ferramentas.conferir_acervo 1999-11 1999-12    # só estes meses (de dados\historico)
+python -m ferramentas.conferir_acervo 1999-11 --rever    # mostra também o que já foi revisado (para corrigir)
+python -m ferramentas.conferir_acervo 1999-11 --sem-imagem  # não abre as imagens, só mostra o caminho
+```
+
+Para cada item, a ferramenta mostra o dia, a página (e a página no PDF do dia), o decreto, por que ficou para revisar e
+as leituras do OCR, dizendo quais passam no dígito verificador, e **abre o recorte da imagem com a linha marcada em
+vermelho**, ampliado, no visualizador de imagens do Windows. Nos dias lidos antes de 21/12/2026, a posição da linha não
+estava guardada: a linha é procurada no texto do PDF do dia e, não achando, abre a página inteira. Respostas:
+
+| Item | Resposta | O que grava |
+|---|---|---|
+| CNPJ ou CACEPE | `a` | a sugestão (a leitura que passa no dígito verificador) |
+| | `1`, `2`... | uma das leituras listadas |
+| | o número, como está na imagem (com ou sem pontos) | o número; se não passar no dígito verificador, pergunta se está impresso assim (erro de impressão) e anota isso na nota |
+| | `i` | ilegível na imagem |
+| Pé sob o carimbo, página sem OCR | `o` | conferido na imagem, nada se perdeu (pede uma nota opcional) |
+| | `i` | ilegível (pede uma nota opcional: o que dá para ler, por exemplo) |
+| Qualquer um | Enter | pula: o item continua em `revisar` para a próxima vez |
+| | `v` / `g` | abre o recorte de novo / a página inteira |
+| | `d` | desfaz a decisão anterior (do mesmo mês) e volta a ela |
+| | `s` | sai (Ctrl+C também: nada do que já foi decidido se perde) |
+
+- **O que já foi anotado na planilha do ano** (`revisao_AAAA.csv`, da `revisao_do_acervo`: `valor_correto` e
+  `observacao`) vem sozinho, sem perguntar de novo: vira decisão, com a nota `anotado em revisao_AAAA.csv` (e
+  `não passa no dígito verificador`, se for o caso); só com `observacao`, o conferido fica `ver nota`. A planilha não
+  é alterada. Gerada de novo, ela não traz mais os itens já revisados (o `revisao_do_acervo` só lista os `revisar`).
+- Cada decisão é gravada **na hora** em `conferencia_manual.json`, na pasta do mês. No fim de cada mês, o
+  `conferencia.csv` é refeito com elas: o item decidido fica com a situação `revisado` e as colunas `conferido` (o
+  número, `ilegível` ou `conferido na imagem`) e `nota`, e o resumo do lote histórico passa a contá-lo como revisado,
+  não como a revisar. O OCR do mês rodando de novo não desfaz nada.
+- A decisão vale para o item com as mesmas leituras do OCR. Se o dia for lido de novo e o OCR sair diferente, o item
+  volta para `revisar`: a decisão antiga era sobre outra leitura.
+- Com o `conferencia.csv` aberto no Excel, o Windows não deixa refazê-lo: a ferramenta avisa, as decisões continuam no
+  `conferencia_manual.json` e entram no CSV na próxima vez (feche o Excel e rode de novo, ou espere o próximo OCR do
+  mês).
+- **CSV editado à mão** (as correções coladas no Excel, de antes desta ferramenta): antes de refazê-lo, a ferramenta e
+  o OCR do mês o guardam como `conferencia_editado_AAAAMMDD-HHMMSS.csv`, ao lado, e avisam. Passe o que estava nele
+  para a conferência pelo terminal. O CSV refeito só pelo OCR ou pela ferramenta não gera cópia.
+- `conferencia_manual.json` ilegível (editado à mão): a ferramenta para antes de perguntar (código 2) e não o
+  sobrescreve; o OCR do mês segue, com um aviso, e o CSV sai sem as decisões até o arquivo ser corrigido.
+- Só lê as imagens e o PDF do mês e grava só o `conferencia_manual.json`, o `conferencia.csv` e os recortes, numa
+  pasta temporária apagada no fim. Não usa a rede e não grava nada na base.

@@ -29,6 +29,15 @@ Conferência (por número, juntando a leitura da fase 1 e as releituras):
     duas leituras) é a única válida; "revisar": nenhuma leitura válida, leituras válidas
     diferentes, ou CACEPE válido numa leitura só.
 
+Conferência humana (decisão de 21/12/2026): o que fica em "revisar" é conferido na imagem, um
+por um, pelo terminal (python -m ferramentas.conferir_acervo). Cada decisão vai para
+conferencia_manual.json, na pasta do mês, e não para o CSV: o conferencia.csv é refeito a partir
+dos .conferencia.json dos dias sempre que o OCR do mês roda, e o que se digitasse nele se perdia.
+O CSV junta as decisões (situação "revisado", colunas conferido e nota). Uma decisão só vale para
+o item com as mesmas leituras: se o OCR do dia for refeito e ler outra coisa, o item volta a
+"revisar". O CSV mexido à mão (no Excel, por exemplo) não é sobrescrito sem cópia: antes de
+refazê-lo, ele é guardado como conferencia_editado_AAAAMMDD-HHMMSS.csv.
+
 Carimbo: as páginas foram autenticadas pela CEPE em 2005 com um carimbo em letra grande no pé,
 impresso por cima das últimas linhas. Quando o texto de um decreto chega ao carimbo, o pé dele
 pode estar ilegível (também na imagem): vai para "revisar".
@@ -50,7 +59,8 @@ import threading
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 AMPLIACAO = 2
@@ -73,8 +83,12 @@ EDICAO_MAXIMA_NO_MESMO_NUMERO = 3  # algarismos diferentes entre leituras do mes
 TRAVA_DO_PYMUPDF = threading.Lock()
 
 CONFERE, CORRIGIDO, REVISAR = "confere", "corrigido", "revisar"
+REVISADO = "revisado"  # era "revisar" e alguém conferiu na imagem (conferencia_manual.json)
 CNPJ, CACEPE, CARIMBO, PAGINA = "CNPJ", "CACEPE", "CARIMBO", "PÁGINA"
-COLUNAS_DO_CSV = ("data", "pagina", "decreto", "tipo", "lido", "escolhido", "situacao", "motivo", "leituras")
+COLUNAS_DO_CSV = ("data", "pagina", "decreto", "tipo", "lido", "escolhido", "situacao", "motivo", "leituras",
+                  "conferido", "nota")
+NOME_DAS_DECISOES = "conferencia_manual.json"
+VERSAO_DAS_DECISOES = 1
 
 
 class ErroOcrDoAcervo(Exception):
@@ -435,6 +449,11 @@ class ItemDeConferencia:
     situacao: str
     motivo: str
     leituras: str = ""
+    # A caixa da linha na imagem original (x0, y0, x1, y1, em pixels), para o recorte da
+    # conferência pelo terminal. None nos dias lidos antes de 21/12/2026 e na página sem OCR.
+    caixa: tuple[int, int, int, int] | None = None
+    conferido: str = ""  # o que a conferência humana decidiu (só no CSV, de conferencia_manual.json)
+    nota: str = ""
 
     @property
     def a_revisar(self) -> bool:
@@ -606,6 +625,7 @@ def conferir_dia(data: str, leituras: list[LeituraDaPagina],
     itens: list[ItemDeConferencia] = []
     for i in sorted(releituras):
         leitura = leituras[i]
+        caixas = {linha.ordem: (linha.x0, linha.y0, linha.x1, linha.y1) for linha in leitura.linhas}
         for grupo in _agrupar(leitura, releituras[i]):
             decreto = decretos.de(i, grupo.ordem)
             if not decreto:  # número de outro ato (TATE, portaria): fora da base da DBF
@@ -615,7 +635,8 @@ def conferir_dia(data: str, leituras: list[LeituraDaPagina],
                 f"{formatar(grupo.tipo, a)} ({n}x)" for a, n in grupo.votos.most_common())
             itens.append(ItemDeConferencia(
                 data, leitura.pagina, decreto, grupo.tipo,
-                grupo.fase_1.bruto if grupo.fase_1 else "", escolhido, situacao, motivo, leituras_do_numero))
+                grupo.fase_1.bruto if grupo.fase_1 else "", escolhido, situacao, motivo, leituras_do_numero,
+                caixas.get(grupo.ordem)))
         vistos: set[str] = set()
         for linha in _sob_o_carimbo(leitura):
             decreto = decretos.de(i, linha.ordem)
@@ -624,7 +645,7 @@ def conferir_dia(data: str, leituras: list[LeituraDaPagina],
                 itens.append(ItemDeConferencia(
                     data, leitura.pagina, decreto, CARIMBO, linha.texto, "", REVISAR,
                     "o carimbo de autenticação da CEPE cobre o pé da página: as últimas linhas do decreto "
-                    "podem estar ilegíveis (também na imagem)"))
+                    "podem estar ilegíveis (também na imagem)", caixa=caixas.get(linha.ordem)))
     return itens
 
 
@@ -676,20 +697,140 @@ def ler_conferencia_do_dia(origem: Path) -> list[ItemDeConferencia] | None:
         dados = json.loads(origem.read_text(encoding="utf-8"))
         if dados.get("versao") != VERSAO_DA_CONFERENCIA:
             return None
-        return [ItemDeConferencia(**item) for item in dados["itens"]]
+        itens = []
+        for item in dados["itens"]:
+            caixa = item.pop("caixa", None)
+            itens.append(ItemDeConferencia(**item, caixa=tuple(int(v) for v in caixa) if caixa else None))
+        return itens
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
-def gravar_csv_do_mes(pasta: Path, destino: Path) -> int:
-    """Junta os .conferencia.json da pasta (um por dia) em `destino` (CSV com ";" e BOM, para o
-    Excel); devolve quantos itens estão para revisar."""
-    itens = [item for arquivo in sorted(pasta.glob("*.conferencia.json"))
-             for item in (ler_conferencia_do_dia(arquivo) or [])]
+# ----------------------------------------------------------------------------
+# Conferência humana (conferencia_manual.json)
+# ----------------------------------------------------------------------------
+
+
+class ErroDecisoes(OSError):
+    """O conferencia_manual.json está ilegível (editado à mão, por exemplo)."""
+
+
+def chaves(itens: list[ItemDeConferencia]) -> list[str]:
+    """A chave de cada item de um dia, para ligá-lo à decisão humana. Leva as leituras do OCR: se
+    o dia for lido de novo e sair outra coisa, a decisão antiga não vale para o item novo. O
+    último campo separa itens iguais no mesmo dia (o mesmo número duas vezes na página)."""
+    vistos: Counter = Counter()
+    resultado = []
+    for item in itens:
+        identidade = (item.data, item.pagina, item.decreto, item.tipo, item.lido, item.leituras)
+        resultado.append(json.dumps([*identidade, vistos[identidade]], ensure_ascii=False))
+        vistos[identidade] += 1
+    return resultado
+
+
+def ler_decisoes(pasta: Path) -> dict[str, dict[str, str]]:
+    """As decisões da pasta do mês (chave -> conferido, nota, quando); {} sem o arquivo.
+    Arquivo ilegível: ErroDecisoes (nunca é tratado como vazio, para não ser sobrescrito)."""
+    arquivo = pasta / NOME_DAS_DECISOES
+    if not arquivo.exists():
+        return {}
+    try:
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+        if dados.get("versao") != VERSAO_DAS_DECISOES:
+            raise ValueError(f"versão {dados.get('versao')!r}")
+        decisoes = dados["decisoes"]
+        if not all(isinstance(d, dict) and isinstance(d.get("conferido"), str) for d in decisoes.values()):
+            raise ValueError("decisão sem o campo conferido")
+        return decisoes
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as erro:
+        raise ErroDecisoes(f"{arquivo} ilegível ({erro}): corrija-o (ou recupere uma cópia) antes de conferir; "
+                           "ele não é sobrescrito enquanto estiver assim") from erro
+
+
+def gravar_decisoes(pasta: Path, decisoes: dict[str, dict[str, str]]) -> None:
+    arquivo = pasta / NOME_DAS_DECISOES
+    parcial = arquivo.with_name(arquivo.name + ".part")
+    parcial.write_text(json.dumps({"versao": VERSAO_DAS_DECISOES, "decisoes": decisoes}, ensure_ascii=False,
+                                  indent=1), encoding="utf-8")
+    parcial.replace(arquivo)
+
+
+def aplicar_decisoes(itens: list[ItemDeConferencia], decisoes: dict[str, dict[str, str]]) -> list[ItemDeConferencia]:
+    """Os itens de um dia com as decisões humanas: o decidido passa a "revisado"."""
+    resultado = []
+    for chave, item in zip(chaves(itens), itens, strict=True):
+        decisao = decisoes.get(chave)
+        if decisao is not None:
+            item = replace(item, situacao=REVISADO, conferido=decisao["conferido"], nota=decisao.get("nota", ""))
+        resultado.append(item)
+    return resultado
+
+
+# ----------------------------------------------------------------------------
+# O CSV do mês
+# ----------------------------------------------------------------------------
+
+
+def _linhas_do_csv(itens: list[ItemDeConferencia]) -> list[list[str]]:
+    return [[str(getattr(item, coluna)) for coluna in COLUNAS_DO_CSV] for item in itens]
+
+
+def _editado_a_mao(destino: Path, cruas: list[list[str]]) -> bool:
+    """O CSV que existe tem algo que o OCR dos dias não tem (`cruas`: as linhas sem as decisões):
+    uma linha mudada ou apagada, ou uma coluna a mais (o que se digitou no Excel). Não contam as
+    linhas novas (dias novos), as colunas que o CSV ganhou depois e o que veio das decisões (a
+    linha "revisado" é comparada como era antes delas: "revisar", sem conferido e nota)."""
+    try:
+        with destino.open(encoding="utf-8-sig", newline="") as arquivo:
+            antigas = list(csv.reader(arquivo, delimiter=";"))
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError, csv.Error):  # salvo em outra codificação, por exemplo
+        return True
+    if not antigas:
+        return False
+    cabecalho, *antigas = antigas
+    if not set(cabecalho) <= set(COLUNAS_DO_CSV):
+        return True
+    posicoes = [COLUNAS_DO_CSV.index(coluna) for coluna in cabecalho]
+    projetadas = Counter(tuple(linha[p] for p in posicoes) for linha in cruas)
+    for linha in antigas:
+        valores = dict(zip(cabecalho, linha, strict=False))
+        if valores.get("situacao") == REVISADO:
+            valores.update(situacao=REVISAR, conferido="", nota="")
+        chave = tuple(valores.get(coluna, "") for coluna in cabecalho)
+        if len(linha) != len(cabecalho):
+            return True
+        if projetadas[chave] <= 0:
+            return True
+        projetadas[chave] -= 1
+    return False
+
+
+@dataclass(frozen=True)
+class CsvDoMes:
+    a_revisar: int
+    revisados: int
+    copia: Path | None = None  # o CSV editado à mão, guardado antes de ser refeito
+
+
+def gravar_csv_do_mes(pasta: Path, destino: Path, decisoes: dict[str, dict[str, str]] | None = None) -> CsvDoMes:
+    """Junta os .conferencia.json da pasta (um por dia), com as decisões de conferencia_manual.json
+    (`decisoes`; padrão: lidas da pasta, ErroDecisoes se ilegível), em `destino` (CSV com ";" e BOM,
+    para o Excel). Se o CSV que existe foi mexido à mão, ele é guardado ao lado antes."""
+    if decisoes is None:
+        decisoes = ler_decisoes(pasta)
+    dias = [ler_conferencia_do_dia(arquivo) or [] for arquivo in sorted(pasta.glob("*.conferencia.json"))]
+    itens = [item for dia in dias for item in aplicar_decisoes(dia, decisoes)]
+    linhas = _linhas_do_csv(itens)
+    copia = None
+    if _editado_a_mao(destino, _linhas_do_csv([item for dia in dias for item in dia])):
+        copia = destino.with_name(f"{destino.stem}_editado_{datetime.now():%Y%m%d-%H%M%S}{destino.suffix}")
+        destino.replace(copia)
     parcial = destino.with_name(destino.name + ".part")
     with parcial.open("w", encoding="utf-8-sig", newline="") as arquivo:
         escritor = csv.writer(arquivo, delimiter=";")
         escritor.writerow(COLUNAS_DO_CSV)
-        escritor.writerows([getattr(item, coluna) for coluna in COLUNAS_DO_CSV] for item in itens)
+        escritor.writerows(linhas)
     parcial.replace(destino)
-    return sum(item.a_revisar for item in itens)
+    return CsvDoMes(sum(item.a_revisar for item in itens), sum(item.situacao == REVISADO for item in itens), copia)

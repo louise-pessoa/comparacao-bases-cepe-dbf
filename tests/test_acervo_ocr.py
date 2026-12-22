@@ -3,6 +3,8 @@ são das páginas de 30/11/1999 conferidos na imagem (teste de 10/12/2026)."""
 
 from __future__ import annotations
 
+import csv
+
 import pytest
 
 from ferramentas import acervo_ocr as ao
@@ -193,11 +195,90 @@ def test_conferencia_do_dia_e_csv_do_mes(tmp_path):
     ao.gravar_conferencia_do_dia([item], tmp_path / "19991130_PoderExecutivo.conferencia.json")
     ao.gravar_conferencia_do_dia([revisar], tmp_path / "19991129_PoderExecutivo.conferencia.json")
     assert ao.ler_conferencia_do_dia(tmp_path / "19991130_PoderExecutivo.conferencia.json") == [item]
-    assert ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv") == 1
+    assert ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv").a_revisar == 1
     linhas = (tmp_path / "conferencia.csv").read_text(encoding="utf-8-sig").splitlines()
     assert linhas[0] == ";".join(ao.COLUNAS_DO_CSV)
     assert linhas[1].startswith("1999/11/29;1900") and linhas[2].startswith("1999/11/30;1991")
     assert '"motivo; com ponto e vírgula"' in linhas[2]
+
+
+def test_a_conferencia_guarda_a_caixa_da_linha(tmp_path):
+    leitura = pagina(1991, [DECRETO[0], DECRETO[2]])
+    [item] = ao.conferir_dia("1999/11/30", [leitura], {0: {1: ["CACEPE nº 18.1.170.0259408-6"]}})
+    assert item.caixa == (100, 130, 800, 150)  # a linha 1 de pagina()
+    ao.gravar_conferencia_do_dia([item], tmp_path / "dia.conferencia.json")
+    assert ao.ler_conferencia_do_dia(tmp_path / "dia.conferencia.json") == [item]
+
+
+def _revisar(lido="18.1.170.0259408-5", leituras="18.1.170.0259408-6 (1x); 18.1.170.0259408-5 (6x)"):
+    return ao.ItemDeConferencia("1999/11/30", 1991, "21.886", CACEPE, lido, "18.1.170.0259408-6", REVISAR,
+                                "só uma leitura passa", leituras)
+
+
+def test_decisao_vale_so_para_o_item_com_as_mesmas_leituras():
+    item = _revisar()
+    [chave] = ao.chaves([item])
+    decisoes = {chave: {"conferido": "18.1.170.0259408-6", "nota": "", "quando": "2026-12-21T10:00:00"}}
+    [revisado] = ao.aplicar_decisoes([item], decisoes)
+    assert (revisado.situacao, revisado.conferido, revisado.a_revisar) == (ao.REVISADO, "18.1.170.0259408-6", False)
+    # O OCR do dia refeito leu outra coisa: a decisão antiga não vale.
+    [de_novo] = ao.aplicar_decisoes([_revisar(leituras="18.1.170.0259408-6 (2x)")], decisoes)
+    assert de_novo.situacao == REVISAR
+    # O mesmo número duas vezes no dia: chaves diferentes.
+    assert len(set(ao.chaves([item, item]))) == 2
+
+
+def test_csv_do_mes_com_as_decisoes(tmp_path):
+    itens = [_revisar(), ao.ItemDeConferencia("1999/11/30", 1991, "21.886", CARIMBO, "linha", "", REVISAR, "carimbo")]
+    ao.gravar_conferencia_do_dia(itens, tmp_path / "19991130_PoderExecutivo.conferencia.json")
+    chave = ao.chaves(itens)[1]
+    ao.gravar_decisoes(tmp_path, {chave: {"conferido": "ilegível", "nota": "texto coberto", "quando": "x"}})
+    resultado = ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv")
+    assert (resultado.a_revisar, resultado.revisados, resultado.copia) == (1, 1, None)
+    linhas = (tmp_path / "conferencia.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert linhas[2].endswith(";revisado;carimbo;;ilegível;texto coberto")
+    # Refazer de novo (o OCR do mês rodou outra vez) não guarda cópia: nada foi mexido à mão.
+    assert ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv").copia is None
+
+
+def test_csv_editado_a_mao_e_guardado_antes_de_ser_refeito(tmp_path):
+    ao.gravar_conferencia_do_dia([_revisar()], tmp_path / "19991130_PoderExecutivo.conferencia.json")
+    destino = tmp_path / "conferencia.csv"
+    ao.gravar_csv_do_mes(tmp_path, destino)
+    destino.write_text(destino.read_text(encoding="utf-8-sig").replace("18.1.170.0259408-6;revisar",
+                                                                       "18.1.170.0259408-6;revisar CONFERI"),
+                       encoding="utf-8-sig")
+    resultado = ao.gravar_csv_do_mes(tmp_path, destino)
+    assert resultado.copia is not None and resultado.copia.name.startswith("conferencia_editado_")
+    assert "CONFERI" in resultado.copia.read_text(encoding="utf-8-sig")
+    assert "CONFERI" not in destino.read_text(encoding="utf-8-sig")
+
+
+@pytest.mark.parametrize("conteudo", [
+    "data;pagina;decreto;tipo;lido;escolhido;situacao;motivo;leituras;minha coluna\n",  # coluna a mais
+    "data;pagina\n30/11/1999;1991\n",  # o Excel trocou a data
+])
+def test_outras_edicoes_a_mao_tambem_sao_guardadas(tmp_path, conteudo):
+    ao.gravar_conferencia_do_dia([_revisar()], tmp_path / "19991130_PoderExecutivo.conferencia.json")
+    (tmp_path / "conferencia.csv").write_text(conteudo, encoding="utf-8")
+    assert ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv").copia is not None
+
+
+def test_csv_de_antes_das_colunas_novas_nao_conta_como_editado(tmp_path):
+    item = _revisar()
+    ao.gravar_conferencia_do_dia([item], tmp_path / "19991130_PoderExecutivo.conferencia.json")
+    antigas = ao.COLUNAS_DO_CSV[:9]  # o CSV de antes de 21/12/2026
+    with (tmp_path / "conferencia.csv").open("w", encoding="utf-8-sig", newline="") as arquivo:
+        csv.writer(arquivo, delimiter=";").writerows([antigas, [getattr(item, c) for c in antigas]])
+    assert ao.gravar_csv_do_mes(tmp_path, tmp_path / "conferencia.csv").copia is None
+
+
+@pytest.mark.parametrize("conteudo", ["{quebrado", '{"versao": 9, "decisoes": {}}', '{"versao": 1, "decisoes": {"x": 1}}'])
+def test_decisoes_ilegiveis_nao_viram_vazio(tmp_path, conteudo):
+    (tmp_path / ao.NOME_DAS_DECISOES).write_text(conteudo, encoding="utf-8")
+    with pytest.raises(ao.ErroDecisoes, match="ilegível"):
+        ao.ler_decisoes(tmp_path)
+    assert ao.ler_decisoes(tmp_path / "outra") == {}
 
 
 @pytest.mark.parametrize("conteudo", ['{"versao": 0, "itens": []}', "{quebrado", '{"versao": 1}'])
