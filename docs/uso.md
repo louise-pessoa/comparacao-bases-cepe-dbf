@@ -894,7 +894,20 @@ python -m ferramentas.conferir_acervo                    # todos os meses do ace
 python -m ferramentas.conferir_acervo 1999-11 1999-12    # só estes meses (de dados\historico)
 python -m ferramentas.conferir_acervo 1999-11 --rever    # mostra também o que já foi revisado (para corrigir)
 python -m ferramentas.conferir_acervo 1999-11 --sem-imagem  # não abre as imagens, só mostra o caminho
+python -m ferramentas.conferir_acervo 1999-01 --incluir-fora-da-dbf  # também os itens de decretos fora da DBF
 ```
+
+**Só o que pode ser da DBF vai para a conferência** (decisão de 22/12/2026). O decreto mais antigo da base da DBF é o
+23.239, de 07/05/2001, do PRODEPE (Lei 11.675, de 11/10/1999). Para cada decreto do dia, a ferramenta lê no `.txt` o
+cabeçalho (do título ao `DECRETA:`) e procura um programa da DBF: os mesmos padrões do lote e, com os erros do OCR, o
+número da lei ou do decreto do PRODEPE (11.675, 21.959) com um algarismo trocado ("11.G75") ou a sigla com uma letra
+trocada ("PR0DEPE"). O item `revisar` de um decreto que não cita nenhum vira `fora da DBF`: sai da conferência, mas
+continua no `conferencia.csv` (com a nota do motivo) e aparece com `--incluir-fora-da-dbf`. Na dúvida, o item continua
+em `revisar`: quando o `DECRETA` não é achado (o texto embaralhado entre colunas, por exemplo) ou quando o programa
+só aparece no corpo do decreto. Errar para o lado de "é da DBF" só manda o item para a conferência; o contrário
+esconderia um decreto da DBF, por isso a busca é tolerante. Os decretos de antes do PRODEPE (janeiro a outubro de
+1999) ficam todos fora. O escopo sai do `.txt` do dia ao montar o CSV e a fila: os meses já lidos não precisam de
+OCR de novo, e as decisões já tomadas continuam valendo.
 
 Para cada item, a ferramenta mostra o dia, a página (e a página no PDF do dia), o decreto, por que ficou para revisar e
 as leituras do OCR, dizendo quais passam no dígito verificador, e **abre o recorte da imagem com a linha marcada em

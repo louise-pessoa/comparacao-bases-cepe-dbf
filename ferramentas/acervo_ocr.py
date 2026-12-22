@@ -38,6 +38,14 @@ o item com as mesmas leituras: se o OCR do dia for refeito e ler outra coisa, o 
 "revisar". O CSV mexido à mão (no Excel, por exemplo) não é sobrescrito sem cópia: antes de
 refazê-lo, ele é guardado como conferencia_editado_AAAAMMDD-HHMMSS.csv.
 
+Escopo da DBF (decisão de 22/12/2026): o decreto mais antigo da base da DBF é o 23.239, de
+07/05/2001, do PRODEPE (Lei 11.675, de 11/10/1999). O item "revisar" de um decreto cujo cabeçalho
+(do título ao "DECRETA:", no .txt do dia) não cita programa da DBF passa a "fora da DBF" e sai da
+conferência humana; continua no CSV. A busca tolera os erros do OCR no número da lei e na sigla
+(errar para o lado de "é da DBF" só manda o item para a conferência). Fica "revisar" na dúvida:
+sem o "DECRETA" (texto embaralhado entre colunas, por exemplo) ou com o programa só no corpo.
+O escopo sai do .txt na hora de montar o CSV e a fila: os dias já lidos não são refeitos.
+
 Carimbo: as páginas foram autenticadas pela CEPE em 2005 com um carimbo em letra grande no pé,
 impresso por cima das últimas linhas. Quando o texto de um decreto chega ao carimbo, o pé dele
 pode estar ilegível (também na imagem): vai para "revisar".
@@ -84,6 +92,8 @@ TRAVA_DO_PYMUPDF = threading.Lock()
 
 CONFERE, CORRIGIDO, REVISAR = "confere", "corrigido", "revisar"
 REVISADO = "revisado"  # era "revisar" e alguém conferiu na imagem (conferencia_manual.json)
+FORA_DA_DBF = "fora da DBF"  # era "revisar", mas o cabeçalho do decreto não cita programa da DBF
+NOTA_FORA_DA_DBF = "o cabeçalho do decreto não cita programa da DBF (PRODEPE e outros)"
 CNPJ, CACEPE, CARIMBO, PAGINA = "CNPJ", "CACEPE", "CARIMBO", "PÁGINA"
 COLUNAS_DO_CSV = ("data", "pagina", "decreto", "tipo", "lido", "escolhido", "situacao", "motivo", "leituras",
                   "conferido", "nota")
@@ -707,6 +717,83 @@ def ler_conferencia_do_dia(origem: Path) -> list[ItemDeConferencia] | None:
 
 
 # ----------------------------------------------------------------------------
+# Escopo da DBF pelo texto do dia
+# ----------------------------------------------------------------------------
+
+DBF, FORA, INCERTO = "dbf", "fora", "incerto"
+_DECRETA = re.compile(r"\bD\s?E\s?C\s?R\s?E\s?T\s?A\b")
+# A lei e o decreto do PRODEPE (o único programa da DBF na época do acervo, até 2003), para a
+# busca tolerante: o OCR troca algarismos ("11.675" -> "11.575", "11.G75").
+NUMEROS_DOS_PROGRAMAS = ("11675", "21959")
+# As trocas do CNPJ e mais G -> 6 e Z -> 2, que só valem aqui (no CNPJ, o padrão já é estrito).
+_ALGARISMO_DE_LEI = r"[0-9OoQDCIl|SB$GZ]"
+_TROCAS_DE_LEI = str.maketrans("OoQDCIl|SB$GZ", "0000011158562")
+_NUMERO_DE_LEI = re.compile(rf"(?<![0-9]){_ALGARISMO_DE_LEI}{{2}}\s?[.,]?\s?{_ALGARISMO_DE_LEI}{{3}}(?![0-9])")
+_PALAVRA = re.compile(r"\b[A-Za-zÉÊ0-9]{6,8}\b")
+
+
+def cita_programa_da_dbf(texto: str) -> bool:
+    """O texto cita um programa da DBF: os padrões do pipeline (regras/programas.py) ou, com os
+    erros do OCR, o número da lei ou do decreto do PRODEPE ou a sigla com uma letra trocada."""
+    from dbf_cepe.regras.programas import PROGRAMAS_DBF
+
+    if any(programa.padrao.search(texto) for programa in PROGRAMAS_DBF):
+        return True
+    for achado in _NUMERO_DE_LEI.finditer(texto):
+        bruto = achado.group()
+        algarismos = re.sub(r"\D", "", bruto.translate(_TROCAS_DE_LEI))
+        if sum(c.isdigit() for c in bruto) >= 3 and len(algarismos) == 5 and \
+                any(_distancia(algarismos, n) <= 1 for n in NUMEROS_DOS_PROGRAMAS):
+            return True
+    return any(_distancia(p.upper().replace("0", "O").replace("3", "E").replace("É", "E"), "PRODEPE") <= 1
+               for p in _PALAVRA.findall(texto))
+
+
+def escopo_dos_decretos(texto: str) -> dict[str, str]:
+    """Número do decreto -> DBF, FORA ou INCERTO, pelo texto do dia (o .txt, na ordem de leitura
+    do OCR). O trecho de cada decreto vai do título até o próximo título ou o fecho; o cabeçalho,
+    do título ao "DECRETA". DBF: o cabeçalho cita um programa (sem "DECRETA", o trecho todo);
+    INCERTO: sem "DECRETA", ou o programa só no corpo; FORA: nenhum dos dois. O mesmo número
+    duas vezes no dia (republicação) fica com o mais largo (DBF, depois INCERTO)."""
+    linhas = texto.replace("\f", "\n").splitlines()
+    titulos = [(k, numero) for k, linha in enumerate(linhas)
+               if (numero := titulo_de_decreto(linha)) and numero != SEM_NUMERO]
+    ordem = (FORA, INCERTO, DBF)
+    resultado: dict[str, str] = {}
+    for n, (inicio, numero) in enumerate(titulos):
+        trecho = linhas[inicio:titulos[n + 1][0] if n + 1 < len(titulos) else len(linhas)]
+        fecho = next((j for j, linha in enumerate(trecho) if j and _FECHO.search(linha)), None)
+        if fecho is not None:
+            trecho = trecho[:fecho + 1]
+        decreta = next((j for j, linha in enumerate(trecho) if _DECRETA.search(linha)), None)
+        cabecalho = trecho if decreta is None else trecho[:decreta + 1]
+        if cita_programa_da_dbf("\n".join(cabecalho)):
+            escopo = DBF
+        elif decreta is None or cita_programa_da_dbf("\n".join(trecho)):
+            escopo = INCERTO
+        else:
+            escopo = FORA
+        anterior = resultado.get(numero, FORA)
+        resultado[numero] = max(anterior, escopo, key=ordem.index)
+    return resultado
+
+
+def aplicar_escopo(itens: list[ItemDeConferencia], escopo: dict[str, str]) -> list[ItemDeConferencia]:
+    """O item "revisar" de um decreto FORA da DBF passa a "fora da DBF" (sai da conferência)."""
+    return [replace(item, situacao=FORA_DA_DBF, nota=NOTA_FORA_DA_DBF)
+            if item.situacao == REVISAR and escopo.get(item.decreto) == FORA else item for item in itens]
+
+
+def escopo_do_dia(conferencia: Path) -> dict[str, str]:
+    """O escopo dos decretos pelo .txt ao lado da conferência do dia ({} sem ele)."""
+    txt = conferencia.with_name(conferencia.name.removesuffix(".conferencia.json") + ".txt")
+    try:
+        return escopo_dos_decretos(txt.read_text(encoding="utf-8"))
+    except OSError:
+        return {}
+
+
+# ----------------------------------------------------------------------------
 # Conferência humana (conferencia_manual.json)
 # ----------------------------------------------------------------------------
 
@@ -796,7 +883,7 @@ def _editado_a_mao(destino: Path, cruas: list[list[str]]) -> bool:
     projetadas = Counter(tuple(linha[p] for p in posicoes) for linha in cruas)
     for linha in antigas:
         valores = dict(zip(cabecalho, linha, strict=False))
-        if valores.get("situacao") == REVISADO:
+        if valores.get("situacao") in (REVISADO, FORA_DA_DBF):  # vieram das decisões e do escopo
             valores.update(situacao=REVISAR, conferido="", nota="")
         chave = tuple(valores.get(coluna, "") for coluna in cabecalho)
         if len(linha) != len(cabecalho):
@@ -812,6 +899,7 @@ class CsvDoMes:
     a_revisar: int
     revisados: int
     copia: Path | None = None  # o CSV editado à mão, guardado antes de ser refeito
+    fora_da_dbf: int = 0
 
 
 def gravar_csv_do_mes(pasta: Path, destino: Path, decisoes: dict[str, dict[str, str]] | None = None) -> CsvDoMes:
@@ -820,8 +908,10 @@ def gravar_csv_do_mes(pasta: Path, destino: Path, decisoes: dict[str, dict[str, 
     para o Excel). Se o CSV que existe foi mexido à mão, ele é guardado ao lado antes."""
     if decisoes is None:
         decisoes = ler_decisoes(pasta)
-    dias = [ler_conferencia_do_dia(arquivo) or [] for arquivo in sorted(pasta.glob("*.conferencia.json"))]
-    itens = [item for dia in dias for item in aplicar_decisoes(dia, decisoes)]
+    arquivos = sorted(pasta.glob("*.conferencia.json"))
+    dias = [ler_conferencia_do_dia(arquivo) or [] for arquivo in arquivos]
+    itens = [item for arquivo, dia in zip(arquivos, dias, strict=True)
+             for item in aplicar_decisoes(aplicar_escopo(dia, escopo_do_dia(arquivo)), decisoes)]
     linhas = _linhas_do_csv(itens)
     copia = None
     if _editado_a_mao(destino, _linhas_do_csv([item for dia in dias for item in dia])):
@@ -833,4 +923,5 @@ def gravar_csv_do_mes(pasta: Path, destino: Path, decisoes: dict[str, dict[str, 
         escritor.writerow(COLUNAS_DO_CSV)
         escritor.writerows(linhas)
     parcial.replace(destino)
-    return CsvDoMes(sum(item.a_revisar for item in itens), sum(item.situacao == REVISADO for item in itens), copia)
+    return CsvDoMes(sum(item.a_revisar for item in itens), sum(item.situacao == REVISADO for item in itens), copia,
+                    sum(item.situacao == FORA_DA_DBF for item in itens))

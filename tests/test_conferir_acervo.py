@@ -204,3 +204,13 @@ def test_respostas_da_planilha_do_ano_vem_sozinhas(mes):
     assert planilha.read_bytes() == antes  # a planilha não é alterada
     # De novo: nada é trazido outra vez (já é decisão).
     assert "trazida" not in rodar(mes, ["s"])[1].texto
+
+
+def test_itens_de_decreto_fora_da_dbf_ficam_de_fora(mes):
+    (mes / f"{NOME}.txt").write_text(
+        "DECRETO Nº 21.886, DE 29 DE NOVEMBRO DE 1999.\nAbre crédito suplementar.\nDECRETA:\nArt. 1º Fica aberto\n"
+        "PALÁCIO DO CAMPO DAS PRINCESAS, em 29 de novembro de 1999.", encoding="utf-8")
+    codigo, conversa = rodar(mes, [])
+    assert (codigo, conversa.texto) == (0, "Nada a revisar.")
+    codigo, conversa = rodar(mes, ["s"], "--incluir-fora-da-dbf")
+    assert "3 item(ns) a revisar" in conversa.texto and "Escopo: provavelmente fora da DBF" in conversa.texto
