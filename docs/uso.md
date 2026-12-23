@@ -338,12 +338,8 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   Processe um por vez, em ordem cronológica, com `--so-processar` (primeiro sem `--executar`). A fila nunca baixa de
   novo um mês já `baixado`, então processar um mês baixado não cruza com a rodada automática.
   Os meses do acervo (até 2003) não têm processamento: confira os números que ficaram para revisar, um por um, com
-  `python -m ferramentas.conferir_acervo` (com `--so-processar`, o mês do acervo só refaz o OCR pendente, sem rede).
-  Para ver os itens `revisar` de um ano inteiro de uma vez: `python -m ferramentas.revisao_do_acervo --ano 1999` gera,
-  em `dados\historico\1999`, a `revisao_1999.html` (abra no navegador: cada item com a imagem da página e o link para
-  o PDF do dia) e a `revisao_1999.csv`. O que já tiver sido anotado nela (`valor_correto` e `observacao`) o
-  `conferir_acervo` traz sozinho, sem perguntar de novo
-  ([conferência dos números](#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)).
+  `python -m ferramentas.conferir_acervo` (com `--so-processar`, o mês do acervo só refaz o OCR pendente, sem rede;
+  [conferência dos números](#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)).
 - Arquivo da fila ilegível (editado à mão, por exemplo): a rodada para antes de baixar, com código 2. Corrija ou
   apague o arquivo; apagado, a fila confere de novo os meses desde 1999-01, sem baixar de novo o que já está na pasta
   de cada mês (no S3, só os dias sem caderno no manifesto, como segundas e domingos, são consultados outra vez).
@@ -937,10 +933,10 @@ estava guardada: a linha é procurada no texto do PDF do dia e, não achando, ab
 | | `d` | desfaz a decisão anterior (do mesmo mês) e volta a ela |
 | | `s` | sai (Ctrl+C também: nada do que já foi decidido se perde) |
 
-- **O que já foi anotado na planilha do ano** (`revisao_AAAA.csv`, da `revisao_do_acervo`: `valor_correto` e
-  `observacao`) vem sozinho, sem perguntar de novo: vira decisão, com a nota `anotado em revisao_AAAA.csv` (e
-  `não passa no dígito verificador`, se for o caso); só com `observacao`, o conferido fica `ver nota`. A planilha não
-  é alterada. Gerada de novo, ela não traz mais os itens já revisados (o `revisao_do_acervo` só lista os `revisar`).
+- **O que já foi anotado na planilha do ano** (`revisao_AAAA.csv`, da antiga `revisao_do_acervo`, removida em
+  23/12/2026: `valor_correto` e `observacao`) vem sozinho, sem perguntar de novo: vira decisão, com a nota
+  `anotado em revisao_AAAA.csv` (e `não passa no dígito verificador`, se for o caso); só com `observacao`, o conferido
+  fica `ver nota`. A planilha não é alterada e pode ser apagada depois de a conferência trazer as respostas dela.
 - Cada decisão é gravada **na hora** em `conferencia_manual.json`, na pasta do mês. No fim de cada mês, o
   `conferencia.csv` é refeito com elas: o item decidido fica com a situação `revisado` e as colunas `conferido` (o
   número, `ilegível` ou `conferido na imagem`) e `nota`, e o resumo do lote histórico passa a contá-lo como revisado,

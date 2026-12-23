@@ -7,9 +7,9 @@ colava nele se perdia. Aqui cada decisão vai para conferencia_manual.json, na p
 que é tomada; o CSV passa a mostrá-la (situação "revisado", colunas conferido e nota) e o resumo
 do lote não a conta mais como "a revisar" (ferramentas/acervo_ocr.py, "Conferência humana").
 
-O que já foi anotado na planilha do ano (revisao_AAAA.csv, de ferramentas/revisao_do_acervo.py:
-valor_correto e observacao) vem sozinho, sem perguntar de novo: a resposta vira decisão, com a
-nota dizendo de onde veio. A planilha não é alterada.
+O que já foi anotado na planilha do ano (revisao_AAAA.csv, da antiga ferramentas/revisao_do_acervo.py,
+removida em 23/12/2026: valor_correto e observacao) vem sozinho, sem perguntar de novo: a resposta vira
+decisão, com a nota dizendo de onde veio. A planilha não é alterada.
 
 Para cada item, a ferramenta mostra o dia, a página, o decreto, o motivo e as leituras do OCR
 (dizendo quais passam no dígito verificador) e abre o recorte da imagem com a linha marcada em
@@ -62,7 +62,7 @@ from datetime import datetime
 from pathlib import Path
 
 from dbf_cepe import saida
-from ferramentas import acervo_ocr, acervo_sdoe, revisao_do_acervo
+from ferramentas import acervo_ocr, acervo_sdoe
 from ferramentas.acervo_ocr import CACEPE, CNPJ, FORA_DA_DBF, REVISADO, REVISAR, ItemDeConferencia
 
 PASTA_HISTORICO = Path("dados/historico")
@@ -148,8 +148,40 @@ def fila_do_mes(pasta: Path, decisoes: dict[str, dict[str, str]], rever: bool = 
 
 
 def planilha_do_ano(pasta: Path) -> Path:
-    """A planilha de ferramentas/revisao_do_acervo.py: dados/historico/AAAA/revisao_AAAA.csv."""
+    """A planilha da antiga ferramentas/revisao_do_acervo.py: dados/historico/AAAA/revisao_AAAA.csv."""
     return pasta.parent / f"revisao_{pasta.parent.name}.csv"
+
+
+RESPOSTAS_DA_PLANILHA = ("valor_correto", "observacao")
+
+
+def ler_respostas(planilha: Path) -> dict[str, dict[str, str]]:
+    """As respostas já preenchidas na planilha do ano (por id: "dia|pNNNN|tipo|lido"). Aceita o CSV
+    salvo pelo Excel (";" ou ",", UTF-8 com ou sem BOM, ou Windows-1252)."""
+    if not planilha.is_file():
+        return {}
+    bruto = planilha.read_bytes()
+    try:
+        texto = bruto.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = bruto.decode("cp1252", errors="replace")
+    primeira = texto.splitlines()[0] if texto else ""
+    separador = ";" if primeira.count(";") >= primeira.count(",") else ","
+    respostas = {}
+    for linha in csv.DictReader(texto.splitlines(), delimiter=separador):
+        id_ = _sem_protecao(linha.get("id") or "")
+        valores = {coluna: (linha.get(coluna) or "").strip() for coluna in RESPOSTAS_DA_PLANILHA}
+        if id_ and any(valores.values()):
+            respostas[id_] = valores
+    return respostas
+
+
+def _sem_protecao(valor: str) -> str:
+    """Tira a proteção contra o Excel que a planilha punha no texto (="..." ou o ' do início)."""
+    valor = valor.strip()
+    if valor.startswith('="') and valor.endswith('"'):
+        return valor[2:-1]
+    return valor[1:] if valor.startswith("'") else valor
 
 
 def trazer_da_planilha(pasta: Path, decisoes: dict[str, dict[str, str]], escrever: Escrever) -> int:
@@ -157,7 +189,7 @@ def trazer_da_planilha(pasta: Path, decisoes: dict[str, dict[str, str]], escreve
     (pelo id da planilha: dia, página, tipo e o que o OCR leu); devolve quantas."""
     planilha = planilha_do_ano(pasta)
     try:
-        respostas = revisao_do_acervo.ler_respostas(planilha)
+        respostas = ler_respostas(planilha)
     except (OSError, csv.Error) as erro:  # aberta no Excel, no Windows
         saida.imprimir_aviso(f"não deu para ler {planilha} ({erro}): as respostas dela não vieram desta vez.")
         return 0
