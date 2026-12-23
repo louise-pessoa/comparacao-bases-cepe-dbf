@@ -118,8 +118,7 @@ Detalhes: [`docs/uso.md`](docs/uso.md#download-automático-do-histórico---autom
 
 Os meses de antes de 2004 vêm do acervo digitalizado e só têm OCR (nada vai para a base). Os CNPJs e CACEPEs que o
 OCR não conseguiu confirmar se conferem pelo terminal, um por um, com o recorte da imagem aberto ao lado; as
-decisões ficam guardadas e não se perdem quando o OCR roda de novo. O que já estiver anotado na planilha
-`revisao_AAAA.csv` (da `revisao_do_acervo`) vem sozinho
+decisões ficam guardadas e não se perdem quando o OCR roda de novo
 ([como usar](docs/uso.md#conferência-dos-números-do-ocr-do-acervo-conferir_acervo)):
 
 ```powershell

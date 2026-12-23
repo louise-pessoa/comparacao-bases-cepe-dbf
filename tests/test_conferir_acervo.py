@@ -178,23 +178,23 @@ def test_caixa_no_pdf_acha_o_numero_pelo_texto(mes):
     assert ca.caixa_no_pdf(mes / f"{NOME}.pdf", 5, "03.095.118/0001-38") is None
 
 
-def test_respostas_da_planilha_do_ano_vem_sozinhas(mes):
-    from ferramentas import revisao_do_acervo as ra
+def _id_na_planilha(item):
+    """Como a antiga revisao_do_acervo gravava o id (protegido do Excel: ="...")."""
+    return f'="{item.data}|p{item.pagina}|{item.tipo}|{item.lido}"'
 
+
+def test_respostas_da_planilha_do_ano_vem_sozinhas(mes):
     planilha = ca.planilha_do_ano(mes)
-    ao.gravar_csv_do_mes(mes, mes / "conferencia.csv")  # o que o OCR do mês grava, e de onde a planilha lê
-    ra.gravar_planilha(ra.itens_do_ano(mes.parent.parent, 1999), planilha)
-    with planilha.open(encoding="utf-8-sig", newline="") as arquivo:
-        linhas = list(csv.DictReader(arquivo, delimiter=";"))
-    for linha in linhas:  # preenchida no Excel
-        if linha["tipo"] == CACEPE:
-            linha["valor_correto"] = "18.1.170.0259408-6"
-        elif linha["tipo"] == CARIMBO:
-            linha["observacao"] = "ilegível no carimbo"
-    with planilha.open("w", encoding="utf-8-sig", newline="") as arquivo:
-        escritor = csv.DictWriter(arquivo, ra.COLUNAS, delimiter=";")
+    ao.gravar_csv_do_mes(mes, mes / "conferencia.csv")  # o que o OCR do mês grava
+    with planilha.open("w", encoding="utf-8-sig", newline="") as arquivo:  # anotada no Excel
+        escritor = csv.DictWriter(arquivo, ("n", "id", "tipo", "valor_correto", "observacao"), delimiter=";")
         escritor.writeheader()
-        escritor.writerows(linhas)
+        escritor.writerow({"n": 1, "id": _id_na_planilha(CACEPE_SO_UMA), "tipo": CACEPE,
+                           "valor_correto": "18.1.170.0259408-6", "observacao": ""})
+        escritor.writerow({"n": 2, "id": _id_na_planilha(CNPJ_NENHUMA), "tipo": CNPJ,
+                           "valor_correto": "", "observacao": ""})
+        escritor.writerow({"n": 3, "id": _id_na_planilha(CARIMBO_NO_PE), "tipo": CARIMBO,
+                           "valor_correto": "", "observacao": "ilegível no carimbo"})
     antes = planilha.read_bytes()
     codigo, conversa = rodar(mes, ["s"])
     assert codigo == 0 and "1999-11: 2 resposta(s) trazida(s) de revisao_1999.csv" in conversa.texto
@@ -204,6 +204,21 @@ def test_respostas_da_planilha_do_ano_vem_sozinhas(mes):
     assert planilha.read_bytes() == antes  # a planilha não é alterada
     # De novo: nada é trazido outra vez (já é decisão).
     assert "trazida" not in rodar(mes, ["s"])[1].texto
+
+
+@pytest.mark.parametrize("conteudo", [
+    # Como o Excel salva: ";" e UTF-8 com BOM, a proteção ="..." já virou o valor.
+    "n;id;valor_correto;observacao\r\n1;1999/01/05|p12|CNPJ|012;12.345.678/0001-90;ção\r\n2;x|p1|CNPJ|1;;\r\n"
+    .encode("utf-8-sig"),
+    # "," e Windows-1252; o id ainda protegido.
+    'n,id,valor_correto,observacao\r\n1,"=""1999/01/05|p12|CNPJ|012""",12.345.678/0001-90,ção\r\n'.encode("cp1252"),
+])
+def test_le_a_planilha_do_ano_salva_pelo_excel(tmp_path, conteudo):
+    planilha = tmp_path / "revisao_1999.csv"
+    planilha.write_bytes(conteudo)
+    assert ca.ler_respostas(planilha) == {
+        "1999/01/05|p12|CNPJ|012": {"valor_correto": "12.345.678/0001-90", "observacao": "ção"}}  # sem resposta: fora
+    assert ca.ler_respostas(tmp_path / "nao_existe.csv") == {}
 
 
 def test_itens_de_decreto_fora_da_dbf_ficam_de_fora(mes):
