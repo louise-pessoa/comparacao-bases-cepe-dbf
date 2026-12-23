@@ -461,6 +461,9 @@ O que aparece em cada uma:
   Com o `.env` recusado, o token, o proxy e a pasta dos logs ainda são lidos dele para avisar; se o problema for
   justamente o token ou o repositório, não há como avisar daqui, e quem avisa é o vigia (abaixo);
 - `❌ Interrompido`: um erro parou a execução no meio (sobra em `dados\pendentes`, `PASTA_DBF` inacessível, Ctrl+C);
+  no download, também `❌ Interrompido: erro inesperado (Tipo: mensagem) em arquivo.py:linha (função)`, um erro
+  sem tratamento (um bug): o traceback fica no `logs\pipeline.log`; mande-o para corrigir. Antes de 23/12/2026,
+  esse erro saía sem nenhum comentário na issue;
 - `❌ A rodada anterior não terminou` (só no download): a trava dela ficou para trás (PC desligado no meio ou parada pelo
   limite de 11 horas);
 - `⏸️ Parou: acervo fora do ar desde ...` (só no download): o site do acervo não respondeu (503, por exemplo). Não há o
