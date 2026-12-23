@@ -137,7 +137,7 @@ def test_erro_antes_de_comecar_tambem_notifica(github, monkeypatch):
 
 
 def test_erro_inesperado_no_meio_da_rodada_notifica_e_desfaz_a_trava(github, monkeypatch, caplog):
-    # 21 e 22/12/2026: duas rodadas saíram por um erro sem tratamento, sem nenhum comentário na issue.
+    # 22 e 23/12/2026: duas rodadas saíram por um erro sem tratamento, sem nenhum comentário na issue.
     Roteiro(monkeypatch)
 
     def quebra(_cfg, mes):

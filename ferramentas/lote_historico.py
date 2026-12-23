@@ -964,11 +964,11 @@ def _main_automatico(args: argparse.Namespace) -> int:
         notificador.terminou(False, [], interrompido="Ctrl+C")
         return 130
     except Exception as erro:  # noqa: BLE001 - qualquer outro erro é um bug: avisa em vez de sair calado
-        # Decisão de 23/12/2026: as rodadas de 21/12 07:30 e 22/12 19:30 terminaram sem nenhum
-        # comentário na issue. A trava foi desfeita (a rodada seguinte não acusou "rodada anterior
-        # não terminou"), então o Python saiu por um erro sem tratamento; rodando pelo Agendador, o
-        # traceback ia para um stderr que ninguém vê, e o vigia não percebe porque a rodada seguinte
-        # muda o título. Agora o traceback vai para o logs\pipeline.log e a issue recebe "❌".
+        # Decisão de 23/12/2026: as rodadas de 22/12 19:30 e 23/12 07:30 terminaram sem nenhum
+        # comentário na issue: um IndexError (o caderno de 26/07/2001 digitalizado fora de ordem,
+        # ver acervo_sdoe.Caderno.fora_de_ordem). Pelo Agendador, o traceback ia para um stderr que
+        # ninguém vê, e o vigia não percebe porque a rodada seguinte muda o título. Agora o
+        # traceback vai para o logs\pipeline.log e a issue recebe "❌".
         onde = _onde_foi(erro)
         saida.erro_fatal(log, f"Download automático interrompido por um erro inesperado ({type(erro).__name__}: "
                          f"{erro}){onde}. O traceback está abaixo, no log.")

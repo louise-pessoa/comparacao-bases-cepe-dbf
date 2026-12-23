@@ -146,6 +146,7 @@ _INPUT = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
 _ATRIBUTO = re.compile(r'\b(name|value|type)="([^"]*)"', re.IGNORECASE)
 _PASTA_DO_DIA = re.compile(r'<span class="rtIn">\s*Dia (\d{2})\s*</span>')
 _PAGINA_ATUAL = re.compile(r'id="hPagFis" value="(\d+)"')
+_TOTAL_DA_PASTA = re.compile(r'id="PagTotalLbl"[^>]*>\s*/\s*(\d+)\s*<')
 _INICIOS = re.compile(r'"_clientKeyValues":\{(.*?)\}\}', re.DOTALL)
 _PAGFIS = re.compile(r'"PagFis":"(\d+)"')
 _LINHA_DO_GRID = re.compile(r'<tr[^>]*class="rg(?:Alt)?Row[^"]*"[^>]*>(.*?)</tr>', re.DOTALL)
@@ -179,6 +180,10 @@ class Caderno:
     edicao: str
     primeira: int
     ultima: int | None  # None: o último caderno do dia (o fim não aparece nos marcadores)
+    # Digitalizado fora de ordem: o caderno seguinte do dia começa numa página antes da dele (o
+    # Poder Executivo de 26/07/2001 começa na 1755, depois do fim do mês, e o seguinte na 1346).
+    # O fim (ultima é None) sai da posição dele na pasta do dia: Acervo.fim_pela_pasta.
+    fora_de_ordem: bool = False
 
     @property
     def nome_de_arquivo(self) -> str:
@@ -236,13 +241,18 @@ def cadernos_do_dia(resposta: str) -> tuple[str, list[Caderno]]:
         raise ErroAcervo(f"marcadores do dia ilegíveis ({len(linhas)} linhas, {len(legiveis)} legíveis, "
                          f"{len(inicios)} páginas)")
     data = _data_do_marcador(legiveis[0]["data"])
-    # Cada linha da tabela é um caderno, na ordem das páginas de início; a linha fora do formato
-    # entra com o texto dela como nome (o alinhamento com as páginas não depende do formato).
-    cadernos = [
-        Caderno(m["nome"].strip() if m else linha, m["edicao"].strip() if m else "", inicio,
-                proximo - 1 if proximo else None)
-        for linha, m, inicio, proximo in zip(linhas, marcadores, inicios, [*inicios[1:], None], strict=True)
-    ]
+    # Cada linha da tabela é um caderno, na ordem da pasta do dia; a linha fora do formato entra
+    # com o texto dela como nome (o alinhamento com as páginas não depende do formato). O caderno
+    # termina antes do primeiro início maior que o dele entre os seguintes. Se o seguinte começa
+    # numa página antes da dele, ele foi digitalizado fora de ordem (ver Caderno.fora_de_ordem).
+    cadernos = []
+    for i, (linha, m, inicio) in enumerate(zip(linhas, marcadores, inicios, strict=True)):
+        seguintes = inicios[i + 1:]
+        fora_de_ordem = bool(seguintes) and seguintes[0] <= inicio
+        maiores = [p for p in seguintes if p > inicio]
+        ultima = min(maiores) - 1 if maiores and not fora_de_ordem else None
+        cadernos.append(Caderno(m["nome"].strip() if m else linha, m["edicao"].strip() if m else "", inicio,
+                                ultima, fora_de_ordem))
     return data, cadernos
 
 
@@ -380,6 +390,40 @@ class Acervo:
 
     def _texto(self, url: str, dados: dict[str, str] | None = None) -> str:
         return self._abrir(url, dados).decode("utf-8", errors="replace")
+
+    def fim_pela_pasta(self, mes: str, dia: int, caderno: Caderno) -> Caderno:
+        """O caderno digitalizado fora de ordem com o fim (ultima) achado pela posição na pasta do
+        dia: a pasta lista as páginas dos cadernos na ordem dos marcadores, cada um em sequência
+        (a de 26/07/2001: 1755 a 1766, o Poder Executivo, e depois 1346 a 1413). Só para o caderno
+        que abre a pasta (o Poder Executivo, nos casos vistos); outro fica sem fim (None). Busca
+        binária pela última posição que ainda segue a sequência dele: uns 7 pedidos."""
+        url = self.url(mes, dia)
+        pagina = self._texto(url)
+        abre, total = _PAGINA_ATUAL.search(pagina), _TOTAL_DA_PASTA.search(pagina)
+        if not abre or not total:
+            raise ErroAcervo(f"a pasta do dia {dia:02d} de {mes} não diz a página aberta ou o total de páginas")
+        if int(abre.group(1)) != caderno.primeira:
+            return caderno
+        campos = campos_do_formulario(pagina)
+
+        def pagina_na_posicao(posicao: int) -> int:
+            time.sleep(self.pausa)
+            resposta = self._texto(url, {**campos, "ScriptManager1": "PagUpdatePanel|PagAtualTxt",
+                                         "__EVENTTARGET": "PagAtualTxt", "__EVENTARGUMENT": "",
+                                         "__ASYNCPOST": "true", "PagAtualTxt": str(posicao)})
+            achada = _PAGINA_ATUAL.search(resposta)
+            if not achada:
+                raise ErroAcervo(f"a pasta do dia {dia:02d} de {mes} não disse a página da posição {posicao}")
+            return int(achada.group(1))
+
+        dentro, fora = 1, int(total.group(1)) + 1  # a posição 1 é a primeira dele; fora: já passou
+        while fora - dentro > 1:
+            meio = (dentro + fora) // 2
+            if pagina_na_posicao(meio) == caderno.primeira + meio - 1:
+                dentro = meio
+            else:
+                fora = meio
+        return replace(caderno, ultima=caderno.primeira + dentro - 1)
 
     @staticmethod
     def url(mes: str, dia: int | None = None, pagina: int | None = None) -> str:
@@ -661,11 +705,25 @@ def baixar_mes(
             resultado.avisos.append(f"{data}: sem o caderno {caderno} (tem {', '.join(c.nome for c in cadernos)})")
             registro.warning("%s", resultado.avisos[-1])
             continue
-        if escolhido.ultima is None:
+        if escolhido.fora_de_ordem:
+            escolhido = acervo.fim_pela_pasta(mes, dia, escolhido)
+            if escolhido.ultima is None:
+                resultado.avisos.append(f"{data}: {escolhido.nome} foi digitalizado fora de ordem no acervo (começa "
+                                        f"na página {escolhido.primeira}) e não abre a pasta do dia; pulado, "
+                                        "confira no site")
+                registro.warning("%s", resultado.avisos[-1])
+                continue
+            registro.info("%s: %s fora de ordem no acervo; o fim veio da pasta do dia", data, escolhido.nome)
+        elif escolhido.ultima is None:
             escolhido = _com_o_fim_pelo_dia_seguinte(acervo, mes, dia, escolhido)
         if escolhido.ultima is None:
             resultado.avisos.append(f"{data}: {escolhido.nome} é o último caderno do dia; o fim dele não "
                                     "aparece no acervo, pulado")
+            registro.warning("%s", resultado.avisos[-1])
+            continue
+        if escolhido.ultima < escolhido.primeira:  # 22/12/2026: a lista vazia derrubou a rodada
+            resultado.avisos.append(f"{data}: {escolhido.nome} com páginas {escolhido.primeira} a "
+                                    f"{escolhido.ultima} no acervo; pulado, confira no site")
             registro.warning("%s", resultado.avisos[-1])
             continue
         nome = f"{data.replace('/', '')}_{escolhido.nome_de_arquivo}"

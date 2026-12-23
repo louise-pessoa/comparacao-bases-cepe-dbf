@@ -867,6 +867,11 @@ python -m ferramentas.conferir_acervo [1999-11 ...]                # confere pel
   números dos títulos de decreto achados e confere os CNPJs e CACEPEs dos decretos (abaixo). Usa o proxy, o SSL e o
   Tesseract do `.env`. Desde 14/12/2026 o OCR roda depois do download (antes, juntos: um timeout do OCR parava o
   download do mês); o download anota em `dias_do_acervo.json` cada dia com todas as páginas, e o OCR só lê a pasta.
+  Cada caderno termina antes do caderno seguinte do dia. O caderno digitalizado fora de ordem (o seguinte começa numa
+  página antes da dele: o Poder Executivo de 26/07/2001 está nas páginas 1755 a 1766, depois do fim do mês, e o de
+  27/07/2001 nas 1551 a 1578) tem o fim achado pela posição na pasta do dia, com uns 7 pedidos a mais (decisão de
+  23/12/2026; antes, a página final vinha antes da primeira e a rodada caía sem avisar). Se ele não abre a pasta, o
+  dia é pulado com um aviso, para conferir no site.
   Cada dia usa um só formulário do visualizador (as páginas depois da primeira saem com um pedido a menos). Rodar de
   novo reaproveita o OCR do dia e só lê os dias que faltam. O PDF
   do dia leva o JPEG original de cada página com o texto por cima: uns 25 MB por dia de 32 páginas (antes, com a
