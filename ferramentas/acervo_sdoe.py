@@ -551,6 +551,7 @@ class ResultadoDoMes:
     corrigidos: int = 0  # ... que a releitura corrigiu
     a_revisar: int = 0  # números sem leitura segura, pés de decreto sob o carimbo e páginas sem OCR
     revisados: int = 0  # ... já conferidos na imagem (conferencia_manual.json)
+    fora_da_dbf: int = 0  # ... de decretos cujo cabeçalho não cita programa da DBF (fora da conferência)
     decisoes: dict[str, dict[str, str]] = field(default_factory=dict)  # as de conferencia_manual.json
     conferencia: Path | None = None  # o conferencia.csv da pasta
     ocr_pendente: dict[str, str] = field(default_factory=dict)  # data -> por que o OCR do dia não terminou
@@ -566,6 +567,7 @@ class ResultadoDoMes:
         self.corrigidos += sum(i.situacao == acervo_ocr.CORRIGIDO for i in itens)
         self.a_revisar += sum(i.a_revisar for i in itens)
         self.revisados += sum(i.situacao == acervo_ocr.REVISADO for i in itens)
+        self.fora_da_dbf += sum(i.situacao == acervo_ocr.FORA_DA_DBF for i in itens)
         self.paginas_sem_ocr += sum(i.tipo == acervo_ocr.PAGINA for i in itens)
         self.ocr_pendente.pop(data, None)
 
@@ -775,14 +777,18 @@ def _terminar_dia(leitor, submeter: Callable[..., Future], saida: Path, dia: _Di
 
 def _registrar(resultado: ResultadoDoMes, dia: _Dia, texto: str, itens: list[acervo_ocr.ItemDeConferencia],
                registro: logging.Logger) -> None:
+    itens = acervo_ocr.aplicar_escopo(itens, acervo_ocr.escopo_dos_decretos(texto))
     itens = acervo_ocr.aplicar_decisoes(itens, resultado.decisoes)
     resultado.registrar_dia(dia.data, texto, itens)
-    contagem = {s: sum(i.situacao == s for i in itens)
-                for s in (acervo_ocr.CONFERE, acervo_ocr.CORRIGIDO, acervo_ocr.REVISAR, acervo_ocr.REVISADO)}
+    contagem = {s: sum(i.situacao == s for i in itens) for s in (
+        acervo_ocr.CONFERE, acervo_ocr.CORRIGIDO, acervo_ocr.REVISAR, acervo_ocr.REVISADO, acervo_ocr.FORA_DA_DBF)}
+    extras = [f"{contagem[acervo_ocr.REVISADO]} já revisado(s)" if contagem[acervo_ocr.REVISADO] else "",
+              f"{contagem[acervo_ocr.FORA_DA_DBF]} fora da DBF" if contagem[acervo_ocr.FORA_DA_DBF] else ""]
+    extras = [e for e in extras if e]
     registro.info("  OCR de %s: %s.pdf; decretos no texto: %s; CNPJ/CACEPE: %d confere(m), %d corrigido(s); "
                   "a revisar: %d%s", dia.data, dia.nome, ", ".join(resultado.decretos[dia.data]) or "nenhum",
                   contagem[acervo_ocr.CONFERE], contagem[acervo_ocr.CORRIGIDO], contagem[acervo_ocr.REVISAR],
-                  f" (e {contagem[acervo_ocr.REVISADO]} já revisado(s))" if contagem[acervo_ocr.REVISADO] else "")
+                  f" ({', '.join(extras)})" if extras else "")
 
 
 def _pendente(resultado: ResultadoDoMes, dia: _Dia, motivo: str, registro: logging.Logger) -> None:
@@ -890,9 +896,10 @@ def fazer_ocr_do_mes(
                 "ser refeito. Passe o que estava nele para a conferência pelo terminal "
                 "(python -m ferramentas.conferir_acervo), que não se perde quando o OCR roda de novo")
             registro.warning("%s", resultado.avisos[-1])
-        registro.info("Conferência dos CNPJs e CACEPEs dos decretos: %s (%d item(ns) a revisar na pasta%s)%s",
+        registro.info("Conferência dos CNPJs e CACEPEs dos decretos: %s (%d item(ns) a revisar na pasta%s%s)%s",
                       resultado.conferencia, csv_do_mes.a_revisar,
                       f", {csv_do_mes.revisados} já revisado(s)" if csv_do_mes.revisados else "",
+                      f", {csv_do_mes.fora_da_dbf} fora da DBF" if csv_do_mes.fora_da_dbf else "",
                       ": confira com python -m ferramentas.conferir_acervo" if csv_do_mes.a_revisar else "")
     return resultado
 

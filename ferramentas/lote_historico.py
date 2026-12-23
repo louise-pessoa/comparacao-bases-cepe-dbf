@@ -653,6 +653,8 @@ def _resumo_do_acervo(mes: Mes) -> str:
               f"{a.corrigidos} corrigido(s), {a.a_revisar} a revisar")
     if a.revisados:
         texto += f" ({a.revisados} já revisado(s) na imagem)"
+    if a.fora_da_dbf:
+        texto += f" ({a.fora_da_dbf} de decreto(s) fora da DBF, sem conferência)"
     if a.paginas_sem_ocr:
         texto += f" ({a.paginas_sem_ocr} página(s) sem OCR)"
     return f"{texto}, nada vai para a base"

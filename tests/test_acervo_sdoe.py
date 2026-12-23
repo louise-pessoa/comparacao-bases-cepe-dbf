@@ -974,3 +974,18 @@ def test_recusa_do_acervo_vira_possivel_bloqueio_sem_insistir(monkeypatch, codig
 def acervo_sdoe_motivo(resultado) -> str:
     """O motivo do prazo como ficou nos dias pendentes (a hora do prazo vem do teste)."""
     return next(iter(resultado.ocr_pendente.values()))
+
+
+def test_o_resumo_do_mes_conta_os_itens_de_decreto_fora_da_dbf():
+    import logging
+
+    from ferramentas import acervo_ocr, acervo_sdoe
+
+    texto = ("DECRETO Nº 21.265, DE 04 DE JANEIRO DE 1999.\nAbre crédito suplementar.\nDECRETA:\nArt. 1º Fica aberto\n"
+             "PALÁCIO DO CAMPO DAS PRINCESAS, em 04 de janeiro de 1999.")
+    item = acervo_ocr.ItemDeConferencia("1999/01/05", 41, "21.265", acervo_ocr.CARIMBO, "linha", "",
+                                        acervo_ocr.REVISAR, "carimbo")
+    resultado = ResultadoDoMes()
+    dia = acervo_sdoe._Dia("1999/01/05", "19990105_PoderExecutivo", [])
+    acervo_sdoe._registrar(resultado, dia, texto, [item], logging.getLogger("teste"))
+    assert (resultado.a_revisar, resultado.fora_da_dbf) == (0, 1)

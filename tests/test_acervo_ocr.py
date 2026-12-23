@@ -376,3 +376,64 @@ def test_tempo_esgotado_na_pagina_e_na_releitura(monkeypatch, tmp_path):
     with pytest.raises(ao.ErroOcrDoAcervo) as erro:
         leitor.fase_1(jpeg, 994)
     assert not isinstance(erro.value, ao.TempoEsgotado)
+
+
+# ----------------------------------------------------------------------------
+# Escopo da DBF pelo texto do dia
+# ----------------------------------------------------------------------------
+
+DA_DBF = """DECRETO Nº 23.239, DE 07 DE MAIO DE 2001
+Dispõe sobre a fruição de estímulo previsto na Lei n.º 11.675, de 11 de outubro de 1999.
+O VICE-GOVERNADOR NO EXERCÍCIO DO CARGO DE GOVERNADOR DO ESTADO, no uso das atribuições
+DECRETA:
+Art.1º Fica concedido à empresa PHARMUS QUÍMICA E FARMACÊUTICA S/A, CNPJ nº 12.863.205/0001-80,
+PALÁCIO DO CAMPO DAS PRINCESAS, em 07 de maio de 2001."""
+FORA = """DECRETO Nº 21.265, DE 04 DE JANEIRO DE 1999.
+Abre crédito suplementar ao Orçamento Fiscal do Estado.
+O GOVERNADOR DO ESTADO, no uso das atribuições que lhe confere o art. 37,
+DECRETA:
+Art. 1º Fica aberto crédito suplementar no valor de R$ 100.000,00.
+PALÁCIO DO CAMPO DAS PRINCESAS, em 04 de janeiro de 1999."""
+
+
+@pytest.mark.parametrize(("texto", "esperado"), [
+    (DA_DBF, {"23.239": ao.DBF}),
+    (FORA, {"21.265": ao.FORA}),
+    # O OCR errou o número da lei, ou a sigla: continua da DBF (vai para a conferência).
+    (DA_DBF.replace("11.675", "11.G75"), {"23.239": ao.DBF}),
+    (DA_DBF.replace("Lei n.º 11.675", "PR0DEPE"), {"23.239": ao.DBF}),
+    # Sem o "DECRETA" (texto embaralhado entre colunas): na dúvida, fica para revisar.
+    (FORA.replace("DECRETA:", "DEC"), {"21.265": ao.INCERTO}),
+    # O programa só no corpo: na dúvida também.
+    (FORA.replace("R$ 100.000,00", "R$ 100.000,00, da Lei nº 11.675"), {"21.265": ao.INCERTO}),
+    # Dois decretos no dia, cada um com o seu escopo; o de título ilegível não entra.
+    (FORA + "\f" + DA_DBF + "\nDECRETO Nº 2l.88S, DE 29", {"21.265": ao.FORA, "23.239": ao.DBF}),
+    # O mesmo número duas vezes (republicação): fica o mais largo.
+    (FORA + "\n" + FORA.replace("crédito suplementar", "estímulo do PRODEPE"), {"21.265": ao.DBF}),
+])
+def test_escopo_dos_decretos_pelo_texto_do_dia(texto, esperado):
+    assert ao.escopo_dos_decretos(texto) == esperado
+
+
+def test_o_fecho_encerra_o_decreto():
+    # Depois do fecho, o texto é de outro ato: a lei citada ali não torna o decreto incerto.
+    texto = FORA + "\nAVISO: os beneficiários da Lei nº 11.675 devem comparecer"
+    assert ao.escopo_dos_decretos(texto) == {"21.265": ao.FORA}
+
+
+def test_csv_do_mes_com_os_decretos_fora_da_dbf(tmp_path):
+    dbf = ao.ItemDeConferencia("2001/05/07", 1, "23.239", CNPJ, "12.863.205/0001-8O", "12.863.205/0001-80",
+                               REVISAR, "nenhuma passa")
+    fora = ao.ItemDeConferencia("2001/05/07", 1, "21.265", CARIMBO, "linha", "", REVISAR, "carimbo")
+    ao.gravar_conferencia_do_dia([dbf, fora], tmp_path / "20010507_PoderExecutivo.conferencia.json")
+    destino = tmp_path / "conferencia.csv"
+    assert ao.gravar_csv_do_mes(tmp_path, destino).a_revisar == 2  # sem o .txt: nada muda
+    (tmp_path / "20010507_PoderExecutivo.txt").write_text(FORA + "\f" + DA_DBF, encoding="utf-8")
+    resultado = ao.gravar_csv_do_mes(tmp_path, destino)
+    assert (resultado.a_revisar, resultado.fora_da_dbf, resultado.copia) == (1, 1, None)  # o CSV anterior não é "editado"
+    linhas = destino.read_text(encoding="utf-8-sig").splitlines()
+    assert ";revisar;" in linhas[1] and f";fora da DBF;carimbo;;;{ao.NOTA_FORA_DA_DBF}" in linhas[2]
+    # A decisão humana vale também para o item fora da DBF.
+    chave = ao.chaves([dbf, fora])[1]
+    ao.gravar_decisoes(tmp_path, {chave: {"conferido": "ilegível", "nota": "", "quando": "x"}})
+    assert ao.gravar_csv_do_mes(tmp_path, destino).revisados == 1

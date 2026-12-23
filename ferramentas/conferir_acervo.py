@@ -36,6 +36,10 @@ Uso (da raiz do repositório):
     python -m ferramentas.conferir_acervo dados/historico/1999/1999-11
     python -m ferramentas.conferir_acervo 1999-11 --rever    # mostra também o que já foi revisado
     python -m ferramentas.conferir_acervo 1999-11 --sem-imagem
+    python -m ferramentas.conferir_acervo 1999-01 --incluir-fora-da-dbf  # também os de decretos fora da DBF
+
+Os itens de decretos cujo cabeçalho não cita programa da DBF (situação "fora da DBF", ver
+ferramentas/acervo_ocr.py, "Escopo da DBF") ficam de fora, a não ser com --incluir-fora-da-dbf.
 
 Sai com 0 ao terminar (ou ao sair com s), 2 em erro de uso ou com conferencia_manual.json
 ilegível, 130 com Ctrl+C.
@@ -59,7 +63,7 @@ from pathlib import Path
 
 from dbf_cepe import saida
 from ferramentas import acervo_ocr, acervo_sdoe, revisao_do_acervo
-from ferramentas.acervo_ocr import CACEPE, CNPJ, REVISADO, REVISAR, ItemDeConferencia
+from ferramentas.acervo_ocr import CACEPE, CNPJ, FORA_DA_DBF, REVISADO, REVISAR, ItemDeConferencia
 
 PASTA_HISTORICO = Path("dados/historico")
 _MES = re.compile(r"^(\d{4})-(\d{2})$")
@@ -113,8 +117,10 @@ def meses_com_conferencia(base: Path = PASTA_HISTORICO) -> list[Path]:
                   if p.is_dir() and any(p.glob("*.conferencia.json")))
 
 
-def fila_do_mes(pasta: Path, decisoes: dict[str, dict[str, str]], rever: bool = False) -> list[ItemNaFila]:
-    """Os itens a revisar do mês (com `rever`, também os já revisados), na ordem do CSV."""
+def fila_do_mes(pasta: Path, decisoes: dict[str, dict[str, str]], rever: bool = False,
+                incluir_fora: bool = False) -> list[ItemNaFila]:
+    """Os itens a revisar do mês (com `rever`, também os já revisados; com `incluir_fora`, também
+    os de decretos fora da DBF), na ordem do CSV."""
     try:
         dias = {dia.data: dia for dia in acervo_sdoe.dias_baixados(pasta)}
     except OSError:  # sem a lista dos dias, só não há imagem para abrir
@@ -122,8 +128,10 @@ def fila_do_mes(pasta: Path, decisoes: dict[str, dict[str, str]], rever: bool = 
     fila = []
     for arquivo in sorted(pasta.glob("*.conferencia.json")):
         crus = acervo_ocr.ler_conferencia_do_dia(arquivo) or []
-        for chave, item in zip(acervo_ocr.chaves(crus), acervo_ocr.aplicar_decisoes(crus, decisoes), strict=True):
-            if item.situacao != REVISAR and not (rever and item.situacao == REVISADO):
+        com_escopo = acervo_ocr.aplicar_escopo(crus, acervo_ocr.escopo_do_dia(arquivo))
+        for chave, item in zip(acervo_ocr.chaves(crus), acervo_ocr.aplicar_decisoes(com_escopo, decisoes), strict=True):
+            if not (item.situacao == REVISAR or (rever and item.situacao == REVISADO)
+                    or (incluir_fora and item.situacao == FORA_DA_DBF)):
                 continue
             imagem = pdf = indice = None
             dia = dias.get(item.data)
@@ -299,6 +307,8 @@ def descrever(entrada: ItemNaFila, posicao: int, total: int, mes: str) -> list[s
     linhas = ["", saida.subtitulo(f"{mes}: {posicao} de {total}"), f"  {onde}"]
     linhas.append(f"  Decreto {item.decreto or '?'} | {item.tipo}")
     linhas.append(f"  Por que revisar: {item.motivo}")
+    if item.situacao == FORA_DA_DBF:
+        linhas.append(f"  Escopo: provavelmente fora da DBF ({item.nota})")
     if entrada.e_numero:
         if item.lido:
             linhas.append(f"  OCR da página: {item.lido}")
@@ -388,11 +398,11 @@ def perguntar_item(entrada: ItemNaFila, perguntar: Perguntar, escrever: Escrever
 
 
 def conferir_mes(pasta: Path, perguntar: Perguntar, escrever: Escrever, abrir: Abrir | None,
-                 temporaria: Path, rever: bool = False) -> tuple[Counter[str], bool]:
+                 temporaria: Path, rever: bool = False, incluir_fora: bool = False) -> tuple[Counter[str], bool]:
     """Conversa sobre os itens do mês; devolve (quantos de cada resultado, se a pessoa pediu para
     sair). Cada decisão é gravada na hora em conferencia_manual.json; no fim, o CSV é refeito."""
     decisoes = acervo_ocr.ler_decisoes(pasta)  # ilegível: ErroDecisoes, antes de perguntar
-    fila = fila_do_mes(pasta, decisoes, rever)
+    fila = fila_do_mes(pasta, decisoes, rever, incluir_fora)
     resumo: Counter[str] = Counter()
     if not fila:
         return resumo, False
@@ -475,6 +485,8 @@ def main(argv: list[str] | None = None, perguntar: Perguntar = input, escrever: 
                         help=f"AAAA-MM (de {base}) ou a pasta do mês; padrão: todos os meses com conferência")
     parser.add_argument("--rever", action="store_true", help="mostra também os itens já revisados")
     parser.add_argument("--sem-imagem", action="store_true", help="não abre as imagens (só mostra o caminho)")
+    parser.add_argument("--incluir-fora-da-dbf", action="store_true",
+                        help="mostra também os itens de decretos cujo cabeçalho não cita programa da DBF")
     args = parser.parse_args(argv)
     try:
         pastas = [resolver_mes(m, base) for m in args.meses] if args.meses else meses_com_conferencia(base)
@@ -490,7 +502,7 @@ def main(argv: list[str] | None = None, perguntar: Perguntar = input, escrever: 
     for pasta in pastas:
         if trazer_da_planilha(pasta, decisoes[pasta], escrever):
             _refazer_csv(pasta, decisoes[pasta], escrever)
-    filas = {pasta: fila_do_mes(pasta, decisoes[pasta], args.rever) for pasta in pastas}
+    filas = {pasta: fila_do_mes(pasta, decisoes[pasta], args.rever, args.incluir_fora_da_dbf) for pasta in pastas}
     com_itens = [pasta for pasta, fila in filas.items() if fila]
     total = sum(len(filas[p]) for p in com_itens)
     if not com_itens:
@@ -507,7 +519,7 @@ def main(argv: list[str] | None = None, perguntar: Perguntar = input, escrever: 
                 do_mes = temporaria / pasta.name
                 do_mes.mkdir(exist_ok=True)
                 resumo, sair = conferir_mes(pasta, perguntar, escrever, None if args.sem_imagem else abrir, do_mes,
-                                            args.rever)
+                                            args.rever, args.incluir_fora_da_dbf)
                 geral.update(resumo)
                 if sair:
                     break
