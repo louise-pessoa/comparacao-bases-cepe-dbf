@@ -905,8 +905,10 @@ trocada ("PR0DEPE"). O item `revisar` de um decreto que não cita nenhum vira `f
 continua no `conferencia.csv` (com a nota do motivo) e aparece com `--incluir-fora-da-dbf`. Na dúvida, o item continua
 em `revisar`: quando o `DECRETA` não é achado (o texto embaralhado entre colunas, por exemplo) ou quando o programa
 só aparece no corpo do decreto. Errar para o lado de "é da DBF" só manda o item para a conferência; o contrário
-esconderia um decreto da DBF, por isso a busca é tolerante. Os decretos de antes do PRODEPE (janeiro a outubro de
-1999) ficam todos fora. O escopo sai do `.txt` do dia ao montar o CSV e a fila: os meses já lidos não precisam de
+esconderia um decreto da DBF, por isso a busca é tolerante. Os programas de antes da Lei 11.675 (o Fundo Cresce
+Pernambuco, Lei 10.649/1991, e a primeira fase do PRODEPE, Lei 11.288/1995) eram de financiamento, geridos pelo BANDEPE
+e depois pela PERPART, e não estão na base da DBF: o decreto que só cita essas leis fica fora. O que cita a sigla
+PRODEPE, mesmo da fase de 1995, vai para a conferência. O escopo sai do `.txt` do dia ao montar o CSV e a fila: os meses já lidos não precisam de
 OCR de novo, e as decisões já tomadas continuam valendo.
 
 Para cada item, a ferramenta mostra o dia, a página (e a página no PDF do dia), o decreto, por que ficou para revisar e
