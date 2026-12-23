@@ -509,6 +509,112 @@ def test_ultimo_caderno_no_ultimo_dia_do_mes_e_pulado(tmp_path):
     assert resultado.dias == [] and "último caderno do dia" in resultado.avisos[0]
 
 
+# 26/07/2001, como o acervo mostra: o Poder Executivo foi digitalizado depois do fim do mês.
+MARCADORES_FORA_DE_ORDEM = """
+<table id="MarcadorRadGrid_ctl00"><tbody>
+<tr class="rgRow" id="r0"><td>2001/07/26;LXXVIII-139;PODER EXECUTIVO</td></tr>
+<tr class="rgAltRow" id="r1"><td>2001/07/26;LXXVIII-139;PODER LEGISLATIVO</td></tr>
+<tr class="rgRow" id="r2"><td>2001/07/26;LXXVIII-139;PODER JUDICI&#193;RIO</td></tr>
+<tr class="rgAltRow" id="r3"><td>2001/07/26;XIII-80;SUPL.LEG.MUNICIPAL</td></tr>
+</tbody></table>
+"_clientKeyValues":{"0":{"PagFis":"1755"},"1":{"PagFis":"1346"},"2":{"PagFis":"1347"},"3":{"PagFis":"1413"}},"_x":1
+"""
+
+
+def test_caderno_digitalizado_fora_de_ordem_fica_sem_fim_e_marcado():
+    data, cadernos = cadernos_do_dia(MARCADORES_FORA_DE_ORDEM)
+    assert data == "2001/07/26"
+    assert cadernos[0] == Caderno("PODER EXECUTIVO", "LXXVIII-139", 1755, None, fora_de_ordem=True)
+    assert [(c.primeira, c.ultima, c.fora_de_ordem) for c in cadernos[1:]] == [
+        (1346, 1346, False), (1347, 1412, False), (1413, None, False)]
+
+
+def test_o_fim_e_o_primeiro_inicio_maior_entre_os_seguintes():
+    # O caderno de antes do fora de ordem não vai até ele (seria 1300 a 1754), e sim até o seguinte.
+    marcadores = (MARCADORES_FORA_DE_ORDEM.replace('"0":{"PagFis":"1755"}', '"0":{"PagFis":"1300"}')
+                  .replace('"1":{"PagFis":"1346"}', '"1":{"PagFis":"1755"}'))
+    cadernos = cadernos_do_dia(marcadores)[1]
+    assert (cadernos[0].ultima, cadernos[0].fora_de_ordem) == (1346, False)
+    assert (cadernos[1].ultima, cadernos[1].fora_de_ordem) == (None, True)
+
+
+class PastaDoDia26:
+    """A pasta "Dia 26" de 2001-07 no acervo: 80 páginas, 1755 a 1766 e depois 1346 a 1413."""
+
+    PAGINAS = [*range(1755, 1767), *range(1346, 1414)]
+
+    def __init__(self, abre: int = 1755) -> None:
+        self.abre = abre
+        self.posicoes: list[int] = []
+
+    def __call__(self, url, dados=None):
+        assert "pasta=Dia+26" in url
+        if dados is None:
+            return (f'<input type="hidden" name="hPagFis" id="hPagFis" value="{self.abre}" />'
+                    f'<span id="PagTotalLbl" title="Total de páginas na pasta">/{len(self.PAGINAS)}</span>')
+        posicao = int(dados["PagAtualTxt"])
+        assert dados["__EVENTTARGET"] == "PagAtualTxt" and 2 <= posicao <= len(self.PAGINAS)
+        self.posicoes.append(posicao)
+        return f'<input type="hidden" name="hPagFis" id="hPagFis" value="{self.PAGINAS[posicao - 1]}" />'
+
+
+def test_fim_pela_pasta_acha_o_fim_do_caderno_fora_de_ordem(monkeypatch):
+    acervo, pasta = Acervo(pausa=0), PastaDoDia26()
+    monkeypatch.setattr(acervo, "_texto", pasta)
+    caderno = Caderno("PODER EXECUTIVO", "LXXVIII-139", 1755, None, fora_de_ordem=True)
+    assert acervo.fim_pela_pasta("2001-07", 26, caderno).ultima == 1766
+    assert len(pasta.posicoes) <= 7  # busca binária, não página por página
+
+
+def test_fim_pela_pasta_sem_o_caderno_abrindo_a_pasta_fica_sem_fim(monkeypatch):
+    acervo = Acervo(pausa=0)
+    monkeypatch.setattr(acervo, "_texto", PastaDoDia26(abre=1346))
+    caderno = Caderno("PODER EXECUTIVO", "LXXVIII-139", 1755, None, fora_de_ordem=True)
+    assert acervo.fim_pela_pasta("2001-07", 26, caderno) == caderno
+
+
+class AcervoForaDeOrdem(AcervoDoMes):
+    """O Poder Executivo do dia 29 vem depois dos outros cadernos (como em 26/07/2001)."""
+
+    def __init__(self, fim: int | None = 1998) -> None:
+        super().__init__()
+        self.fim = fim
+
+    def cadernos(self, mes, dia):
+        if dia == 29:
+            return "1999/11/29", [Caderno("PODER EXECUTIVO", "LXXVI", 1996, None, fora_de_ordem=True),
+                                  Caderno("PODER LEGISLATIVO", "LXXVI", 1900, None)]
+        return super().cadernos(mes, dia)
+
+    def fim_pela_pasta(self, mes, dia, caderno):
+        return Caderno(caderno.nome, caderno.edicao, caderno.primeira, self.fim, True)
+
+
+def test_caderno_fora_de_ordem_e_baixado_com_o_fim_da_pasta(tmp_path):
+    resultado = processar_mes(AcervoForaDeOrdem(), "1999-11", tmp_path, ocr=False)
+    assert resultado.dias == ["1999/11/29", "1999/11/30"] and not resultado.avisos
+    assert sorted(p.name for p in (tmp_path / "19991129_PoderExecutivo").iterdir()) == ["p1996.jpg", "p1997.jpg",
+                                                                                       "p1998.jpg"]
+
+
+def test_caderno_fora_de_ordem_sem_fim_e_pulado_sem_parar_o_mes(tmp_path):
+    resultado = processar_mes(AcervoForaDeOrdem(fim=None), "1999-11", tmp_path, ocr=False)
+    assert resultado.dias == ["1999/11/30"]
+    assert "fora de ordem no acervo (começa na página 1996)" in resultado.avisos[0]
+
+
+def test_caderno_com_fim_antes_do_comeco_e_pulado_sem_parar_o_mes(tmp_path):
+    # 22/12/2026: "páginas 1755 a 1345 (0 a baixar)" e a lista vazia derrubou a rodada (IndexError).
+    class FimAntes(AcervoDoMes):
+        def cadernos(self, mes, dia):
+            if dia == 29:
+                return "1999/11/29", [Caderno("PODER EXECUTIVO", "LXXVI", 1755, 1345)]
+            return super().cadernos(mes, dia)
+
+    resultado = processar_mes(FimAntes(), "1999-11", tmp_path, ocr=False)
+    assert resultado.dias == ["1999/11/30"] and "páginas 1755 a 1345 no acervo; pulado" in resultado.avisos[0]
+
+
 def test_resposta_sem_marcadores_e_pedida_de_novo(monkeypatch):
     acervo, respostas = Acervo(pausa=0), [ErroAcervo("marcadores do dia ilegíveis (0 linhas, 0 legíveis, 0 páginas)")]
 

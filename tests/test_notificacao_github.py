@@ -136,6 +136,25 @@ def test_erro_antes_de_comecar_tambem_notifica(github, monkeypatch):
     assert "❌ NÃO COMEÇOU em" in github.titulos[-1]
 
 
+def test_erro_inesperado_no_meio_da_rodada_notifica_e_desfaz_a_trava(github, monkeypatch, caplog):
+    # 22 e 23/12/2026: duas rodadas saíram por um erro sem tratamento, sem nenhum comentário na issue.
+    Roteiro(monkeypatch)
+
+    def quebra(_cfg, mes):
+        raise ValueError("pagina do acervo sem o formulario")
+
+    monkeypatch.setattr(lh, "baixar_mes", quebra)
+    assert lh.main(["--automatico", "--de", "2004-01", "--ate", "2004-02"]) == 1
+    comeco, fim = github.comentarios
+    assert comeco.startswith("⏳ **Começou**")
+    assert fim.startswith("❌ **Interrompido**: erro inesperado (ValueError: pagina do acervo sem o formulario) em "
+                          "test_notificacao_github.py:")
+    assert "(quebra)" in fim and "logs\\pipeline.log" in fim and "/" not in fim.split(" em ", 1)[1].split(" ")[0]
+    assert "❌ INTERROMPIDO em" in github.titulos[-1]
+    assert not (lh.PASTA_HISTORICO / fila.NOME_TRAVA).exists()  # a próxima rodada não fica travada
+    assert "Traceback (most recent call last)" in caplog.text
+
+
 def test_env_recusado_tambem_notifica(github, cfg, monkeypatch, capsys):  # noqa: F811
     """carregar_configuracao recusou o .env (uma pasta inválida, por exemplo): o token ainda é lido."""
     def recusa():
