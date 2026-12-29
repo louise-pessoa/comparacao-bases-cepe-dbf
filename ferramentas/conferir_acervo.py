@@ -143,8 +143,32 @@ def fila_do_mes(pasta: Path, decisoes: dict[str, dict[str, str]], rever: bool = 
                     imagem = dia.paginas[indice] if dia.paginas[indice].exists() else None
                 pdf = pasta / f"{dia.nome}.pdf"
                 pdf = pdf if pdf.exists() else None
+            if imagem is None:  # sem a lista dos dias (pasta antiga), ou o dia ou a página fora dela
+                imagem, achado_pdf, achado_indice = _pagina_na_pasta(pasta, item.data, item.pagina)
+                if imagem is not None:
+                    pdf, indice = achado_pdf, achado_indice
             fila.append(ItemNaFila(item, chave, imagem, pdf, indice))
     return fila
+
+
+_DATA_DO_ITEM = re.compile(r"(\d{4})/(\d{2})/(\d{2})")
+
+
+def _pagina_na_pasta(pasta: Path, data: str, pagina: int) -> tuple[Path | None, Path | None, int | None]:
+    """O JPEG da página direto na pasta do dia (AAAAMMDD_*/pNNNN.jpg), sem o dias_do_acervo.json; o
+    PDF do dia e o índice da página nele (a ordem dos JPEGs da pasta, que é a ordem em que o PDF foi
+    montado). A data vem do .conferencia.json: só uma data AAAA/MM/DD monta o caminho."""
+    achado = _DATA_DO_ITEM.fullmatch(data)
+    if achado is None or pagina < 0:
+        return None, None, None
+    nome = f"p{pagina:04d}.jpg"
+    for dia in sorted(pasta.glob(f"{''.join(achado.groups())}_*")):
+        imagem = dia / nome
+        if dia.is_dir() and imagem.is_file():
+            jpegs = sorted(p.name for p in dia.glob("p[0-9][0-9][0-9][0-9].jpg"))
+            pdf = pasta / f"{dia.name}.pdf"
+            return imagem, pdf if pdf.is_file() else None, jpegs.index(nome)
+    return None, None, None
 
 
 def planilha_do_ano(pasta: Path) -> Path:
@@ -278,7 +302,7 @@ def abrir_no_visualizador(caminho: Path) -> None:
 def _mostrar_imagem(entrada: ItemNaFila, temporaria: Path, numero: int, abrir: Abrir | None,
                     escrever: Escrever, pagina_inteira: bool = False) -> None:
     if entrada.imagem is None:
-        escrever("  (a imagem da página não está na pasta do mês)")
+        escrever(f"  (a imagem da página não está na pasta do mês: falta p{entrada.item.pagina:04d}.jpg na pasta do dia)")
         return
     caminho = entrada.imagem
     pagina_inteira = pagina_inteira or entrada.item.tipo == acervo_ocr.PAGINA  # sem OCR: não há linha
