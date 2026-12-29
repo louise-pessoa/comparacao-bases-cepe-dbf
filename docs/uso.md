@@ -726,6 +726,31 @@ tocada durante a construção: fica como referência, só para leitura.
      base da DBF). Não vale para o acervo digitalizado, nem com `--so-processar` ou `--automatico`.
 3. Na base nova, o `--conferir` só aparece para o mesmo número com texto diferente dentro dela (regra 6): `d` grava
    como republicação, `e` manda o PDF para `erros`.
+4. **Etapa 1: os atos antigos citados.** Com o lote de 2004 em diante feito, liste os decretos e editais de 1999 a 2003
+   que a base cita (o acervo dessa época só tem imagem, e só eles interessam):
+
+   ```powershell
+   python -m ferramentas.citacoes_antigas                    # base nova e base da DBF (PASTA_DBF_REFERENCIA)
+   python -m ferramentas.citacoes_antigas --sem-referencia   # só a base nova
+   ```
+
+   Só lê as duas bases. Grava `citacoes_1999_a_2003.csv` ao lado do registro de publicações (com o `.env` acima, em
+   `dados\base_nova`; outro lugar com `--saida`, nunca dentro de uma das bases), um ato citado por linha:
+
+   | Coluna | O que é |
+   |---|---|
+   | `especie`, `numero`, `ano` | o ato citado; o ano vem da data citada ("de 27 de dezembro de 1999") ou da barra ("23.239/2001", "05/03") |
+   | `ano_estimado` | decreto citado sem ano: o intervalo possível pelo número (a numeração é sequencial), a partir dos decretos citados com data e dos gravados no registro; ou os anos diferentes com que foi citado |
+   | `situacao` | `no período`, ou `ano a confirmar` (o intervalo passa do período, ou as citações trazem anos diferentes) |
+   | `tipos_de_referencia` | prorrogação, alteração, revogação, errata, republicação, regulamentação ou citação, pela frase em volta |
+   | `citacoes`, `citado_por` | quantas citações e quais arquivos citam |
+   | `origem` | `base nova`, `base da DBF` ou as duas |
+   | `na_base_nova` | `sim` se o ato já está na base nova (não precisa buscar) |
+   | `trecho` | um exemplo da citação |
+
+   Ficam de fora a lei, a portaria, o decreto federal e o decreto-lei, o edital citado sem ano (a numeração recomeça
+   todo ano; o resumo conta quantos) e a citação ao próprio ato do arquivo. Os PDFs sem texto (imagem) não são lidos:
+   o resumo diz quantos. Os períodos com `--de-ano` e `--ate-ano`.
 
 ## Limpeza dos cadernos (`--limpar-cadernos`)
 
