@@ -14,7 +14,9 @@ from dbf_cepe.config import (
     Configuracao,
     ErroConfiguracao,
 )
-from dbf_cepe.pipeline.duplicidade import PastaDbfIndisponivel, carregar_indice, chave_nome, ja_existe, listar_nomes
+from dbf_cepe.pipeline.duplicidade import (
+    PastaDbfIndisponivel, carregar_indice, chave_nome, ja_existe, listar_nomes, recusar_vazia_com_registro,
+)
 from dbf_cepe.pipeline.publicacao import Publicacao, hash_do_texto
 from dbf_cepe.pipeline.registro import Registro
 from dbf_cepe.pipeline.republicacao import Acao, planejar
@@ -568,7 +570,9 @@ def _relatorio(
         registro = Registro.carregar(cfg.registro)  # ilegível: ErroRegistro (nada é gravado)
         if registro.operacao_em_andamento is not None:
             log.warning("O registro tem uma operação interrompida; o próximo lote a desfaz ou conclui.")
-        contexto = ContextoDaGravacao(registro, listar_nomes(cfg.pasta_dbf, permitir_pasta_vazia))
+        nomes_na_base = listar_nomes(cfg.pasta_dbf, permitir_pasta_vazia)
+        recusar_vazia_com_registro(nomes_na_base, registro, cfg.pasta_dbf)
+        contexto = ContextoDaGravacao(registro, nomes_na_base)
     if cfg.pasta_dbf is not None and (gravar or comparar):
         comparacao.leitor_ocr(cfg)  # configuração do OCR inválida: erro agora, antes de separar
     resumo = ResumoRelatorio()

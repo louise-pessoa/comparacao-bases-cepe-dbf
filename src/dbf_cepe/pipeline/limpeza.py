@@ -54,7 +54,7 @@ from dbf_cepe.regras.especies import DECRETO
 from dbf_cepe.leitura.separador import AVISO_PAGINAS_SEM_TEXTO, data_do_caderno
 from dbf_cepe.pipeline.lote import listar_pdfs
 from dbf_cepe.pipeline.publicacao import ler_do_pdf
-from dbf_cepe.pipeline.registro import CONFERIR, Registro
+from dbf_cepe.pipeline.registro import CONFERIR, PDF_GERADO_ERRADO, Registro
 
 log = logging.getLogger("pipeline")
 
@@ -218,6 +218,8 @@ def _motivos_do_registro(
             motivos.append(f"{ato} não está no registro de publicações (o lote ainda não o processou)")
         elif any(e.situacao == CONFERIR and not e.decisao for e in entradas):  # "mantida a base" fica CONFERIR
             motivos.append(f"{ato} em conferir duplicata, sem decisão (rode --conferir)")
+        elif all(e.decisao == PDF_GERADO_ERRADO for e in entradas):
+            motivos.append(f"{ato}: o --conferir deu o PDF como gerado errado; o caderno fica para separar de novo")
     return motivos
 
 
@@ -229,8 +231,9 @@ def _mes_do_caderno(nome: str) -> date | None:
 def avaliar(cfg: Configuracao, pasta: Path, mes: date | None = None, hoje: date | None = None) -> list[Avaliacao]:
     """Avalia cada caderno da pasta (só os do mês pedido, se houver). Só lê."""
     pasta = Path(pasta)
-    if cfg.pasta_dbf is not None and pasta.resolve().is_relative_to(Path(cfg.pasta_dbf).resolve()):
-        raise ErroLimpeza(f"{pasta} fica dentro da base da DBF: a limpeza nunca mexe na base")
+    for base in (cfg.pasta_dbf, cfg.pasta_dbf_referencia):
+        if base is not None and pasta.resolve().is_relative_to(Path(base).resolve()):
+            raise ErroLimpeza(f"{pasta} fica dentro de uma base da DBF ({base}): a limpeza nunca mexe na base")
     arquivos = captura.ler_manifesto(pasta)
     registro = Registro.carregar(cfg.registro)
     pendencias = _pendencias_em_pastas(cfg)

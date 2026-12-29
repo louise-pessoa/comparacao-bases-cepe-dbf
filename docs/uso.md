@@ -227,7 +227,9 @@ O processamento **para antes de gravar o mês** no primeiro sinal de problema:
 - o download indicou **possível bloqueio** do servidor (muitos dias com edição respondendo só 403; ver "403" na etapa 1);
 - um decreto da DBF foi reprovado no critério de leitura (texto cortado ou misturado);
 - um decreto da DBF que a base já tem ficou abaixo de 95% de similaridade (não vale para a base em imagem lida por
-  OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote);
+  OCR: ali, a diferença que o OCR não explica manda o decreto para "conferir duplicata", sem parar o lote; nem para o
+  arquivo da base que o registro de publicações dá como gravado pelo lote: a regra 6 da republicação, abaixo, cuida
+  dele);
 - algum decreto não pôde ir para `dados\pendentes`;
 - a simulação do lote mandaria algo para erros ou para OCR, ou falharia ao gravar.
 
@@ -649,7 +651,12 @@ substituído na próxima gravação do mesmo decreto, mas pode ser apagado à m�
 - Texto idêntico ao de uma publicação já gravada: descartado como duplicata e anotado no registro.
 - Arquivo da base sem registro (gravado antes deste controle existir) e com texto diferente: o PDF normalizado vai para
   `dados/conferir duplicata/Decreto N (conferir duplicata).pdf`. **Nada é gravado nem renomeado na base nesse caso.**
-  Confira à mão e, se for mesmo uma republicação, mova e renomeie você.
+  Decida no `--conferir`.
+- **Texto diferente sem sinal de republicação** (regra 6, decisão de 29/12/2026): o arquivo da base está no registro,
+  mas nem a publicação que chega (se for a mais nova) nem a primeira gravada (se a que chega for mais antiga) traz o
+  "(REPUBLICADO ...)" do Diário. Pode ser republicação sem a marca, outro ato com o número lido errado ou um PDF que a
+  separação cortou errado: o PDF vai para `conferir duplicata`, e a base não é tocada. No `--conferir`, `d` grava como
+  republicação e `e` manda o PDF para `erros`. A marca vale também para quem foi confirmado no `--conferir`.
 - PDF posto à mão em `dados/pendentes` (sem data de publicação): regra antiga, descartado se a base já tiver o nome.
 - **Registro ilegível** (`dados/registro_publicacoes.json`): o lote para antes de mexer em qualquer arquivo (código 2).
   Restaure o arquivo de uma cópia ou, se tiver certeza, apague-o; aí os arquivos da base passam a ser tratados como
@@ -665,17 +672,18 @@ python main.py --conferir --simular   # só mostra as diferenças de cada PDF, s
 python main.py --conferir             # pergunta, PDF a PDF, o que fazer
 ```
 
-Revisa os PDFs de `dados/conferir duplicata`: publicações do Diário cujo número a base já tinha (gravado antes do
-registro de publicações existir) com texto diferente. Para cada PDF, mostra a publicação (data, caderno, página), a
-similaridade e as diferenças para o arquivo da base, no formato `...contexto [Diário: X | base: Y] contexto...`, e
-pergunta:
+Revisa os PDFs de `dados/conferir duplicata`: publicações do Diário com texto diferente do arquivo da base com o mesmo
+número. Para cada PDF, mostra a publicação (data, caderno, página), a similaridade e as diferenças para o arquivo da
+base, no formato `...contexto [Diário: X | base: Y] contexto...`, e pergunta. As opções dependem do arquivo da base:
 
-| Resposta | O que acontece |
-|---|---|
-| `d` | **usa o texto do Diário**: o arquivo da base vai para `dados/substituidos` (com data e hora no nome) e o PDF do Diário entra no lugar dele, conferido; se algo falhar depois da troca, o antigo volta. O PDF sai da conferência e o registro passa a "gravado" |
-| `b` | **mantém a base**: o PDF sai da conferência; a base não é tocada |
-| `v` | mostra todas as diferenças (a tela mostra as 3 primeiras) |
-| `p` ou Enter | pula: o PDF fica para a próxima vez |
+| Resposta | Quando aparece | O que acontece |
+|---|---|---|
+| `d` | arquivo da base **sem registro** (gravado antes do registro existir, como na base da DBF) | **usa o texto do Diário**: o arquivo da base vai para `dados/substituidos` (com data e hora no nome) e o PDF do Diário entra no lugar dele, conferido; se algo falhar depois da troca, o antigo volta. O PDF sai da conferência e o registro passa a "gravado" |
+| `b` | idem | **mantém a base**: o PDF sai da conferência; a base não é tocada |
+| `d` | arquivo da base **gravado pelo lote** (regra 6; é o caso da base nova) | **é republicação**: grava o PDF com o nome da ordem de publicação (por exemplo, `Decreto N (republicação).pdf`); se ele for mais antigo, o da base é renomeado antes, como no lote. A tela mostra o nome e as renomeações. Nenhum arquivo da base é substituído |
+| `e` | sempre | **PDF gerado errado** (separação ou leitura): o PDF vai para `dados/erros`; a base não é tocada. A publicação não conta como registrada: separar o caderno de novo a traz outra vez, e a limpeza guarda o caderno |
+| `v` | sempre | mostra todas as diferenças (a tela mostra as 3 primeiras) |
+| `p` ou Enter | sempre | pula: o PDF fica para a próxima vez |
 
 - A decisão e a data ficam no registro de publicações (`decisao`, `decidido_em`). Uma publicação já decidida não volta
   para a conferência.
@@ -684,6 +692,40 @@ pergunta:
 - Se o número não tiver mais arquivo na base, a opção `d` não aparece.
 - A pasta das cópias pode ser trocada com `PASTA_SUBSTITUIDOS` no `.env`. As cópias nunca são apagadas pelo programa.
 - Para registro ilegível ou com uma operação do lote pela metade, o comando para sem mexer em nada (rode o lote antes).
+
+## Base nova (só com o Diário Oficial)
+
+Decisão de 29/12/2026: a base é montada do zero, só com o Diário Oficial, numa pasta nova e vazia. A base da DBF não é
+tocada durante a construção: fica como referência, só para leitura.
+
+1. Crie a pasta nova (vazia) e aponte o `.env` para ela. O registro de publicações e as pastas locais da base nova
+   ficam separados dos da base da DBF: o registro antigo pularia as publicações já processadas, e o lote recusa a
+   base vazia com um registro que tem arquivos gravados.
+
+   ```dotenv
+   PASTA_DBF=G:\Meu Drive\DBF\Base nova
+   PASTA_DBF_REFERENCIA=G:\Meu Drive\DBF\Decretos
+   REGISTRO_PUBLICACOES=dados/base_nova/registro_publicacoes.json
+   PASTA_CONFERIR_DUPLICATA=dados/base_nova/conferir duplicata
+   PASTA_SUBSTITUIDOS=dados/base_nova/substituidos
+   ROTINA_DIARIA_ATIVA=nao
+   ```
+
+   `PASTA_DBF_REFERENCIA` não pode coincidir com nenhuma outra pasta, e nenhuma etapa grava nela. Deixe a rotina diária
+   desligada até a base nova ficar em dia: ela grava na `PASTA_DBF`.
+2. Rode o lote histórico com as duas opções da base nova:
+
+   ```powershell
+   python -m ferramentas.lote_historico --de 2004-01 --ate 2004-12 --executar --permitir-pasta-vazia --rebaixar-apagados
+   python main.py --conferir
+   ```
+
+   - `--permitir-pasta-vazia` aceita a `PASTA_DBF` vazia, só enquanto o registro de publicações não tiver nada gravado
+     (com arquivos gravados e a pasta vazia, o lote para: ou o drive não sincronizou, ou o `.env` mistura as bases).
+   - `--rebaixar-apagados` baixa de novo os cadernos que a limpeza já tinha apagado (os meses já processados para a
+     base da DBF). Não vale para o acervo digitalizado, nem com `--so-processar` ou `--automatico`.
+3. Na base nova, o `--conferir` só aparece para o mesmo número com texto diferente dentro dela (regra 6): `d` grava
+   como republicação, `e` manda o PDF para `erros`.
 
 ## Limpeza dos cadernos (`--limpar-cadernos`)
 

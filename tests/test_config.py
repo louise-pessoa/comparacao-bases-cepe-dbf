@@ -161,6 +161,31 @@ def test_env_com_pastas_sobrepostas_e_rejeitado(tmp_path):
         carregar_configuracao(env)
 
 
+def test_pasta_dbf_referencia_e_opcional_e_lida_do_env(tmp_path):
+    assert carregar_configuracao(tmp_path / "nao_existe.env").pasta_dbf_referencia is None
+    env = tmp_path / ".env"
+    env.write_text(f"PASTA_DBF={tmp_path / 'nova'}\nPASTA_DBF_REFERENCIA={tmp_path / 'dbf antiga'}\n", encoding="utf-8")
+    assert carregar_configuracao(env).pasta_dbf_referencia == tmp_path / "dbf antiga"
+
+
+@pytest.mark.parametrize("relativo", ["dbf", "dbf/antiga", "pendentes", "antiga/pendentes"])
+def test_pasta_dbf_referencia_nao_se_sobrepoe_a_nenhuma_pasta(tmp_path, relativo):
+    # Sobreposta à base nova ou a uma pasta de trabalho, a base da DBF poderia ser gravada ou limpa.
+    referencia = tmp_path / relativo if not relativo.startswith("antiga/") else tmp_path / "antiga"
+    ajustes = {"pasta_dbf_referencia": referencia}
+    if relativo.startswith("antiga/"):
+        ajustes["pasta_temp"] = tmp_path / relativo
+    with pytest.raises(ErroConfiguracao, match="PASTA_DBF_REFERENCIA"):
+        validar_configuracao(_cfg(tmp_path, **ajustes))
+
+
+def test_registro_nao_fica_dentro_da_pasta_dbf_referencia(tmp_path):
+    cfg = _cfg(tmp_path, pasta_dbf_referencia=tmp_path / "antiga", arquivo_registro=tmp_path / "antiga" / "r.json")
+    with pytest.raises(ErroConfiguracao, match="REGISTRO_PUBLICACOES .* e PASTA_DBF_REFERENCIA"):
+        validar_configuracao(cfg)
+    validar_configuracao(_cfg(tmp_path, pasta_dbf_referencia=tmp_path / "antiga"))
+
+
 def test_pasta_de_cadernos_tem_padrao_e_aceita_o_env(tmp_path):
     padrao = carregar_configuracao(tmp_path / "nao_existe.env")
     assert padrao.pasta_cadernos == RAIZ / "dados" / "cadernos"

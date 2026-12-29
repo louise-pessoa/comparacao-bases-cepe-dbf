@@ -37,7 +37,7 @@ from dbf_cepe.pipeline.armazenamento import (
     GravacaoDivergente,
     RenomeacaoNaoDesfeita,
 )
-from dbf_cepe.pipeline.duplicidade import chave_nome, ja_existe, listar_nomes
+from dbf_cepe.pipeline.duplicidade import chave_nome, ja_existe, listar_nomes, recusar_vazia_com_registro
 from dbf_cepe.pipeline.normalizador import ErroNormalizacao
 from dbf_cepe.pipeline.publicacao import Publicacao, hash_do_texto, ler_do_pdf
 from dbf_cepe.pipeline.registro import (
@@ -644,6 +644,7 @@ def _executar(cfg: Configuracao, simular: bool, permitir_pasta_vazia: bool) -> C
     _anunciar_ocr(cfg)
     nomes_na_base = listar_nomes(cfg.pasta_dbf, permitir_pasta_vazia)
     registro = Registro.carregar(cfg.registro)  # ilegível: ErroRegistro, nada é tocado
+    recusar_vazia_com_registro(nomes_na_base, registro, cfg.pasta_dbf)
     if registro.operacao_em_andamento is not None:
         if simular:
             raise ErroRegistro(

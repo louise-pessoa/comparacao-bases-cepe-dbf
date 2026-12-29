@@ -23,7 +23,7 @@ from dbf_cepe.pipeline.limpeza import ErroLimpeza, avaliar, limpar, registrar_pr
 from dbf_cepe.pipeline.lote import executar
 from dbf_cepe.pipeline.publicacao import Publicacao, metadados
 from dbf_cepe.pipeline.conferencia import MANTIDA_A_BASE
-from dbf_cepe.pipeline.registro import CONFERIR, DUPLICATA, Entrada, Registro
+from dbf_cepe.pipeline.registro import CONFERIR, DUPLICATA, GRAVADO, PDF_GERADO_ERRADO, Entrada, Registro
 from dbf_cepe.pipeline.relatorio import relatorio_dos_cadernos
 
 AMOSTRAS = Path(__file__).parent / "amostras_cadernos"
@@ -140,6 +140,23 @@ def test_conferir_duplicata_so_libera_depois_da_decisao(cfg):
     assert motivos(cfg) == []
 
 
+def test_pdf_gerado_errado_no_conferir_segura_o_caderno(cfg):
+    # Mesmo depois de o PDF sair da pasta de erros, o caderno fica para separar de novo.
+    _caderno(cfg, decretos_dbf=[{**INEDITO, "situacao": "CONFERIR DUPLICATA"}])
+    _registrar(cfg, "48700", 3, CONFERIR)
+    registro = Registro.carregar(cfg.registro)
+    registro.decidir(registro.entradas[0], CONFERIR, "Decreto 48700 (conferir duplicata).pdf", PDF_GERADO_ERRADO)
+    registro.salvar()
+    assert motivos(cfg) == [
+        "Decreto 48700: o --conferir deu o PDF como gerado errado; o caderno fica para separar de novo"
+    ]
+    registro = Registro.carregar(cfg.registro)
+    publicacao = Publicacao(date(2020, 3, 10), CADERNO, 3)
+    registro.adicionar(Entrada("Decreto", "48700", None, publicacao, "h2", "Decreto 48700.pdf", GRAVADO))
+    registro.salvar()
+    assert motivos(cfg) == []
+
+
 @pytest.mark.parametrize("pasta", ["pendentes", "erros", "ocr", "conferir duplicata"])
 def test_pdf_do_caderno_em_outra_pasta_segura_o_caderno(cfg, pasta):
     _caderno(cfg)
@@ -172,6 +189,13 @@ def test_pasta_dentro_da_base_e_recusada(cfg):
     dentro.mkdir()
     with pytest.raises(ErroLimpeza, match="base da DBF"):
         avaliar(cfg, dentro, hoje=HOJE)
+
+
+def test_pasta_dentro_da_base_de_referencia_e_recusada(cfg, tmp_path):
+    referencia = tmp_path / "dbf antiga"
+    (referencia / "sub").mkdir(parents=True)
+    with pytest.raises(ErroLimpeza, match="base da DBF"):
+        avaliar(replace(cfg, pasta_dbf_referencia=referencia), referencia / "sub", hoje=HOJE)
 
 
 def test_caderno_fora_do_manifesto_nao_e_anotado(cfg):

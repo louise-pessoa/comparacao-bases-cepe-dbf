@@ -295,7 +295,7 @@ def recuperar_operacao(registro, pasta_dbf: Path) -> str:
     if atual == passos[-1] | {chave_nome(gravar)}:
         for de, para in renomeacoes:
             registro.renomear(especie, numero, ano, de, para)
-        registro.adicionar(nova)
+        registro.concluir(nova)  # a republicação confirmada no --conferir fecha a entrada dela
         registro.operacao_em_andamento = None
         registro.salvar()
         return f"{gravar} já estava gravado: operação concluída no registro"

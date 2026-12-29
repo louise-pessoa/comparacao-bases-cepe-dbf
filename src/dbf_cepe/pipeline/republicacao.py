@@ -26,6 +26,12 @@ o lote):
      OCR sem texto aproveitável continua em `BASE_IMAGEM`.
   5. A mesma publicação (mesma data, caderno e página) já registrada é ignorada:
      rodar o mesmo lote de novo não muda nada.
+  6. Texto diferente de uma publicação já gravada e registrada, SEM sinal de republicação
+     (a marca "(REPUBLICADO ...)" no caderno): conferência manual, em vez de virar
+     "(republicação)" sozinha (decisão de 29/12/2026, para a base nova montada só com o Diário:
+     o mesmo número com outro texto pode ser erro de separação). No `--conferir`, (d) confirma
+     a republicação (`republicacao_confirmada`, e o nome segue a regra 1) e (e) manda o PDF
+     para erros.
 
 "Arquivo deste número" na base (`Especie.e_da_familia`) inclui nomes fora do padrão
 que começam pelo nome padrão ("Decreto 61055 (1).pdf", "Decreto 61055-A.pdf"); como
@@ -40,7 +46,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from dbf_cepe.pipeline.publicacao import Publicacao
-from dbf_cepe.pipeline.registro import Registro
+from dbf_cepe.pipeline.registro import REPUBLICACAO_CONFIRMADA, Entrada, Registro
 from dbf_cepe.regras.especies import Especie
 
 
@@ -90,6 +96,23 @@ def _ordenar_renomeacoes(
     return ordem
 
 
+def _marcada(entrada: Entrada) -> bool:
+    return entrada.publicacao.marcada_como_republicacao or entrada.decisao == REPUBLICACAO_CONFIRMADA
+
+
+def _republicacao_sem_sinal(publicacao: Publicacao, gravadas: list[Entrada]) -> str | None:
+    """Regra 6: a publicação que passaria a republicação por causa desta, sem sinal dela
+    (descrita para o motivo); None se não há republicação nova ou se ela tem sinal. Só a
+    relação desta com as gravadas conta: as republicações já gravadas não são reabertas."""
+    if not gravadas:
+        return None
+    primeira = min(gravadas, key=lambda e: e.publicacao.chave)
+    if publicacao.chave > primeira.publicacao.chave:  # esta é a republicação
+        return None if publicacao.marcada_como_republicacao else f"a publicação de {publicacao}"
+    # Esta é mais antiga: a que era a primeira vira republicação.
+    return None if _marcada(primeira) else f"{primeira.arquivo} (publicado em {primeira.publicacao})"
+
+
 def planejar(
     especie: Especie,
     numero: str,
@@ -100,11 +123,13 @@ def planejar(
     identico_ao_da_base: Callable[[str], bool | None],
     ano: str | None = None,
     outra_publicacao_no_lote: bool = False,
+    republicacao_confirmada: bool = False,
 ) -> Plano:
     """Decide o que fazer com uma publicação. `identico_ao_da_base(nome)` compara o
     texto do ato com o arquivo `nome` da base (só é chamado para arquivos sem registro):
     True/False, ou None se o PDF da base não tiver texto legível (imagem).
-    `outra_publicacao_no_lote`: o mesmo número aparece com outro texto no lote em curso."""
+    `outra_publicacao_no_lote`: o mesmo número aparece com outro texto no lote em curso.
+    `republicacao_confirmada`: a pessoa confirmou no `--conferir` que é republicação (regra 6)."""
     nome_padrao = especie.nome_arquivo(numero, ano)
     ja = registro.ja_registrada(especie.nome, numero, ano, publicacao)
     if ja is not None:
@@ -165,6 +190,17 @@ def planejar(
             Acao.CONFERIR,
             f"{nome_padrao}: a base tem {', '.join(sem_registro)} sem registro de publicação e com "
             "texto diferente; o PDF vai para conferência manual",
+            nome_final=especie.nome_conferir_duplicata(numero, ano),
+            avisos=tuple(avisos),
+        )
+
+    sem_sinal = None if republicacao_confirmada else _republicacao_sem_sinal(publicacao, gravadas)
+    if sem_sinal is not None:
+        return Plano(
+            Acao.CONFERIR,
+            f"{nome_padrao}: a base já tem {', '.join(sorted(e.arquivo for e in gravadas if e.arquivo))} "
+            f"com outro texto, e {sem_sinal} não traz sinal de republicação; o PDF vai para "
+            "conferência manual",
             nome_final=especie.nome_conferir_duplicata(numero, ano),
             avisos=tuple(avisos),
         )

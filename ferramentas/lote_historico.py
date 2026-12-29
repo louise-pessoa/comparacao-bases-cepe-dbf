@@ -114,7 +114,8 @@ from dbf_cepe.cli import _configurar_log, capturar
 from dbf_cepe.config import Configuracao, ErroConfiguracao, carregar_configuracao, configuracao_para_avisar
 from dbf_cepe.pipeline import limpeza as limpeza_dos_cadernos
 from dbf_cepe.pipeline.lote import Destino, executar, listar_pdfs
-from dbf_cepe.pipeline.registro import ErroRegistro
+from dbf_cepe.pipeline.duplicidade import PastaDbfIndisponivel, chave_nome
+from dbf_cepe.pipeline.registro import GRAVADO, ErroRegistro, Registro
 from dbf_cepe.pipeline.relatorio import ResumoRelatorio, relatorio_dos_cadernos
 
 log = logging.getLogger("pipeline")
@@ -206,6 +207,8 @@ class Mes:
     problema_no_ocr: str = ""  # acervo: dias sem OCR (vazio = OCR completo); não é falha de download
     ate: date | None = None  # último dia a baixar (rotina diária: hoje); None = o fim do mês
     nota: str = ""  # observação que não para a sequência (rotina diária: mês ainda sem caderno)
+    # Base nova (--rebaixar-apagados): baixa de novo os cadernos que a limpeza já apagou.
+    rebaixar_apagados: bool = False
 
     @property
     def nome(self) -> str:
@@ -252,7 +255,10 @@ def _mes_iso(texto: str) -> date:
         raise argparse.ArgumentTypeError(f"mês inválido: {texto!r} (use AAAA-MM)")
 
 
-def motivos_de_parada_na_separacao(resumo: ResumoRelatorio) -> list[str]:
+def motivos_de_parada_na_separacao(resumo: ResumoRelatorio, registrados: frozenset[str] = frozenset()) -> list[str]:
+    """`registrados`: as chaves (`chave_nome`) dos arquivos da base que estão no registro de
+    publicações. Com eles, o texto diferente não para o mês: o lote manda a publicação sem sinal de
+    republicação para o --conferir (regra 6 de pipeline/republicacao.py, decisão de 29/12/2026)."""
     motivos = [f"decreto da DBF reprovado no critério de leitura: {r}" for r in resumo.reprovados_dbf]
     motivos += [f"edital da DBF com número repetido na base em outra série, a conferir: {r}"
                 for r in resumo.series_a_conferir]
@@ -260,7 +266,7 @@ def motivos_de_parada_na_separacao(resumo: ResumoRelatorio) -> list[str]:
         # Base lida por OCR: a similaridade é com o texto cru do OCR (cai com o ruído: 87,56% no
         # Decreto 38015 de 2012, confiança média 88, com uma só diferença real). Ali quem decide
         # são as diferenças que o OCR não explica, e com alguma o decreto vai para conferir.
-        if comparado.por_ocr:
+        if comparado.por_ocr or chave_nome(nome) in registrados:
             continue
         if comparado.lido and not comparado.identico and comparado.similaridade < SIMILARIDADE_MINIMA:
             motivos.append(f"{nome}: similaridade {comparado.similaridade:.2%} com o arquivo da base")
@@ -484,7 +490,7 @@ def baixar_mes(cfg: Configuracao, mes: Mes, exigir_cadernos: bool = True) -> Mes
     if mes.fonte == FONTE_ACERVO:
         return baixar_mes_do_acervo(cfg, mes, pasta)
     downloads = capturar(replace(cfg, pasta_cadernos=pasta), mes.inicio, mes.ultimo_dia, False, mes.fonte,
-                         parar_apos_403_seguidos=PARAR_APOS_403_SEGUIDOS)
+                         parar_apos_403_seguidos=PARAR_APOS_403_SEGUIDOS, rebaixar_apagados=mes.rebaixar_apagados)
     mes.cadernos_baixados = downloads[captura.StatusDownload.BAIXADO] + downloads[captura.StatusDownload.JA_BAIXADO]
     if downloads.suspeita_de_bloqueio:
         mes.bloqueio = True
@@ -503,13 +509,22 @@ def baixar_mes(cfg: Configuracao, mes: Mes, exigir_cadernos: bool = True) -> Mes
     return mes
 
 
+def arquivos_registrados(cfg: Configuracao) -> frozenset[str]:
+    """As chaves dos arquivos que o registro de publicações dá como gravados na base."""
+    registro = Registro.carregar(cfg.registro)  # ilegível: ErroRegistro, o lote para
+    return frozenset(chave_nome(e.arquivo) for e in registro.entradas if e.situacao == GRAVADO and e.arquivo)
+
+
 def cadernos_na_pasta(pasta: Path) -> int:
     return sum(1 for p in pasta.glob("*.pdf") if p.is_file()) if pasta.is_dir() else 0
 
 
-def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True) -> Mes:
+def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar: bool = True,
+                  permitir_pasta_vazia: bool = False) -> Mes:
     """Separação, gravação em pendentes, simulação, lote e limpeza do mês, com os cadernos que
-    já estão na pasta do mês (não baixa nada). Para no primeiro sinal de problema."""
+    já estão na pasta do mês (não baixa nada). Para no primeiro sinal de problema.
+    `permitir_pasta_vazia`: a base nova, ainda vazia (o registro também precisa estar vazio:
+    `duplicidade.recusar_vazia_com_registro`)."""
     pasta = pasta_do_mes(mes.nome)
     saida.linha_em_branco(log)
     log.info(saida.titulo(f"MÊS {mes.nome} (fonte {mes.fonte})", "="), extra={"estrutura": True, "chave": mes.nome})
@@ -528,26 +543,26 @@ def processar_mes(cfg: Configuracao, mes: Mes, executar_de_verdade: bool, limpar
                           f"(python -m ferramentas.lote_historico --so-baixar --de {mes.nome} --ate {mes.nome})")
             return mes
 
-    mes.resumo_separacao = relatorio_dos_cadernos(cfg, pasta, comparar=True)
-    motivos = motivos_de_parada_na_separacao(mes.resumo_separacao)
+    mes.resumo_separacao = relatorio_dos_cadernos(cfg, pasta, comparar=True, permitir_pasta_vazia=permitir_pasta_vazia)
+    motivos = motivos_de_parada_na_separacao(mes.resumo_separacao, arquivos_registrados(cfg))
     if motivos:
         mes.parada = "; ".join(motivos)
         return mes
 
-    mes.resumo_gravacao = relatorio_dos_cadernos(cfg, pasta, gravar=True)
+    mes.resumo_gravacao = relatorio_dos_cadernos(cfg, pasta, gravar=True, permitir_pasta_vazia=permitir_pasta_vazia)
     if mes.resumo_gravacao.falhas:
         mes.parada = f"{mes.resumo_gravacao.falhas} decreto(s) não puderam ser gravados em pendentes"
         _esvaziar_pendentes(cfg)
         return mes
 
-    simulacao = executar(cfg, simular=True)
+    simulacao = executar(cfg, simular=True, permitir_pasta_vazia=permitir_pasta_vazia)
     motivos = motivos_de_parada_no_lote(simulacao)
     if motivos:
         mes.parada = "; ".join(motivos)
         _esvaziar_pendentes(cfg)
         return mes
     if executar_de_verdade:
-        mes.lote = executar(cfg)
+        mes.lote = executar(cfg, permitir_pasta_vazia=permitir_pasta_vazia)
         if mes.lote[Destino.FALHA_AO_GRAVAR] or mes.lote[Destino.ENVIADO_ERROS]:
             mes.parada = "o lote de verdade teve falha ao gravar ou mandou PDF para erros"
         elif limpar:
@@ -714,6 +729,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="grava na base da DBF (sem isto, cada mês só é baixado, separado e simulado)")
     parser.add_argument("--manter-cadernos", action="store_true",
                         help="com --executar: não apaga os cadernos processados no fim de cada mês")
+    parser.add_argument("--permitir-pasta-vazia", action="store_true",
+                        help="base nova: aceita a PASTA_DBF vazia (só com o registro de publicações sem nada gravado)")
+    parser.add_argument("--rebaixar-apagados", action="store_true",
+                        help="base nova: baixa de novo os cadernos que a limpeza já apagou (não vale para o acervo)")
     etapa = parser.add_mutually_exclusive_group()
     etapa.add_argument("--so-baixar", action="store_true",
                        help="só baixa os cadernos dos meses; não separa, não roda o lote e não para num mês "
@@ -735,6 +754,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--meses precisa ser 1 ou mais")
     if args.so_baixar and (args.executar or args.manter_cadernos):
         parser.error("--so-baixar não grava na base: não se combina com --executar nem --manter-cadernos")
+    if args.so_processar and args.rebaixar_apagados:
+        parser.error("--rebaixar-apagados baixa: não se combina com --so-processar")
+    if args.automatico and (args.rebaixar_apagados or args.permitir_pasta_vazia):
+        parser.error("--automatico não se combina com --rebaixar-apagados nem --permitir-pasta-vazia")
     if args.reorganizar:
         if args.de or args.ate or args.manter_cadernos or args.so_baixar or args.so_processar:
             parser.error("--reorganizar só se combina com --executar")
@@ -771,7 +794,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ErroDeUso, ErroConfiguracao, fila.ErroFila) as erro:
         saida.erro_fatal(log, str(erro))
         return 2
-    todos = [Mes(inicio) for inicio in lista]
+    todos = [Mes(inicio, rebaixar_apagados=args.rebaixar_apagados) for inicio in lista]
     feitos: list[Mes] = []
     duracao_do_download: float | None = None
     try:
@@ -790,7 +813,8 @@ def main(argv: list[str] | None = None) -> int:
                      lista[0].strftime("%Y-%m"), lista[-1].strftime("%Y-%m"), len(lista),
                      "GRAVANDO NA BASE" if args.executar else "nada vai para a base", cfg.pasta_dbf)
             for mes in todos:
-                processar_mes(cfg, mes, args.executar, limpar=not args.manter_cadernos)
+                processar_mes(cfg, mes, args.executar, limpar=not args.manter_cadernos,
+                              permitir_pasta_vazia=args.permitir_pasta_vazia)
                 feitos.append(mes)
                 if args.executar and not mes.parada and mes.fonte != FONTE_ACERVO and mes.fim < date.today():
                     anotar_mes_concluido(mes.inicio)  # a rotina diária começa no mês seguinte
@@ -799,7 +823,8 @@ def main(argv: list[str] | None = None) -> int:
                 if mes.parada:
                     break
             _resumo_final(feitos, args.executar, args.manter_cadernos, duracao_do_download)
-    except (ErroRegistro, ErroConfiguracao, captura.ErroCaptura, limpeza_dos_cadernos.ErroLimpeza) as erro:
+    except (ErroRegistro, ErroConfiguracao, PastaDbfIndisponivel, captura.ErroCaptura,
+            limpeza_dos_cadernos.ErroLimpeza) as erro:
         saida.erro_fatal(log, str(erro))
         return 2
     except KeyboardInterrupt:
