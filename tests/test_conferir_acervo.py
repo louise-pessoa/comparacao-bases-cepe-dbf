@@ -229,3 +229,30 @@ def test_itens_de_decreto_fora_da_dbf_ficam_de_fora(mes):
     assert (codigo, conversa.texto) == (0, "Nada a revisar.")
     codigo, conversa = rodar(mes, ["s"], "--incluir-fora-da-dbf")
     assert "3 item(ns) a revisar" in conversa.texto and "Escopo: provavelmente fora da DBF" in conversa.texto
+
+
+@pytest.mark.parametrize("estrago", ["sem lista", "dia fora da lista", "lista ilegível"])
+def test_acha_a_imagem_na_pasta_do_dia_sem_a_lista_dos_dias(mes, estrago):
+    lista = mes / "dias_do_acervo.json"
+    if estrago == "sem lista":
+        lista.unlink()
+    elif estrago == "dia fora da lista":
+        lista.write_text(json.dumps({"versao": 1, "dias": []}), encoding="utf-8")
+    else:
+        lista.write_text("{", encoding="utf-8")
+    fila = ca.fila_do_mes(mes, {})
+    assert fila and all(e.imagem == mes / NOME / f"p{PAGINA:04d}.jpg" for e in fila)
+    assert all((e.pdf, e.pagina_no_pdf) == (mes / f"{NOME}.pdf", 0) for e in fila)
+
+
+def test_sem_a_imagem_o_aviso_diz_qual_arquivo_falta(mes):
+    (mes / "dias_do_acervo.json").unlink()
+    (mes / NOME / f"p{PAGINA:04d}.jpg").unlink()
+    assert all(e.imagem is None for e in ca.fila_do_mes(mes, {}))
+    codigo, conversa = rodar(mes, ["s"])
+    assert codigo == 0 and f"falta p{PAGINA:04d}.jpg na pasta do dia" in conversa.texto
+
+
+@pytest.mark.parametrize("data", ["1999/11/30/../..", "../1999/11/30", "19991130", "*"])
+def test_so_data_valida_monta_o_caminho_da_imagem(mes, data):
+    assert ca._pagina_na_pasta(mes, data, PAGINA) == (None, None, None)

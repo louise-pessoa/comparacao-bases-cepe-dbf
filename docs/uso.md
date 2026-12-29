@@ -915,6 +915,8 @@ e depois pela PERPART, e não estão na base da DBF: o decreto que só cita essa
 PRODEPE, mesmo da fase de 1995, vai para a conferência. O escopo sai do `.txt` do dia ao montar o CSV e a fila: os meses já lidos não precisam de
 OCR de novo, e as decisões já tomadas continuam valendo.
 
+A imagem da página vem da lista dos dias baixados (`dias_do_acervo.json`); sem ela (meses baixados antes de 14/12/2026) ou com o dia fora dela, a ferramenta procura o `pNNNN.jpg` direto na pasta do dia. Se nem assim achar, avisa qual arquivo falta e mostra o item sem a imagem.
+
 Para cada item, a ferramenta mostra o dia, a página (e a página no PDF do dia), o decreto, por que ficou para revisar e
 as leituras do OCR, dizendo quais passam no dígito verificador, e **abre o recorte da imagem com a linha marcada em
 vermelho**, ampliado, no visualizador de imagens do Windows. Nos dias lidos antes de 21/12/2026, a posição da linha não
