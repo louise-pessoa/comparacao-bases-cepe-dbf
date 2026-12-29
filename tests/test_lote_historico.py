@@ -71,6 +71,29 @@ def test_motivos_na_separacao():
     assert "Decreto 47176.pdf" in motivos[0] and "Decreto 1.pdf: similaridade 94.00%" in motivos[1]
 
 
+def test_texto_diferente_de_arquivo_registrado_nao_para_o_mes():
+    # Base nova: o arquivo está no registro, e o lote manda a publicação sem sinal de
+    # republicação para o --conferir (regra 6). O arquivo sem registro continua parando.
+    resumo = ResumoRelatorio(comparacoes=[
+        ("Decreto 1.pdf", Comparacao(lido=True, similaridade=0.60, so_no_ato=30)),
+        ("Decreto 2.pdf", Comparacao(lido=True, similaridade=0.60, so_no_ato=30)),
+    ])
+    motivos = lh.motivos_de_parada_na_separacao(resumo, frozenset({"decreto 1.pdf"}))
+    assert len(motivos) == 1 and "Decreto 2.pdf: similaridade" in motivos[0]
+
+
+def test_arquivos_registrados_sao_so_os_gravados(cfg):
+    from dbf_cepe.pipeline.publicacao import Publicacao
+    from dbf_cepe.pipeline.registro import CONFERIR, GRAVADO, Entrada, Registro
+
+    registro = Registro(cfg.registro)
+    publicacao = Publicacao(date(2020, 3, 2), "20200302_PoderExecutivo.pdf", 1)
+    registro.adicionar(Entrada("Decreto", "1", None, publicacao, "h", "Decreto 1.pdf", GRAVADO))
+    registro.adicionar(Entrada("Decreto", "2", None, publicacao, "h", "Decreto 2 (conferir duplicata).pdf", CONFERIR))
+    registro.salvar()
+    assert lh.arquivos_registrados(cfg) == frozenset({"decreto 1.pdf"})
+
+
 def test_motivos_no_lote():
     assert lh.motivos_de_parada_no_lote(Counter({Destino.CONCLUIDO: 3, Destino.ENVIADO_CONFERIR: 1})) == []
     motivos = lh.motivos_de_parada_no_lote(Counter({Destino.ENVIADO_ERROS: 1, Destino.FALHA_AO_GRAVAR: 2}))
@@ -92,21 +115,27 @@ class Roteiro:
         self.lote = lote or Counter({Destino.CONCLUIDO: 2})
         self.limpeza = limpeza or ResultadoLimpeza(apagados=["a.pdf", "b.pdf"], mantidos=[Avaliacao("c.pdf", ["x"])])
 
-        def capturar(cfg, inicio, fim, simular, fonte, parar_apos_403_seguidos=None):
+        self.rebaixar_apagados: list[bool] = []
+        self.permitir_pasta_vazia: list[bool] = []
+
+        def capturar(cfg, inicio, fim, simular, fonte, parar_apos_403_seguidos=None, rebaixar_apagados=False):
             assert parar_apos_403_seguidos == lh.PARAR_APOS_403_SEGUIDOS
+            self.rebaixar_apagados.append(rebaixar_apagados)
             self.chamadas.append(f"baixar {inicio:%Y-%m} {fonte} em {cfg.pasta_cadernos.as_posix()}")
             falhas = sem_conexao + (f"{inicio:%Y-%m}" in sem_conexao_em)
             resumo = captura.ResumoCaptura({captura.StatusDownload.BAIXADO: baixados, captura.StatusDownload.SEM_CONEXAO: falhas})
             resumo.suspeita_de_bloqueio = bloqueio or ("5 de 5 dias com edição" if f"{inicio:%Y-%m}" in bloqueio_em else "")
             return resumo
 
-        def relatorio(cfg, pasta, gravar=False, comparar=False):
+        def relatorio(cfg, pasta, gravar=False, comparar=False, permitir_pasta_vazia=False):
+            self.permitir_pasta_vazia.append(permitir_pasta_vazia)
             self.chamadas.append("gravar" if gravar else "comparar")
             if gravar:
                 (cfg.pasta_temp / f"{pasta.name}.pdf").write_bytes(b"%PDF")
             return self.gravacao if gravar else self.separacao
 
-        def executar(cfg, simular=False):
+        def executar(cfg, simular=False, permitir_pasta_vazia=False):
+            self.permitir_pasta_vazia.append(permitir_pasta_vazia)
             self.chamadas.append("simular" if simular else "lote")
             return self.simulacao if simular else self.lote
 
@@ -692,6 +721,44 @@ def test_main_executar_anota_o_ultimo_mes_concluido(cfg, monkeypatch, extra, ano
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--de", "2020-03", "--ate", "2020-04", *extra]) == 0
     assert lh.ler_proximo_mes() == anotado
+
+
+def test_main_base_nova_passa_as_opcoes_adiante(cfg, monkeypatch):
+    r = Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    argumentos = ["--de", "2020-03", "--ate", "2020-03", "--executar", "--permitir-pasta-vazia", "--rebaixar-apagados"]
+    assert lh.main(argumentos) == 0
+    assert r.rebaixar_apagados == [True] and r.permitir_pasta_vazia == [True] * 4
+    for pdf in cfg.pasta_temp.iterdir():  # o dublê do lote não esvazia pendentes
+        pdf.unlink()
+    r = Roteiro(monkeypatch)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-03"]) == 0
+    assert r.rebaixar_apagados == [False] and r.permitir_pasta_vazia == [False] * 3
+
+
+@pytest.mark.parametrize("argumentos", [
+    ["--de", "2020-03", "--ate", "2020-03", "--so-processar", "--rebaixar-apagados"],
+    ["--automatico", "--permitir-pasta-vazia"],
+    ["--automatico", "--rebaixar-apagados"],
+])
+def test_main_recusa_combinacoes_da_base_nova(argumentos):
+    with pytest.raises(SystemExit) as saida:
+        lh.main(argumentos)
+    assert saida.value.code == 2
+
+
+def test_main_base_vazia_com_registro_cheio_sai_com_erro_e_sem_traceback(cfg, monkeypatch, capsys):
+    from dbf_cepe.pipeline.duplicidade import PastaDbfIndisponivel
+
+    Roteiro(monkeypatch)
+
+    def recusa(*args, **kwargs):
+        raise PastaDbfIndisponivel("A pasta da DBF está vazia, mas o registro de publicações tem 3 arquivo(s)")
+
+    monkeypatch.setattr(lh, "relatorio_dos_cadernos", recusa)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--de", "2020-03", "--ate", "2020-03", "--permitir-pasta-vazia"]) == 2
+    assert "Traceback" not in capsys.readouterr().err
 
 
 def test_main_mes_com_problema_nao_anota(cfg, monkeypatch):

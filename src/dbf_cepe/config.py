@@ -104,6 +104,10 @@ class Configuracao:
     rotina_diaria_ativa: bool = False
     # NOTIFICACAO_GITHUB_*: None (sem token) desliga a notificação.
     github: ConfiguracaoGithub | None = None
+    # PASTA_DBF_REFERENCIA (decisão de 29/12/2026): a base da DBF enquanto a base nova é montada
+    # só com o Diário (PASTA_DBF aponta a nova). Só leitura: pistas de atos antigos e o relatório
+    # de comparação; nenhuma etapa grava nela, e ela não pode se sobrepor a nenhuma outra pasta.
+    pasta_dbf_referencia: Path | None = None
 
     @property
     def cache_ocr(self) -> Path:
@@ -149,6 +153,8 @@ def _pastas_nomeadas(cfg: Configuracao) -> list[tuple[str, Path]]:
     ]
     if cfg.pasta_dbf is not None:
         pastas.append(("PASTA_DBF", cfg.pasta_dbf))
+    if cfg.pasta_dbf_referencia is not None:
+        pastas.append(("PASTA_DBF_REFERENCIA", cfg.pasta_dbf_referencia))
     return pastas
 
 
@@ -200,8 +206,9 @@ def validar_configuracao(cfg: Configuracao) -> None:
         if _se_sobrepoem(pasta_a, pasta_b)
     ]
     # O registro é um arquivo: só não pode ficar DENTRO da base da DBF.
-    if cfg.pasta_dbf is not None and _partes(cfg.registro)[: len(_partes(cfg.pasta_dbf))] == _partes(cfg.pasta_dbf):
-        conflitos.append(f"REGISTRO_PUBLICACOES ({cfg.registro}) e PASTA_DBF ({cfg.pasta_dbf})")
+    for nome, base in (("PASTA_DBF", cfg.pasta_dbf), ("PASTA_DBF_REFERENCIA", cfg.pasta_dbf_referencia)):
+        if base is not None and _partes(cfg.registro)[: len(_partes(base))] == _partes(base):
+            conflitos.append(f"REGISTRO_PUBLICACOES ({cfg.registro}) e {nome} ({base})")
     if conflitos:
         raise ErroConfiguracao(
             "As pastas configuradas não podem ser iguais nem ficar uma dentro "
@@ -367,6 +374,7 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
         return _resolver_caminho(variavel, valor)
 
     bruto_dbf = (valores.get("PASTA_DBF") or "").strip()
+    bruto_referencia = (valores.get("PASTA_DBF_REFERENCIA") or "").strip()
     do_arquivo = _ler_proxy_do_arquivo(arquivo_env)
     do_ambiente = (os.environ.get("HTTPS_PROXY") or "").strip()
     cfg = Configuracao(
@@ -382,6 +390,9 @@ def carregar_configuracao(arquivo_env: Path | None = None) -> Configuracao:
         pasta_cache_ocr=pasta("PASTA_CACHE_OCR", "dados/cache ocr"),
         ocr=_ler_ocr(valores),
         pasta_dbf=_resolver_caminho("PASTA_DBF", bruto_dbf) if bruto_dbf else None,
+        pasta_dbf_referencia=(
+            _resolver_caminho("PASTA_DBF_REFERENCIA", bruto_referencia) if bruto_referencia else None
+        ),
         proxy_https=_ler_proxy(valores.get("HTTPS_PROXY") or ""),
         ssl_estrito=_ler_booleano("SSL_ESTRITO", valores.get("SSL_ESTRITO") or "", True),
         rotina_diaria_ativa=_ler_booleano("ROTINA_DIARIA_ATIVA", valores.get("ROTINA_DIARIA_ATIVA") or "", False),

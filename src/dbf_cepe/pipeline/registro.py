@@ -7,7 +7,8 @@ normalizado, nome do arquivo e situação:
   - "gravado": está na base da DBF com o nome `arquivo`;
   - "duplicata": texto idêntico a outra publicação já na base; não foi gravada;
   - "conferir duplicata": a base tinha um arquivo deste número sem registro e com
-    texto diferente; o PDF foi para a pasta local de conferência (`arquivo`);
+    texto diferente, ou com registro, texto diferente e sem sinal de republicação (decisão de
+    29/12/2026, `republicacao.py`); o PDF foi para a pasta local de conferência (`arquivo`);
   - "base é imagem (não comparado)": a base tinha o número num PDF digitalizado, sem
     texto para comparar, e não havia sinal de republicação; não foi gravada;
   - "duplicata (base lida por OCR)": a base tinha o número num PDF digitalizado ou com texto
@@ -27,6 +28,11 @@ Segurança:
   - `operacao_em_andamento`: antes de renomear ou gravar na base, a operação é
     anotada no registro; se o programa cair no meio, a próxima execução a desfaz ou
     a conclui (`armazenamento.recuperar_operacao`).
+
+Decisões do `--conferir` (`decisao`): "mantida a base", "substituída pelo Diário ...",
+`REPUBLICACAO_CONFIRMADA` (a entrada passa a "gravado") e `PDF_GERADO_ERRADO` (o PDF foi para a
+pasta de erros). A publicação com `PDF_GERADO_ERRADO` não conta como registrada
+(`ja_registrada`): separar o caderno de novo a manda outra vez para o lote.
 """
 
 from __future__ import annotations
@@ -51,6 +57,10 @@ BASE_IMAGEM = "base é imagem (não comparado)"
 DUPLICATA_OCR = "duplicata (base lida por OCR)"
 SITUACOES = (GRAVADO, DUPLICATA, CONFERIR, BASE_IMAGEM, DUPLICATA_OCR)
 SEM_ARQUIVO = (DUPLICATA, BASE_IMAGEM, DUPLICATA_OCR)  # situações que não gravam nada
+
+# Decisões do `--conferir` que valem para a base nova (decisão de 29/12/2026).
+REPUBLICACAO_CONFIRMADA = "republicação confirmada no --conferir"
+PDF_GERADO_ERRADO = "PDF gerado errado (separação ou leitura): enviado para erros"
 
 
 class ErroRegistro(Exception):
@@ -79,6 +89,8 @@ class Entrada:
             "data_publicacao": self.publicacao.data.isoformat(),
             "caderno": self.publicacao.caderno,
             "pagina": self.publicacao.pagina,
+            # A marca "(REPUBLICADO ...)" do caderno: sinal da regra 6 da republicação.
+            **({"republicado": True} if self.publicacao.marcada_como_republicacao else {}),
             "hash": self.hash,
             "arquivo": self.arquivo,
             "situacao": self.situacao,
@@ -102,7 +114,8 @@ class Entrada:
             numero=dados["numero"],
             ano=dados.get("ano"),
             publicacao=Publicacao.de_dict(
-                {"data": dados["data_publicacao"], "caderno": dados["caderno"], "pagina": dados["pagina"]}
+                {"data": dados["data_publicacao"], "caderno": dados["caderno"], "pagina": dados["pagina"],
+                 "republicado": dados.get("republicado") is True}
             ),
             hash=dados["hash"],
             arquivo=arquivo,
@@ -176,8 +189,12 @@ class Registro:
         return [e for e in self.do_ato(especie, numero, ano) if e.situacao == GRAVADO]
 
     def ja_registrada(self, especie: str, numero: str, ano: str | None, publicacao: Publicacao) -> Entrada | None:
+        """A entrada desta publicação; a do PDF que o `--conferir` deu como gerado errado não
+        conta (separar o caderno de novo deve trazê-lo outra vez)."""
         return next(
-            (e for e in self.do_ato(especie, numero, ano) if e.publicacao.mesma_que(publicacao)), None
+            (e for e in self.do_ato(especie, numero, ano)
+             if e.publicacao.mesma_que(publicacao) and e.decisao != PDF_GERADO_ERRADO),
+            None,
         )
 
     # --- alterações (só em memória; `salvar` grava) -----------------------
@@ -186,6 +203,18 @@ class Registro:
         if not entrada.registrado_em:
             entrada = replace(entrada, registrado_em=datetime.now().isoformat(timespec="seconds"))
         self.entradas.append(entrada)
+
+    def concluir(self, nova: Entrada) -> None:
+        """Anota uma gravação: a entrada de conferência ainda sem decisão da mesma publicação
+        (a republicação confirmada no `--conferir`) dá lugar a `nova`; sem ela, `nova` é
+        acrescentada."""
+        for posicao, entrada in enumerate(self.entradas):
+            if (entrada.situacao == CONFERIR and not entrada.decisao
+                    and entrada.do_ato(nova.especie, nova.numero, nova.ano)
+                    and entrada.publicacao.mesma_que(nova.publicacao)):
+                self.entradas[posicao] = replace(nova, registrado_em=entrada.registrado_em or nova.registrado_em)
+                return
+        self.adicionar(nova)
 
     def entrada_da_conferencia(self, arquivo: str) -> Entrada | None:
         """A publicação mandada para conferência com o PDF `arquivo` (ainda sem decisão)."""

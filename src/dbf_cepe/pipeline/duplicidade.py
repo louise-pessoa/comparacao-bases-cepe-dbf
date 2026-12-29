@@ -8,6 +8,9 @@ pipeline regerar tudo):
   - pasta inexistente ou inacessível (ex.: /mnt/g não montado);
   - pasta vazia (drive montado mas ainda sem sincronizar). Use
     `permitir_vazia=True` apenas quando a base estiver realmente vazia.
+  - pasta vazia com o registro de publicações apontando arquivos gravados nela
+    (`recusar_vazia_com_registro`), mesmo com `permitir_vazia`: ou o drive não
+    sincronizou, ou o .env aponta a base nova com o registro de outra base.
 
 Pressuposto: a base da DBF é uma pasta plana (não recursiva).
 """
@@ -60,6 +63,21 @@ def listar_nomes(pasta_dbf: Path, permitir_vazia: bool = False) -> set[str]:
             "com --permitir-pasta-vazia."
         )
     return set(nomes)
+
+
+def recusar_vazia_com_registro(nomes: set[str], registro, pasta_dbf: Path) -> None:
+    """Base vazia só vale com o registro de publicações sem nada gravado (a base nova, no
+    começo). `registro` é um `registro.Registro`."""
+    if nomes:
+        return
+    gravados = sum(1 for e in registro.entradas if e.situacao == "gravado")
+    if gravados:
+        raise PastaDbfIndisponivel(
+            f"A pasta da DBF está vazia ({pasta_dbf}), mas o registro de publicações "
+            f"({registro.caminho}) tem {gravados} arquivo(s) gravado(s) nela. Ou o drive ainda não "
+            "sincronizou, ou o .env aponta uma base nova com o registro de outra base: confira "
+            "PASTA_DBF e REGISTRO_PUBLICACOES. Nada foi feito."
+        )
 
 
 def ja_existe(indice: set[str], nome_arquivo: str) -> bool:

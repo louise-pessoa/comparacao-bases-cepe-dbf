@@ -16,7 +16,9 @@ from dbf_cepe.leitura.separador import AtoSeparado
 from dbf_cepe.pipeline import armazenamento, conferencia
 from dbf_cepe.pipeline.exportador import gravar_pdf_do_ato
 from dbf_cepe.pipeline.lote import Destino, executar
-from dbf_cepe.pipeline.registro import CONFERIR, GRAVADO, ErroRegistro, Registro
+from dbf_cepe.pipeline.registro import (
+    CONFERIR, GRAVADO, PDF_GERADO_ERRADO, REPUBLICACAO_CONFIRMADA, ErroRegistro, Registro,
+)
 from dbf_cepe.pipeline.relatorio import nome_em_pendentes
 from dbf_cepe.regras.especies import DECRETO
 
@@ -120,7 +122,7 @@ def test_usar_o_texto_do_diario_substitui_a_base_com_copia(cfg):
 def test_republicacao_depois_da_substituicao_segue_a_regra_normal(cfg):
     para_conferir(cfg)
     rodar(cfg, "d")
-    nova = ato(DIARIO + "\nArt. 3º Republicado por incorreção.", "2020-02-10")
+    nova = replace(ato(DIARIO + "\nArt. 3º Republicado por incorreção.", "2020-02-10"), marcado_como_republicacao=True)
     gravar_pdf_do_ato(nova, cfg.pasta_temp / nome_em_pendentes("Decreto 48606.pdf", nova))
     assert executar(cfg)[Destino.CONCLUIDO] == 1
     assert (cfg.pasta_dbf / "Decreto 48606 (republicação).pdf").exists()
@@ -149,7 +151,7 @@ def test_ver_todas_e_resposta_invalida_perguntam_de_novo(cfg):
     resumo, saida = rodar(cfg, "v", "x", "b")
     assert resumo == {conferencia.BASE: 1}
     assert saida.count("[Diário: 27 de dezembro de | base: (nada)]") == 2
-    assert "responda d, b, v, p" in saida
+    assert "responda d, b, e, v, p" in saida
 
 
 def test_base_em_imagem_avisa_que_nao_ha_texto(cfg):
@@ -182,7 +184,7 @@ def test_falha_na_troca_devolve_o_arquivo_antigo(caplog, cfg, monkeypatch):
 
     monkeypatch.setattr(armazenamento, "_conferir_se_identifica_como", falha_depois_da_troca)
     resumo, saida = rodar(cfg, "d")
-    assert resumo == {conferencia.PULADO: 1} and "falha na substituição: releitura não confere" in caplog.text
+    assert resumo == {conferencia.PULADO: 1} and "falha ao gravar: releitura não confere" in caplog.text
     assert (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes() == antes
     assert pdf.exists() and not entrada(cfg).decisao
     assert not (cfg.pasta_dbf / "Decreto 48606.pdf.part").exists()
@@ -259,3 +261,129 @@ def test_base_do_sdoe_e_comparada_sem_a_moldura(cfg, tmp_path):
     item = conferencia.preparar(pdf, cfg.pasta_dbf, {"Decreto 48606.pdf"}, Registro.carregar(cfg.registro))
     assert item.nome_base == "Decreto 48606.pdf"
     assert item.comparacao is not None and item.comparacao.identico
+
+
+# ----------------------------------------------------------------------------
+# Base nova (regra 6 da republicação, decisão de 29/12/2026): o mesmo número com outro texto e
+# sem a marca de republicação, com o arquivo da base no registro
+# ----------------------------------------------------------------------------
+
+OUTRO_TEXTO = DIARIO + "\nArt. 3º Fica revogado o art. 2º."
+
+
+def base_nova_com_conferencia(cfg, dia_da_segunda: str = "2020-02-10") -> Path:
+    """Base nova vazia; o lote grava a publicação de 31/01/2020 e manda para a conferência a de
+    `dia_da_segunda`, com outro texto e sem a marca "(REPUBLICADO ...)"."""
+    primeira = ato(DIARIO)
+    gravar_pdf_do_ato(primeira, cfg.pasta_temp / nome_em_pendentes("Decreto 48606.pdf", primeira))
+    assert executar(cfg, permitir_pasta_vazia=True)[Destino.CONCLUIDO] == 1
+    segunda = ato(OUTRO_TEXTO, dia_da_segunda)
+    gravar_pdf_do_ato(segunda, cfg.pasta_temp / nome_em_pendentes("Decreto 48606.pdf", segunda))
+    assert executar(cfg)[Destino.ENVIADO_CONFERIR] == 1
+    return cfg.conferir_duplicata / "Decreto 48606 (conferir duplicata).pdf"
+
+
+def nomes_na_base(cfg) -> list[str]:
+    return sorted(p.name for p in cfg.pasta_dbf.iterdir())
+
+
+def test_base_nova_oferece_republicacao_e_pdf_errado_sem_manter_a_base(cfg):
+    pdf = base_nova_com_conferencia(cfg)
+    resumo, saida = rodar(cfg, "p")
+    assert "(d) é republicação — grava como Decreto 48606 (republicação).pdf" in saida
+    assert "(e) PDF gerado errado" in saida and "(b)" not in saida
+    assert resumo == {conferencia.PULADO: 1} and pdf.exists()
+
+
+def test_base_nova_confirmar_a_republicacao_grava_com_o_nome_dela(cfg):
+    pdf = base_nova_com_conferencia(cfg)
+    original = (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes()
+    resumo, _ = rodar(cfg, "d")
+    assert resumo == {conferencia.REPUBLICACAO: 1}
+    assert nomes_na_base(cfg) == ["Decreto 48606 (republicação).pdf", "Decreto 48606.pdf"]
+    assert (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes() == original
+    assert "revogado o art. 2º" in ler_pdf(cfg.pasta_dbf / "Decreto 48606 (republicação).pdf").texto
+    assert not pdf.exists()
+    r = Registro.carregar(cfg.registro)
+    assert r.operacao_em_andamento is None
+    assert [(e.publicacao.data.day, e.situacao, e.arquivo, e.decisao) for e in r.entradas] == [
+        (31, GRAVADO, "Decreto 48606.pdf", ""),
+        (10, GRAVADO, "Decreto 48606 (republicação).pdf", REPUBLICACAO_CONFIRMADA),
+    ]
+    # Rodar o lote de novo com a mesma publicação: já registrada.
+    segunda = ato(OUTRO_TEXTO, "2020-02-10")
+    gravar_pdf_do_ato(segunda, cfg.pasta_temp / nome_em_pendentes("Decreto 48606.pdf", segunda))
+    assert executar(cfg)[Destino.DESCARTADO_DUPLICADO] == 1
+
+
+def test_base_nova_republicacao_confirmada_mais_antiga_renomeia_a_da_base(cfg):
+    base_nova_com_conferencia(cfg, dia_da_segunda="2020-01-20")
+    gravado_antes = (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes()
+    resumo, saida = rodar(cfg, "d")
+    assert "(antes, Decreto 48606.pdf -> Decreto 48606 (republicação).pdf)" in saida
+    assert resumo == {conferencia.REPUBLICACAO: 1}
+    assert (cfg.pasta_dbf / "Decreto 48606 (republicação).pdf").read_bytes() == gravado_antes
+    assert "revogado o art. 2º" in ler_pdf(cfg.pasta_dbf / "Decreto 48606.pdf").texto
+    por_arquivo = {e.arquivo: e.publicacao.data.day for e in Registro.carregar(cfg.registro).entradas}
+    assert por_arquivo == {"Decreto 48606 (republicação).pdf": 31, "Decreto 48606.pdf": 20}
+
+
+def test_base_nova_pdf_gerado_errado_vai_para_erros_e_volta_ao_separar_de_novo(cfg):
+    pdf = base_nova_com_conferencia(cfg)
+    resumo, _ = rodar(cfg, "e")
+    assert resumo == {conferencia.ERRADO: 1}
+    assert not pdf.exists() and (cfg.pasta_erros / pdf.name).exists()
+    assert nomes_na_base(cfg) == ["Decreto 48606.pdf"]
+    e = next(e for e in Registro.carregar(cfg.registro).entradas if e.publicacao.data.day == 10)
+    assert (e.situacao, e.arquivo, e.decisao) == (CONFERIR, pdf.name, PDF_GERADO_ERRADO)
+    # A mesma publicação separada de novo não conta como registrada: volta para a conferência.
+    segunda = ato(OUTRO_TEXTO, "2020-02-10")
+    gravar_pdf_do_ato(segunda, cfg.pasta_temp / nome_em_pendentes("Decreto 48606.pdf", segunda))
+    assert executar(cfg)[Destino.ENVIADO_CONFERIR] == 1
+
+
+def test_pdf_gerado_errado_tambem_na_base_da_dbf(cfg):
+    pdf = para_conferir(cfg)
+    antes = (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes()
+    resumo, _ = rodar(cfg, "e")
+    assert resumo == {conferencia.ERRADO: 1} and (cfg.pasta_erros / pdf.name).exists()
+    assert (cfg.pasta_dbf / "Decreto 48606.pdf").read_bytes() == antes
+    assert entrada(cfg).decisao == PDF_GERADO_ERRADO
+
+
+def test_base_nova_queda_depois_de_gravar_e_concluida_pelo_lote(cfg, monkeypatch):
+    base_nova_com_conferencia(cfg)
+    verdadeiro = Registro.salvar
+    chamadas = []
+
+    def cai_no_segundo(self):
+        chamadas.append(1)
+        if len(chamadas) == 2:  # 1ª = anota a operação; 2ª = registra a conclusão
+            raise KeyboardInterrupt
+        verdadeiro(self)
+
+    monkeypatch.setattr(Registro, "salvar", cai_no_segundo)
+    with pytest.raises(KeyboardInterrupt):
+        rodar(cfg, "d")
+    monkeypatch.undo()
+    assert Registro.carregar(cfg.registro).operacao_em_andamento is not None
+    executar(cfg)  # a próxima execução do lote conclui a operação
+    r = Registro.carregar(cfg.registro)
+    assert r.operacao_em_andamento is None
+    assert [(e.publicacao.data.day, e.situacao, e.decisao) for e in r.entradas] == [
+        (31, GRAVADO, ""), (10, GRAVADO, REPUBLICACAO_CONFIRMADA),
+    ]
+
+
+def test_base_nova_falha_ao_gravar_desfaz_e_deixa_na_conferencia(cfg, monkeypatch, caplog):
+    pdf = base_nova_com_conferencia(cfg, dia_da_segunda="2020-01-20")
+
+    def falha(*args, **kwargs):
+        raise armazenamento.ErroArmazenamento("drive desmontado")
+
+    monkeypatch.setattr(armazenamento, "armazenar", falha)
+    resumo, _ = rodar(cfg, "d")
+    assert resumo == {conferencia.PULADO: 1} and "drive desmontado" in caplog.text
+    assert nomes_na_base(cfg) == ["Decreto 48606.pdf"] and pdf.exists()
+    r = Registro.carregar(cfg.registro)
+    assert r.operacao_em_andamento is None and not any(e.decisao for e in r.entradas)

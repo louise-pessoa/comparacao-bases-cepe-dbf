@@ -498,6 +498,11 @@ def dias_do_periodo(inicio: date, fim: date) -> list[date]:
     return [inicio + timedelta(days=i) for i in range(total)]
 
 
+def _apagado(entrada: object, caminho: Path) -> bool:
+    """A entrada do manifesto é de um caderno que a limpeza apagou e que não voltou à pasta."""
+    return isinstance(entrada, dict) and bool(entrada.get("apagado_em")) and not caminho.exists()
+
+
 def baixar_cadernos(
     inicio: date,
     fim: date,
@@ -513,8 +518,14 @@ def baixar_cadernos(
     proxy: str | None = None,
     ssl_estrito: bool = True,
     parar_apos_403_seguidos: int | None = None,
+    rebaixar_apagados: bool = False,
 ) -> list[ResultadoDownload]:
     """Baixa os cadernos do período (inclusive) para `pasta_cadernos`.
+
+    O caderno que está no manifesto não é baixado de novo, nem o que a limpeza apagou
+    (`apagado_em`). Com `rebaixar_apagados` (montar uma base nova a partir dos meses já limpos,
+    decisão de 29/12/2026), o apagado que não está na pasta é baixado outra vez, e a entrada
+    dele no manifesto é refeita pelo download.
 
     Em simulação não há rede nem escrita: apenas indica o que seria baixado.
     Falhas de um caderno não interrompem os demais, exceto a falta de conexão:
@@ -564,7 +575,7 @@ def baixar_cadernos(
             if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
                 break
             nome = caderno.nome_arquivo(dia)
-            if nome in manifesto:
+            if nome in manifesto and not (rebaixar_apagados and _apagado(manifesto[nome], pasta_cadernos / nome)):
                 res = ResultadoDownload(caderno, dia, StatusDownload.JA_BAIXADO)
             elif simular:
                 _validar_url(caderno.url(dia))

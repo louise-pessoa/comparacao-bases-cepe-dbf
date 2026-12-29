@@ -212,6 +212,46 @@ def test_caderno_ja_baixado_continua_registrado_mesmo_se_o_arquivo_for_movido(tm
     assert URL_EXECUTIVO not in segundo.chamadas
 
 
+def _marcar_apagado(pasta, nome: str) -> None:
+    caminho = pasta / "manifesto.json"
+    dados = json.loads(caminho.read_text("utf-8"))
+    dados["arquivos"][nome]["apagado_em"] = "2026-12-01T10:00:00"
+    caminho.write_text(json.dumps(dados), "utf-8")
+
+
+def test_rebaixar_apagados_baixa_de_novo_o_que_a_limpeza_apagou(tmp_path):
+    pasta = tmp_path / "cadernos"
+    baixar(pasta, ServidorFalso({URL_EXECUTIVO: [RespostaFalsa(pdf_valido())]}))
+    (pasta / "20260627_PoderExecutivo.pdf").unlink()
+    _marcar_apagado(pasta, "20260627_PoderExecutivo.pdf")
+    # Sem a opção, continua "já baixado".
+    assert baixar(pasta, ServidorFalso({}))[0].status is StatusDownload.JA_BAIXADO
+
+    conteudo = pdf_valido()
+    segundo = ServidorFalso({URL_EXECUTIVO: [RespostaFalsa(conteudo)]})
+    resultados = baixar(pasta, segundo, rebaixar_apagados=True)
+    assert resultados[0].status is StatusDownload.BAIXADO
+    assert (pasta / "20260627_PoderExecutivo.pdf").read_bytes() == conteudo
+    entrada = json.loads((pasta / "manifesto.json").read_text("utf-8"))["arquivos"]["20260627_PoderExecutivo.pdf"]
+    assert "apagado_em" not in entrada  # a entrada é refeita pelo download
+
+
+def test_rebaixar_apagados_nao_baixa_o_que_so_saiu_da_pasta_nem_o_que_voltou(tmp_path):
+    pasta = tmp_path / "cadernos"
+    baixar(pasta, ServidorFalso({URL_EXECUTIVO: [RespostaFalsa(pdf_valido())]}))
+    # Apagado na limpeza, mas o arquivo voltou à pasta: não baixa.
+    _marcar_apagado(pasta, "20260627_PoderExecutivo.pdf")
+    segundo = ServidorFalso({})
+    assert baixar(pasta, segundo, rebaixar_apagados=True)[0].status is StatusDownload.JA_BAIXADO
+    # Movido sem passar pela limpeza (sem "apagado_em"): também não.
+    dados = json.loads((pasta / "manifesto.json").read_text("utf-8"))
+    del dados["arquivos"]["20260627_PoderExecutivo.pdf"]["apagado_em"]
+    (pasta / "manifesto.json").write_text(json.dumps(dados), "utf-8")
+    (pasta / "20260627_PoderExecutivo.pdf").unlink()
+    assert baixar(pasta, segundo, rebaixar_apagados=True)[0].status is StatusDownload.JA_BAIXADO
+    assert URL_EXECUTIVO not in segundo.chamadas
+
+
 @pytest.mark.parametrize("codigo", [403, 404])
 def test_403_e_404_significam_sem_edicao(tmp_path, codigo):
     servidor = ServidorFalso(

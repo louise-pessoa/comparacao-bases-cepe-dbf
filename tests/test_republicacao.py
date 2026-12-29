@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -37,9 +38,10 @@ CONCESSAO = "Concede estímulo previsto na Lei nº 11.675, de 11 de outubro de 1
 ALTERACAO = "Introduz alterações no Decreto nº 50.135, de 2021, que concede estímulo do PRODEPE."
 
 
-def pub(dia: str, caderno: str = "ResumoDiario", pagina: int = 3) -> Publicacao:
+def pub(dia: str, caderno: str = "ResumoDiario", pagina: int = 3, republicada: bool = False) -> Publicacao:
+    """`republicada`: o caderno marca o ato como "(REPUBLICADO ...)" (sinal da regra 6)."""
     d = date.fromisoformat(dia)
-    return Publicacao(d, f"{d:%Y%m%d}_{caderno}.pdf", pagina)
+    return Publicacao(d, f"{d:%Y%m%d}_{caderno}.pdf", pagina, republicada)
 
 
 def ato(numero: str, publicacao: Publicacao, ementa: str = CONCESSAO, extra: str = "") -> AtoSeparado:
@@ -47,6 +49,7 @@ def ato(numero: str, publicacao: Publicacao, ementa: str = CONCESSAO, extra: str
     return AtoSeparado(
         DECRETO, numero, f"DECRETO Nº {numero}", texto, publicacao.pagina, publicacao.pagina,
         data_publicacao=publicacao.data, caderno=publicacao.caderno,
+        marcado_como_republicacao=publicacao.marcada_como_republicacao,
     )
 
 
@@ -204,8 +207,9 @@ def test_hash_ignora_layout_mas_nao_o_texto():
 # ----------------------------------------------------------------------------
 
 
-def _entrada(numero="61055", dia="2026-07-15", arquivo="Decreto 61055.pdf", situacao=GRAVADO, h="h1"):
-    return Entrada("Decreto", numero, None, pub(dia), h, arquivo, situacao)
+def _entrada(numero="61055", dia="2026-07-15", arquivo="Decreto 61055.pdf", situacao=GRAVADO, h="h1",
+             republicada=False):
+    return Entrada("Decreto", numero, None, pub(dia, republicada=republicada), h, arquivo, situacao)
 
 
 def test_registro_ausente_e_vazio_e_ida_e_volta(tmp_path):
@@ -287,7 +291,7 @@ def test_numero_novo_e_gravado_com_o_nome_padrao(tmp_path):
 
 def test_publicacao_mais_nova_vira_republicacao(tmp_path):
     r = Registro(tmp_path / "r.json", [_entrada(dia="2026-07-10")])
-    plano = _planejar(r, {"Decreto 61055.pdf"}, pub("2026-07-15"))
+    plano = _planejar(r, {"Decreto 61055.pdf"}, pub("2026-07-15", republicada=True))
     assert (plano.acao, plano.nome_final, plano.renomeacoes) == (Acao.GRAVAR, "Decreto 61055 (republicação).pdf", ())
     assert plano.republicacao
 
@@ -295,16 +299,16 @@ def test_publicacao_mais_nova_vira_republicacao(tmp_path):
 def test_segunda_republicacao(tmp_path):
     r = Registro(tmp_path / "r.json", [
         _entrada(dia="2026-07-10"),
-        _entrada(dia="2026-07-12", arquivo="Decreto 61055 (republicação).pdf", h="h2"),
+        _entrada(dia="2026-07-12", arquivo="Decreto 61055 (republicação).pdf", h="h2", republicada=True),
     ])
-    plano = _planejar(r, {"Decreto 61055.pdf", "Decreto 61055 (republicação).pdf"}, pub("2026-07-15"))
+    plano = _planejar(r, {"Decreto 61055.pdf", "Decreto 61055 (republicação).pdf"}, pub("2026-07-15", republicada=True))
     assert plano.nome_final == "Decreto 61055 (republicação 2).pdf" and plano.ordem == 2
 
 
 def test_publicacao_mais_antiga_renomeia_as_da_base_na_ordem_segura(tmp_path):
     r = Registro(tmp_path / "r.json", [
-        _entrada(dia="2026-07-10"),
-        _entrada(dia="2026-07-12", arquivo="Decreto 61055 (republicação).pdf", h="h2"),
+        _entrada(dia="2026-07-10", republicada=True),
+        _entrada(dia="2026-07-12", arquivo="Decreto 61055 (republicação).pdf", h="h2", republicada=True),
     ])
     plano = _planejar(r, {"Decreto 61055.pdf", "Decreto 61055 (republicação).pdf"}, pub("2026-07-01"))
     assert plano.nome_final == "Decreto 61055.pdf" and plano.ordem == 0
@@ -365,6 +369,83 @@ def test_nomes_da_base_fora_da_ordem_do_registro_vao_para_conferir(tmp_path):
     assert plano.acao is Acao.CONFERIR
 
 
+# --- regra 6: texto diferente sem sinal de republicação (decisão de 29/12/2026) ---
+
+
+def test_publicacao_mais_nova_sem_sinal_vai_para_conferir(tmp_path):
+    r = Registro(tmp_path / "r.json", [_entrada(dia="2026-07-10")])
+    plano = _planejar(r, {"Decreto 61055.pdf"}, pub("2026-07-15"))
+    assert (plano.acao, plano.nome_final) == (Acao.CONFERIR, "Decreto 61055 (conferir duplicata).pdf")
+    assert "não traz sinal de republicação" in plano.motivo and "15/07/2026" in plano.motivo
+
+
+def test_publicacao_mais_antiga_com_a_primeira_sem_sinal_vai_para_conferir(tmp_path):
+    # O arquivo da base (10/07) não foi marcado como republicação: o de 01/07 pode ser outro ato
+    # ou erro de separação, então ninguém é renomeado sem conferência.
+    r = Registro(tmp_path / "r.json", [_entrada(dia="2026-07-10")])
+    plano = _planejar(r, {"Decreto 61055.pdf"}, pub("2026-07-01"))
+    assert plano.acao is Acao.CONFERIR and "Decreto 61055.pdf (publicado em" in plano.motivo
+
+
+def test_republicacao_confirmada_no_conferir_conta_como_sinal(tmp_path):
+    from dbf_cepe.pipeline.registro import REPUBLICACAO_CONFIRMADA
+
+    confirmada = replace(_entrada(dia="2026-07-10"), decisao=REPUBLICACAO_CONFIRMADA)
+    r = Registro(tmp_path / "r.json", [confirmada])
+    plano = _planejar(r, {"Decreto 61055.pdf"}, pub("2026-07-01"))
+    assert plano.acao is Acao.GRAVAR and plano.renomeacoes == (("Decreto 61055.pdf", "Decreto 61055 (republicação).pdf"),)
+
+
+def test_republicacao_confirmada_no_planejar_dispensa_o_sinal(tmp_path):
+    r = Registro(tmp_path / "r.json", [_entrada(dia="2026-07-10")])
+    plano = planejar(DECRETO, "61055", pub("2026-07-15"), "novo", r, {"Decreto 61055.pdf"}, lambda nome: False,
+                     republicacao_confirmada=True)
+    assert (plano.acao, plano.nome_final) == (Acao.GRAVAR, "Decreto 61055 (republicação).pdf")
+
+
+def test_texto_identico_sem_sinal_continua_duplicata(tmp_path):
+    r = Registro(tmp_path / "r.json", [_entrada(dia="2026-07-10", h="igual")])
+    assert _planejar(r, {"Decreto 61055.pdf"}, pub("2026-07-15"), h="igual").acao is Acao.DUPLICATA
+
+
+def test_marca_de_republicado_vai_e_volta_no_registro(tmp_path):
+    r = Registro(tmp_path / "r.json", [_entrada(dia="2026-07-10"), _entrada(dia="2026-07-15", republicada=True, h="h2")])
+    r.salvar()
+    dados = json.loads((tmp_path / "r.json").read_text("utf-8"))
+    entradas = dados["publicacoes"]
+    assert ["republicado" in e for e in entradas] == [False, True]
+    lido = Registro.carregar(tmp_path / "r.json")
+    assert [e.publicacao.marcada_como_republicacao for e in lido.entradas] == [False, True]
+
+
+def test_pdf_gerado_errado_nao_conta_como_ja_registrado(tmp_path):
+    from dbf_cepe.pipeline.registro import PDF_GERADO_ERRADO
+
+    errada = replace(_entrada(dia="2026-07-15", situacao=CONFERIR, arquivo="Decreto 61055 (conferir duplicata).pdf"),
+                     decisao=PDF_GERADO_ERRADO)
+    r = Registro(tmp_path / "r.json", [errada])
+    assert r.ja_registrada("Decreto", "61055", None, pub("2026-07-15")) is None
+    assert _planejar(r, {"Decreto 1.pdf"}, pub("2026-07-15")).acao is Acao.GRAVAR
+
+
+def test_concluir_substitui_a_conferencia_sem_decisao_da_mesma_publicacao(tmp_path):
+    conferencia = _entrada(dia="2026-07-15", situacao=CONFERIR, arquivo="Decreto 61055 (conferir duplicata).pdf")
+    outra = _entrada(dia="2026-07-20", situacao=CONFERIR, arquivo="x.pdf", h="h3")
+    r = Registro(tmp_path / "r.json")
+    r.adicionar(conferencia)
+    r.adicionar(outra)
+    registrado_em = r.entradas[0].registrado_em
+    gravada = _entrada(dia="2026-07-15", arquivo="Decreto 61055 (republicação).pdf")
+    r.concluir(gravada)
+    assert [(e.situacao, e.arquivo) for e in r.entradas] == [
+        (GRAVADO, "Decreto 61055 (republicação).pdf"), (CONFERIR, "x.pdf"),
+    ]
+    assert r.entradas[0].registrado_em == registrado_em
+    # Sem conferência pendente da mesma publicação, só acrescenta.
+    r.concluir(_entrada(dia="2026-07-25", h="h4"))
+    assert len(r.entradas) == 3
+
+
 # ----------------------------------------------------------------------------
 # Lote em duas passagens (pastas temporárias no lugar da base)
 # ----------------------------------------------------------------------------
@@ -381,7 +462,7 @@ def test_lote_ordena_por_publicacao_e_deixa_os_sem_data_por_ultimo(cfg, tmp_path
 
 
 def test_duas_publicacoes_no_mesmo_lote(cfg):
-    pendente(cfg, ato("61055", pub("2026-07-15"), extra="\nArt. 2º Republicado por incorreção."))
+    pendente(cfg, ato("61055", pub("2026-07-15", republicada=True), extra="\nArt. 2º Republicado por incorreção."))
     pendente(cfg, ato("61055", pub("2026-07-10")))
     resumo = executar(cfg)
     assert resumo[Destino.CONCLUIDO] == 2
@@ -398,14 +479,14 @@ def test_duas_publicacoes_no_mesmo_lote(cfg):
 def test_etapa_3_nao_descarta_republicacao_de_lote_anterior(cfg):
     pendente(cfg, ato("61055", pub("2026-07-10")))
     executar(cfg)
-    pendente(cfg, ato("61055", pub("2026-07-15"), extra="\nArt. 2º Republicado."))
+    pendente(cfg, ato("61055", pub("2026-07-15", republicada=True), extra="\nArt. 2º Republicado."))
     resumo = executar(cfg)
     assert resumo[Destino.CONCLUIDO] == 1 and not resumo[Destino.DESCARTADO_DUPLICADO]
     assert "Decreto 61055 (republicação).pdf" in nomes(cfg.pasta_dbf)
 
 
 def test_publicacao_mais_antiga_que_a_gravada_renomeia_a_da_base(cfg):
-    pendente(cfg, ato("61055", pub("2026-07-15"), extra="\nArt. 2º Republicado."))
+    pendente(cfg, ato("61055", pub("2026-07-15", republicada=True), extra="\nArt. 2º Republicado."))
     executar(cfg)
     gravado_antes = (cfg.pasta_dbf / "Decreto 61055.pdf").read_bytes()
     pendente(cfg, ato("61055", pub("2026-07-10")))
@@ -419,7 +500,7 @@ def test_publicacao_mais_antiga_que_a_gravada_renomeia_a_da_base(cfg):
 
 def test_terceira_publicacao_e_republicacao_2(cfg):
     for dia, extra in (("2026-07-10", ""), ("2026-07-15", "\nArt. 2º A."), ("2026-07-20", "\nArt. 2º B.")):
-        pendente(cfg, ato("61055", pub(dia), extra=extra))
+        pendente(cfg, ato("61055", pub(dia, republicada=bool(extra)), extra=extra))
     executar(cfg)
     assert "Decreto 61055 (republicação 2).pdf" in nomes(cfg.pasta_dbf)
 
@@ -434,7 +515,7 @@ def test_textos_identicos_em_datas_diferentes(cfg):
 
 
 def test_mesmo_numero_no_normal_e_na_extra_do_mesmo_dia(cfg):
-    pendente(cfg, ato("61400", pub("2026-10-01", "ResumoDiarioExtra", 1), extra="\nArt. 2º Extra."))
+    pendente(cfg, ato("61400", pub("2026-10-01", "ResumoDiarioExtra", 1, republicada=True), extra="\nArt. 2º Extra."))
     pendente(cfg, ato("61400", pub("2026-10-01", "ResumoDiario", 9)))
     executar(cfg)
     por_arquivo = {e.arquivo: e.publicacao.caderno for e in registro(cfg).entradas}
@@ -487,7 +568,7 @@ def test_base_com_nome_fora_do_padrao_vai_para_conferir(cfg):
 
 
 def test_simulacao_nao_toca_em_nada_mas_planeja_em_sequencia(cfg, caplog):
-    pendente(cfg, ato("61055", pub("2026-07-15"), extra="\nArt. 2º Republicado."))
+    pendente(cfg, ato("61055", pub("2026-07-15", republicada=True), extra="\nArt. 2º Republicado."))
     pendente(cfg, ato("61055", pub("2026-07-10")))
     with caplog.at_level(logging.INFO, logger="pipeline"):
         resumo = executar(cfg, simular=True)
@@ -511,7 +592,7 @@ def test_pdf_sem_publicacao_segue_a_regra_antiga(cfg):
 
 
 def _base_com_gravado_em_15(cfg) -> bytes:
-    pendente(cfg, ato("61055", pub("2026-07-15"), extra="\nArt. 2º Republicado."))
+    pendente(cfg, ato("61055", pub("2026-07-15", republicada=True), extra="\nArt. 2º Republicado."))
     executar(cfg)
     pendente(cfg, ato("61055", pub("2026-07-10")))
     return (cfg.pasta_dbf / "Decreto 61055.pdf").read_bytes()
@@ -614,7 +695,8 @@ def test_separar_gravar_entrega_as_duas_ocorrencias_do_mesmo_caderno(cfg, tmp_pa
     from dbf_cepe.pipeline import relatorio as modulo_relatorio
 
     p1, p2 = pub("2026-07-15", pagina=3), pub("2026-07-15", pagina=8)
-    a1, a2 = ato("60777", p1), ato("60777", p2, extra="\nArt. 2º Republicado por incorreção.")
+    a1, a2 = ato("60777", p1), ato("60777", replace(p2, marcada_como_republicacao=True),
+                                   extra="\nArt. 2º Republicado por incorreção.")
     monkeypatch.setattr(modulo_relatorio, "separar_caderno", lambda caminho: ResultadoSeparacao((a1, a2), 9))
     caderno = tmp_path / "20260715_ResumoDiario.pdf"
     shutil.copy(TRECHO, caderno)
