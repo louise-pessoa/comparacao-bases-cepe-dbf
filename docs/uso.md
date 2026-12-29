@@ -751,6 +751,38 @@ tocada durante a construção: fica como referência, só para leitura.
    Ficam de fora a lei, a portaria, o decreto federal e o decreto-lei, o edital citado sem ano (a numeração recomeça
    todo ano; o resumo conta quantos) e a citação ao próprio ato do arquivo. Os PDFs sem texto (imagem) não são lidos:
    o resumo diz quantos. Os períodos com `--de-ano` e `--ate-ano`.
+5. **Etapa 2: buscar os decretos da lista no acervo do Diário.** Procura cada decreto da lista que ainda não está na
+   base nova no OCR dos dias que o lote histórico já leu (`dados\historico\AAAA\AAAA-MM`). Não usa a rede:
+
+   ```powershell
+   python -m ferramentas.busca_no_acervo              # procura e gera os recortes; nada vai para a base
+   python -m ferramentas.busca_no_acervo --executar   # e grava os achados na base nova
+   ```
+
+   - Onde procura: o mês da data citada e o seguinte; sem data, os meses do ano citado ou do intervalo estimado (até
+     12/2003). Achado em mais de um dia (republicação), vale o mais antigo; os outros vão para a coluna
+     `outras_publicacoes`.
+   - O decreto achado vira um PDF com o **recorte da imagem** (um pedaço por coluna e por página, na ordem de leitura)
+     e o texto do OCR invisível por cima, só para a busca: o documento é a imagem. Vai do título até o fecho
+     ("PALÁCIO DO CAMPO DAS PRINCESAS") e as assinaturas. Os recortes ficam em `dados\base_nova\recortes do acervo`:
+     **confira-os na imagem antes do `--executar`**.
+   - Com `--executar`, só o `achado` vai para a base nova, com a publicação nos metadados e uma entrada no registro com
+     a origem "acervo digitalizado do Diário". Nunca sobrescreve: o decreto que já está na base ou no registro fica de
+     fora.
+   - O relatório `dados\base_nova\busca_no_acervo.csv` tem uma linha por ato, com a situação:
+
+   | Situação | O que fazer |
+   |---|---|
+   | `achado` | conferir o recorte e rodar com `--executar` |
+   | `achado, a conferir` | o número do título difere em um algarismo (erro do OCR) com a data citada, ou o fecho não apareceu (o recorte pode estar cortado). Não vai para a base sozinho: confira na imagem |
+   | `gravado na base` | nada |
+   | `não achado no acervo` | todos os dias procurados têm OCR: fica para a Etapa 3 (ALEPE) |
+   | `meses sem OCR` | rode o lote histórico dos meses da coluna `meses_sem_ocr` e busque de novo |
+   | `edital (buscar na ALEPE)` | o acervo só é lido para decreto |
+   | `já na base nova`, `já no registro` | nada |
+   | `erro` | veja a coluna `nota` |
+
+   Não rode a busca com `--executar` ao mesmo tempo que o lote: os dois gravam o registro de publicações.
 
 ## Limpeza dos cadernos (`--limpar-cadernos`)
 

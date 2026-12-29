@@ -60,6 +60,7 @@ SEM_ARQUIVO = (DUPLICATA, BASE_IMAGEM, DUPLICATA_OCR)  # situações que não gr
 
 # Decisões do `--conferir` que valem para a base nova (decisão de 29/12/2026).
 REPUBLICACAO_CONFIRMADA = "republicação confirmada no --conferir"
+ORIGEM_ACERVO = "acervo digitalizado do Diário (recorte da imagem, texto do OCR)"
 PDF_GERADO_ERRADO = "PDF gerado errado (separação ou leitura): enviado para erros"
 
 
@@ -80,6 +81,9 @@ class Entrada:
     # Decisão tomada no `--conferir` ("mantida a base", "substituída pelo Diário ...") e quando.
     decisao: str = ""
     decidido_em: str = ""
+    # De onde veio o texto gravado (base nova, decisão de 29/12/2026): vazio = o caderno do Diário
+    # em PDF, pelo lote; ORIGEM_ACERVO = recorte do acervo digitalizado (Etapa 2); a ALEPE (Etapa 3).
+    origem: str = ""
 
     def para_dict(self) -> dict[str, Any]:
         return {
@@ -96,6 +100,7 @@ class Entrada:
             "situacao": self.situacao,
             "registrado_em": self.registrado_em,
             **({"decisao": self.decisao, "decidido_em": self.decidido_em} if self.decisao else {}),
+            **({"origem": self.origem} if self.origem else {}),
         }
 
     @classmethod
@@ -123,6 +128,7 @@ class Entrada:
             registrado_em=str(dados.get("registrado_em") or ""),
             decisao=str(dados.get("decisao") or ""),
             decidido_em=str(dados.get("decidido_em") or ""),
+            origem=str(dados.get("origem") or ""),
         )
 
     def do_ato(self, especie: str, numero: str, ano: str | None) -> bool:
