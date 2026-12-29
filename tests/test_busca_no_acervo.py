@@ -119,13 +119,41 @@ def test_titulos_do_dia(historico):
     ]
 
 
-def test_numero_com_erro_do_ocr_so_vale_com_a_data_citada(historico):
+def test_numero_proximo_na_data_citada_so_vai_para_a_nota(historico, tmp_path):
+    """Acervo real, 28/12/1999: o 21.958 (não publicado nesse dia) não pode virar o recorte do 21.959,
+    o decreto vizinho, do mesmo dia."""
     (pdf,) = busca.dias_com_ocr(historico / "1999" / "1999-12")
     titulos = busca.titulos_do_dia(pdf)
-    exatos, aproximados = busca.achar(pedido("21958"), titulos)
-    assert exatos == [] and [t.numero for t in aproximados] == ["21959"]  # 21.958 x 21.959, mesma data
+    exatos, proximos = busca.achar(pedido("21958"), titulos)
+    assert exatos == [] and [t.numero for t in proximos] == ["21959"]
     assert busca.achar(pedido("21958", datas=()), titulos) == ([], [])
     assert busca.normalizar_numero("2l.9S9") == "21959"
+    r = _buscar(historico, tmp_path, pedido("21958"))
+    assert r.situacao == busca.MESES_SEM_OCR and r.recorte is None and r.titulo is None
+    assert "21.959 (28/12/1999 p. 1)" in r.nota and not (tmp_path / "recortes").exists()
+
+
+def test_fecho_com_palavras_juntas_pelo_ocr(tmp_path, monkeypatch):
+    """Acervo real, Decreto 21.961/1999: "PALÁCIO DO CAMPO DASPRINCESAS"."""
+    monkeypatch.setattr(busca, "dias_pendentes", lambda pasta: [])
+    juntas = [t.replace("DAS PRINCESAS", "DASPRINCESAS") for t in ALVO_COLUNA_2]
+    pdf = criar_dia(tmp_path / "historico", date(1999, 12, 28), [[ALVO_COLUNA_1, juntas + SEGUINTE]])
+    titulo = next(t for t in busca.titulos_do_dia(pdf) if t.numero == "21959")
+    r = busca.gravar_recorte(pdf, titulo, tmp_path / "r.pdf")
+    assert r.fecho and "21.960" not in r.texto
+
+
+def test_decreto_longo_com_regulamento_no_corpo(tmp_path, monkeypatch):
+    """Acervo real, Decreto 21.959/1999 (PRODEPE): o regulamento vem no corpo, 4 páginas e mais de
+    600 linhas até o fecho."""
+    monkeypatch.setattr(busca, "dias_pendentes", lambda pasta: [])
+    coluna = [f"Art. {i} Texto do regulamento do programa." for i in range(36)]
+    paginas = [[ALVO_COLUNA_1, coluna]] + [[coluna, coluna] for _ in range(8)] + [[ALVO_COLUNA_2, SEGUINTE]]
+    pdf = criar_dia(tmp_path / "historico", date(1999, 12, 28), paginas)
+    titulo = next(t for t in busca.titulos_do_dia(pdf) if t.numero == "21959")
+    r = busca.gravar_recorte(pdf, titulo, tmp_path / "r.pdf")
+    assert len(r.texto.splitlines()) > 600 and r.fecho and r.paginas == list(range(1, 11)) and r.fora == []
+    assert r.texto.splitlines()[-1] == "Governador do Estado"
 
 
 def _texto(pdf):
@@ -137,8 +165,9 @@ def test_recorte_vai_do_titulo_ao_fecho_e_as_assinaturas(historico, tmp_path):
     (pdf,) = busca.dias_com_ocr(historico / "1999" / "1999-12")
     titulo = next(t for t in busca.titulos_do_dia(pdf) if t.numero == "21959")
     destino = tmp_path / "recortes" / "Decreto 21959.pdf"
-    texto, paginas, fecho = busca.gravar_recorte(pdf, titulo, destino)
-    assert fecho and paginas == [1]
+    r = busca.gravar_recorte(pdf, titulo, destino)
+    texto = r.texto
+    assert r.fecho and r.paginas == [1] and r.fora == []
     assert texto.splitlines()[0].startswith("DECRETO Nº 21.959") and texto.splitlines()[-1] == "Governador do Estado"
     assert "21.950" not in texto and "21.960" not in texto
     textos, caixas = _texto(destino)
@@ -155,8 +184,8 @@ def test_decreto_que_continua_na_pagina_seguinte(tmp_path, monkeypatch):
     monkeypatch.setattr(busca, "dias_pendentes", lambda pasta: [])
     pdf = criar_dia(h, date(1999, 12, 28), [[OUTRO, ALVO_COLUNA_1], [ALVO_COLUNA_2 + SEGUINTE]])
     titulo = next(t for t in busca.titulos_do_dia(pdf) if t.numero == "21959")
-    _, paginas, fecho = busca.gravar_recorte(pdf, titulo, tmp_path / "r.pdf")
-    assert fecho and paginas == [1, 2]
+    r = busca.gravar_recorte(pdf, titulo, tmp_path / "r.pdf")
+    assert r.fecho and r.paginas == [1, 2]
 
 
 # ----------------------------------------------------------------------------
@@ -289,3 +318,60 @@ def test_sem_a_lista_da_etapa_1(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(busca, "carregar_configuracao", lambda: _cfg(tmp_path))
     assert busca.main([]) == 2
     assert "citacoes_antigas" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------------------
+# A página real do acervo (28/12/1999): moldura, expediente, colunas
+# ----------------------------------------------------------------------------
+
+
+def _linha(pagina, x0, y0, x1, y1, texto):
+    return busca.LinhaDoPdf(pagina, x0, y0, x1, y1, [(x0, y0, x1, y1, parte) for parte in texto.split()])
+
+
+@pytest.mark.parametrize(("linha", "moldura"), [
+    (_linha(0, 20, 10, 830, 25, "2 Diário Oficial do Estado de Pernambuco - Poder Executivo Recife, 28 de dezembro de 1999"), True),
+    (_linha(0, 20, 500, 400, 510, "publicado no Diário Oficial do Estado"), False),  # no meio da página: é texto
+    (_linha(0, 20, 1000, 830, 1012, "A CEPE atesta a autenticidade do presente documento na data de 18/05/2005"), True),
+    (_linha(0, 20, 1010, 120, 1030, "Página"), True),
+    (_linha(0, 20, 1000, 400, 1012, "Art. 32. Revogam-se as disposições em contrário."), False),
+])
+def test_moldura_da_pagina(linha, moldura):
+    assert busca._moldura(linha, 1055) is moldura
+
+
+def test_depois_do_fecho_so_as_assinaturas(tmp_path, monkeypatch):
+    """Decreto 21.961/1999: depois das assinaturas vinha o título "ATOS DO DIA 27 DE DEZEMBRO DE 1999."."""
+    monkeypatch.setattr(busca, "dias_pendentes", lambda pasta: [])
+    coluna = ALVO_COLUNA_1 + ALVO_COLUNA_2 + ["ATOS DO DIA 27 DE DEZEMBRO DE 1999.", "PORTARIA Nº 351, DO SECRETÁRIO"]
+    pdf = criar_dia(tmp_path / "historico", date(1999, 12, 28), [[coluna]])
+    titulo = next(t for t in busca.titulos_do_dia(pdf) if t.numero == "21959")
+    r = busca.gravar_recorte(pdf, titulo, tmp_path / "r.pdf")
+    assert r.fecho and r.texto.splitlines()[-1] == "Governador do Estado" and "ATOS DO DIA" not in r.texto
+
+
+def _grupo(pagina, x0, y0, x1, y1, texto="Art. 1º texto do decreto"):
+    return (pagina, (x0, y0, x1, y1), [_linha(pagina, x0, y1 - 10, x1, y1, texto)])
+
+
+def test_pedacos_da_mesma_coluna_viram_um_recorte_e_colunas_vizinhas_nao():
+    """Decreto 21.961/1999: a ordem do OCR parte a coluna (o "RECURSOS DO TESOURO" à direita, a
+    tabela, os valores); decreto 21.959/1999: colunas vizinhas se tocam em 5 pontos."""
+    partida = [_grupo(5, 28, 44, 418, 101), _grupo(5, 300, 71, 418, 80), _grupo(5, 52, 99, 331, 144),
+               _grupo(5, 387, 105, 417, 150), _grupo(5, 29, 162, 307, 277)]
+    (junto,) = busca.juntar_colunas(partida)
+    assert junto[1] == (28, 44, 418, 277) and len(junto[2]) == 5
+    vizinhas = [_grupo(3, 15, 18, 423, 995), _grupo(3, 418, 19, 823, 997)]
+    assert len(busca.juntar_colunas(vizinhas)) == 2
+
+
+def test_expediente_abaixo_das_colunas_fica_de_fora():
+    colunas = [_grupo(1, 20, 100, 450, 1080), _grupo(1, 460, 40, 900, 1080)]
+    expediente = [_grupo(1, 780, 1085, 900, 1100, "SECRETÁRIA DE IMPRENSA"),
+                  _grupo(1, 400, 1120, 600, 1140, "Composto e Impresso no parque gráfico da CEPE")]
+    dentro, fora = busca.na_sequencia(colunas + expediente)
+    assert dentro == colunas and [linha.texto for linha in fora] == ["SECRETÁRIA DE IMPRENSA",
+                                                                     "Composto e Impresso no parque gráfico da CEPE"]
+    # Sem o expediente, o que vem abaixo fica: pode ser uma tabela do próprio ato.
+    tabela = [_grupo(1, 20, 1085, 900, 1200, "TOTAL 2.449.203")]
+    assert busca.na_sequencia(colunas + tabela) == (colunas + tabela, [])

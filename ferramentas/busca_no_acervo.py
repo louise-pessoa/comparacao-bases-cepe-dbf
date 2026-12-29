@@ -18,13 +18,14 @@ o mais antigo, e os outros vão para a nota.
 
 Situações (CSV busca_no_acervo.csv, ao lado do registro de publicações):
   - achado: número igual ao citado e fecho encontrado; o recorte fica em "recortes do acervo";
-  - achado, a conferir: o número do título difere em um algarismo (erro do OCR), mas a data do
-    título é a citada; ou o fecho não foi encontrado (o recorte pode estar cortado). Nunca vai para
-    a base sozinho: confira o recorte e grave à mão, se for o caso;
+  - achado, a conferir: o fecho não foi encontrado (o recorte pode estar cortado). Nunca vai para a
+    base sozinho: confira o recorte e grave à mão, se for o caso;
   - gravado na base: com --executar, o achado vai para a base nova e para o registro, com a origem
     "acervo digitalizado do Diário";
   - não achado no acervo: todos os dias dos meses procurados têm OCR, e o título não apareceu (vai
     para a Etapa 3, a ALEPE);
+    o título com um algarismo diferente e a data citada só vai para a nota: pode ser erro do OCR, mas
+    quase sempre é o decreto vizinho, do mesmo dia;
   - meses sem OCR: não apareceu, mas há meses (ou dias) sem OCR: rode o lote histórico deles;
   - já na base nova, já no registro, edital (o acervo só é lido para decreto; vai para a ALEPE).
 
@@ -77,8 +78,10 @@ ERRO = "erro"
 COLUNAS = ("especie", "numero", "ano", "situacao", "publicacao", "caderno", "paginas", "numero_lido",
            "recorte", "outras_publicacoes", "meses_sem_ocr", "nota")
 
-MAXIMO_DE_LINHAS = 600  # do título ao fim; mais que isso, algo deu errado na ordem de leitura
-LINHAS_DEPOIS_DO_FECHO = 10  # local, data e assinaturas
+# Do título ao fim. O decreto que traz um regulamento no corpo passa de várias páginas (o do PRODEPE,
+# 21.959/1999: 4 páginas, mais de 600 linhas): o limite é só para a ordem de leitura que deu errado.
+MAXIMO_DE_PAGINAS = 30
+LINHAS_DEPOIS_DO_FECHO = 15  # local, data e assinaturas (o governador e os secretários)
 MARGEM = 4.0  # pontos em volta de cada recorte
 QUALIDADE_DO_JPEG = 90
 
@@ -88,6 +91,24 @@ _MESES = {
 }
 _DATA_DO_TITULO = re.compile(r"\bDE\s+(\d{1,2})\s*[º°O]?\s*DE\s+([A-ZÇ]{4,9})\s+DE\s+(\d{4})", re.IGNORECASE)
 _TROCAS = str.maketrans("OoQDCIl|SB$", "00000111585")
+# A moldura da página (acervo real, 28/12/1999), que não é de ato nenhum: no alto, o cabeçalho
+# ("2  Diário Oficial do Estado de Pernambuco - Poder Executivo  Recife, 28 de dezembro de 1999");
+# embaixo, o carimbo que a CEPE pôs em 2005 ("Página do Diário Oficial emitida pela Companhia
+# Editora...", "A CEPE atesta a autenticidade...", "NÚMERO DO PROTOCOLO..."). Os dois ocupam a
+# largura da página: num recorte, levariam as colunas dos outros atos junto.
+_CABECALHO = re.compile(r"Di[áa]rio\s*Oficial|Recife,?\s*\d{1,2}\s*de\s|^\W*\d{1,4}\W*$", re.IGNORECASE)
+_RODAPE = re.compile(
+    r"atesta|autentic|protocolo|certificad|emitida\s*pela|Companhia\s*Editora|CNPJ|10\.?921\.?252|"
+    r"documento\S*\s*data|/20[01]\d\b|^\W*P[áa]gina\b", re.IGNORECASE)
+SOBREPOSICAO_DA_COLUNA = 0.3  # da largura do pedaço mais estreito
+ALTURA_MINIMA = 4.0  # pontos: abaixo disso, a "linha" é sujeira da digitalização (acervo real: um "5" de 1x3)
+_ANO = re.compile(r"\b(?:19|20)\d\d\b")
+FAIXA_DO_CABECALHO = 0.06  # da altura da página
+FAIXA_DO_RODAPE = 0.88
+# O expediente do jornal (o quadro com o governador, os secretários e a CEPE, no pé da página 2).
+_EXPEDIENTE = re.compile(r"Composto\s*e\s*Impresso|Companhia\s*Editora|DIRETOR|Assinaturas|EXPEDIENTE|"
+                         r"SECRET[ÁA]RIOS?\s*DE\s*ESTADO|SECRET[ÁA]RIA\s*DE\s*IMPRENSA|DIAGRAMA[ÇC][ÃA]O",
+                         re.IGNORECASE)
 
 
 class ErroDeUso(Exception):
@@ -254,8 +275,12 @@ def _difere_em_um(a: str, b: str) -> bool:
 
 
 def achar(pedido: Pedido, titulos: Iterable[Titulo]) -> tuple[list[Titulo], list[Titulo]]:
-    """(exatos, aproximados): os títulos com o número do pedido, e os com um algarismo diferente
-    cuja data do ato é uma das citadas. Do mais antigo ao mais novo."""
+    """(exatos, próximos): os títulos com o número do pedido, e os com um algarismo diferente cuja
+    data do ato é uma das citadas. Do mais antigo ao mais novo.
+
+    O próximo nunca vira recorte (teste com o acervo real, 29/12/2026): os decretos do mesmo dia têm
+    números seguidos (21.958 e 21.959, de 27/12/1999), e o próximo é, quase sempre, outro decreto, não
+    um erro do OCR. Só vai para a nota, para quem confere."""
     exatos, aproximados = [], []
     for titulo in titulos:
         if titulo.numero == pedido.numero:
@@ -291,6 +316,7 @@ def linhas_do_pdf(documento) -> list[LinhaDoPdf]:
     esquerda da anterior ou não está na mesma altura dela (abaixo, ou no alto da coluna seguinte)."""
     linhas: list[LinhaDoPdf] = []
     for indice, pagina in enumerate(documento):
+        da_pagina: list[LinhaDoPdf] = []
         atual: LinhaDoPdf | None = None
         for x0, y0, x1, y1, texto, *_ in pagina.get_text("words", sort=False):
             if atual is not None:
@@ -298,11 +324,25 @@ def linhas_do_pdf(documento) -> list[LinhaDoPdf]:
                 sobreposicao = min(y1, ay1) - max(y0, ay0)
             if atual is None or x0 < ax0 or sobreposicao < 0.5 * min(y1 - y0, ay1 - ay0):
                 atual = LinhaDoPdf(indice, x0, y0, x1, y1)
-                linhas.append(atual)
+                da_pagina.append(atual)
             atual.palavras.append((x0, y0, x1, y1, texto))
             atual.x0, atual.y0 = min(atual.x0, x0), min(atual.y0, y0)
             atual.x1, atual.y1 = max(atual.x1, x1), max(atual.y1, y1)
+        altura = pagina.rect.height
+        linhas.extend(linha for linha in da_pagina if not _moldura(linha, altura) and not _sujeira(linha))
     return linhas
+
+
+def _sujeira(linha: LinhaDoPdf) -> bool:
+    """Sem letra nem algarismo ("=", ";", "- :"), ou baixa demais para ser texto."""
+    return linha.y1 - linha.y0 < ALTURA_MINIMA or not any(c.isalnum() for c in linha.texto)
+
+
+def _moldura(linha: LinhaDoPdf, altura: float) -> bool:
+    """O cabeçalho no alto da página ou o carimbo da CEPE no pé."""
+    if linha.y0 < FAIXA_DO_CABECALHO * altura and _CABECALHO.search(linha.texto):
+        return True
+    return linha.y1 > FAIXA_DO_RODAPE * altura and bool(_RODAPE.search(linha.texto))
 
 
 def _texto_corrido(texto: str) -> bool:
@@ -315,21 +355,85 @@ def _carimbo(texto: str) -> bool:
     return bool(acervo_ocr._CARIMBO.search(texto)) or acervo_ocr.CNPJ_DA_CEPE in re.sub(r"\D", "", texto)
 
 
+def _assinatura(linha: LinhaDoPdf, fecho: LinhaDoPdf, anterior: LinhaDoPdf, data_completa: bool) -> bool:
+    """Linha depois do fecho que ainda é do ato: o resto da data do fecho, se ela quebrou de linha
+    (até o ano), e então os nomes e os cargos, sem algarismo; tudo na coluna do fecho, logo abaixo
+    (acervo real, Decreto 21.961/1999: sem isto, entrava o título "ATOS DO DIA 27 DE DEZEMBRO DE
+    1999." e a coluna ao lado)."""
+    altura = max(1.0, anterior.y1 - anterior.y0)
+    return (
+        linha.pagina == fecho.pagina
+        and linha.x0 < fecho.x1 and linha.x1 > fecho.x0
+        and linha.y0 >= anterior.y0 and linha.y0 - anterior.y1 < 5 * altura
+        and (not data_completa or not re.search(r"\d", linha.texto))
+        and not _texto_corrido(linha.texto)
+    )
+
+
 def extensao_do_ato(linhas: list[LinhaDoPdf], inicio: int) -> tuple[list[LinhaDoPdf], bool]:
     """As linhas do decreto que começa em `inicio` e se o fecho foi encontrado."""
-    fim, fecho, depois = inicio + 1, False, 0
-    for j in range(inicio + 1, min(len(linhas), inicio + MAXIMO_DE_LINHAS)):
+    fim, fecho, depois, data_completa = inicio + 1, None, 0, False
+    for j in range(inicio + 1, len(linhas)):
+        if linhas[j].pagina - linhas[inicio].pagina >= MAXIMO_DE_PAGINAS:
+            break
         texto = linhas[j].texto
         if acervo_ocr.titulo_de_decreto(texto) is not None:
             break
-        if fecho:
-            if depois >= LINHAS_DEPOIS_DO_FECHO or _texto_corrido(texto):
+        if fecho is not None:
+            if depois >= LINHAS_DEPOIS_DO_FECHO or not _assinatura(linhas[j], fecho, linhas[fim - 1], data_completa):
                 break
             depois += 1
+            data_completa = data_completa or bool(_ANO.search(texto))
         elif acervo_ocr._FECHO.search(texto):
-            fecho = True
+            fecho = linhas[j]
+            data_completa = bool(_ANO.search(texto))
         fim = j + 1
-    return [linha for linha in linhas[inicio:fim] if not _carimbo(linha.texto)], fecho
+    return [linha for linha in linhas[inicio:fim] if not _carimbo(linha.texto)], fecho is not None
+
+
+Grupo = tuple[int, tuple[float, float, float, float], list[LinhaDoPdf]]
+
+
+def juntar_colunas(grupos: list[Grupo]) -> list[Grupo]:
+    """Junta os pedaços seguidos da mesma coluna. A ordem de leitura do OCR parte uma coluna em
+    vários pedaços (acervo real, Decreto 21.961/1999: o "RECURSOS DO TESOURO EM R$ 1,00" alinhado à
+    direita, a tabela e a coluna dos valores): o pedaço que fica na faixa horizontal do anterior e
+    encosta nele (ou o sobrepõe) na vertical é a mesma coluna."""
+    juntos: list[tuple[int, list[float], list[LinhaDoPdf]]] = []
+    for pagina, caixa, membros in grupos:
+        if juntos:
+            p, c, m = juntos[-1]
+            altura = max(1.0, m[-1].y1 - m[-1].y0)
+            sobreposicao = min(caixa[2], c[2]) - max(caixa[0], c[0])
+            mais_estreito = min(caixa[2] - caixa[0], c[2] - c[0])
+            # Colunas vizinhas se tocam na margem (acervo real: 5 pontos); a mesma coluna se sobrepõe.
+            if p == pagina and sobreposicao > SOBREPOSICAO_DA_COLUNA * mais_estreito \
+                    and caixa[1] - c[3] < 2 * altura and caixa[3] > c[1]:
+                c[0], c[1], c[2], c[3] = min(c[0], caixa[0]), min(c[1], caixa[1]), max(c[2], caixa[2]), max(c[3], caixa[3])
+                m.extend(membros)
+                continue
+        juntos.append((pagina, list(caixa), list(membros)))
+    return [(pagina, tuple(caixa), membros) for pagina, caixa, membros in juntos]
+
+
+def na_sequencia(grupos: list[Grupo]) -> tuple[list[Grupo], list[LinhaDoPdf]]:
+    """(os recortes do ato, as linhas deixadas de fora). Na mesma página, a coluna seguinte de um
+    ato começa acima de onde a anterior terminou (no alto da página ou debaixo do ato de cima). O
+    que começa abaixo dela, numa página com o expediente do jornal (o quadro do governador, dos
+    secretários e da CEPE, no pé da página 2: acervo real, Decreto 21.959/1999), é o expediente, e
+    fica de fora. Sem o expediente, fica no recorte: pode ser uma tabela do próprio ato."""
+    ultima_na_pagina: dict[int, LinhaDoPdf] = {}  # a última linha da sequência, por página
+    abaixo: dict[int, list[int]] = {}  # por página, os grupos que começam abaixo dela
+    for i, (pagina, caixa, membros) in enumerate(grupos):
+        ultima = ultima_na_pagina.get(pagina)
+        if ultima is not None and caixa[1] >= ultima.y1 - (ultima.y1 - ultima.y0):
+            abaixo.setdefault(pagina, []).append(i)
+        else:
+            ultima_na_pagina[pagina] = membros[-1]
+    tirar = {i for indices in abaixo.values()
+             if any(_EXPEDIENTE.search(linha.texto) for k in indices for linha in grupos[k][2])
+             for i in indices}
+    return [g for i, g in enumerate(grupos) if i not in tirar], [l for i in sorted(tirar) for l in grupos[i][2]]
 
 
 def segmentos(linhas: list[LinhaDoPdf]) -> list[tuple[int, tuple[float, float, float, float], list[LinhaDoPdf]]]:
@@ -350,9 +454,18 @@ def segmentos(linhas: list[LinhaDoPdf]) -> list[tuple[int, tuple[float, float, f
     return [(pagina, tuple(caixa), membros) for pagina, caixa, membros in grupos]
 
 
-def gravar_recorte(dia: Path, titulo: Titulo, destino: Path) -> tuple[str, list[int], bool]:
-    """Grava em `destino` o PDF do decreto do `titulo` (recortes da imagem e o texto do OCR
-    invisível). Devolve o texto, as páginas do dia (base 1) e se o fecho foi encontrado."""
+@dataclass(frozen=True)
+class Recorte:
+    texto: str
+    paginas: list[int]  # do dia, base 1
+    fecho: bool  # se o fecho foi encontrado
+    fora: list[str]  # as linhas deixadas de fora (o expediente do jornal)
+
+
+
+def gravar_recorte(dia: Path, titulo: Titulo, destino: Path) -> Recorte:
+    """Grava em `destino` o PDF do decreto do `titulo`: os recortes da imagem, com o texto do OCR
+    invisível por cima."""
     import pymupdf
 
     with acervo_ocr.TRAVA_DO_PYMUPDF, pymupdf.open(dia) as documento:
@@ -363,9 +476,10 @@ def gravar_recorte(dia: Path, titulo: Titulo, destino: Path) -> tuple[str, list[
         if inicio is None:
             raise ErroDeUso(f"o título {titulo.lido} não foi achado nas palavras do PDF de {dia.name}")
         do_ato, fecho = extensao_do_ato(linhas, inicio)
+        grupos, fora = na_sequencia(juntar_colunas(segmentos(do_ato)))
         fonte = pymupdf.Font("helv")
         with pymupdf.open() as saida_pdf:
-            for indice, caixa, membros in segmentos(do_ato):
+            for indice, caixa, membros in grupos:
                 origem = documento[indice]
                 recorte = (pymupdf.Rect(caixa) + (-MARGEM, -MARGEM, MARGEM, MARGEM)) & origem.rect
                 imagem = origem.get_pixmap(clip=recorte, dpi=acervo_ocr.DPI_DO_ACERVO)
@@ -391,8 +505,9 @@ def gravar_recorte(dia: Path, titulo: Titulo, destino: Path) -> tuple[str, list[
             parcial = destino.with_name(destino.name + ".part")
             saida_pdf.save(parcial, garbage=3, deflate=True)
         os.replace(parcial, destino)
-    paginas = sorted({linha.pagina + 1 for linha in do_ato})
-    return "\n".join(linha.texto for linha in do_ato), paginas, fecho
+    dentro = [linha for _, _, membros in grupos for linha in membros]
+    return Recorte("\n".join(linha.texto for linha in dentro), sorted({linha.pagina + 1 for linha in dentro}), fecho,
+                   [linha.texto for linha in fora])
 
 
 # ----------------------------------------------------------------------------
@@ -454,20 +569,25 @@ def buscar(pedido: Pedido, indice: Indice, nomes_na_base: set[str], registro: Re
         titulos.extend(do_mes)
         if pendentes:
             sem_ocr.append(f"{mes} ({len(pendentes)} dia(s))" if pendentes[0][0].isdigit() else f"{mes} {pendentes[0]}")
-    exatos, aproximados = achar(pedido, titulos)
-    candidatos = exatos or aproximados
-    if not candidatos:
-        return Resultado(pedido, MESES_SEM_OCR if sem_ocr else NAO_ACHADO, meses_sem_ocr=sem_ocr)
-    titulo = candidatos[0]
-    destino = pasta_dos_recortes / DECRETO.nome_arquivo(pedido.numero)
-    texto, paginas, fecho = gravar_recorte(titulo.dia, titulo, destino)
-    notas = []
+    exatos, proximos = achar(pedido, titulos)
     if not exatos:
-        notas.append(f"o OCR leu o número {titulo.lido} no título, com a data citada ({titulo.data_do_ato:%d/%m/%Y})")
-    if not fecho:
+        nota = ""
+        if proximos:
+            nota = "com um algarismo diferente, na data citada (outro decreto ou erro do OCR: confira na imagem): " + \
+                ", ".join(f"{t.lido} ({t.data:%d/%m/%Y} p. {t.pagina})" for t in proximos)
+        return Resultado(pedido, MESES_SEM_OCR if sem_ocr else NAO_ACHADO, meses_sem_ocr=sem_ocr, nota=nota)
+    titulo = exatos[0]
+    destino = pasta_dos_recortes / DECRETO.nome_arquivo(pedido.numero)
+    recorte = gravar_recorte(titulo.dia, titulo, destino)
+    notas = []
+    if not recorte.fecho:
         notas.append("o fecho (Palácio do Campo das Princesas) não foi encontrado: o recorte pode estar cortado")
-    return Resultado(pedido, ACHADO if exatos and fecho else A_CONFERIR, titulo, paginas, destino, texto,
-                     candidatos[1:], sem_ocr, "; ".join(notas))
+    if recorte.fora:
+        notas.append(f"o expediente do jornal ficou de fora ({len(recorte.fora)} linha(s), a partir de "
+                     f"\"{recorte.fora[0][:40]}\")")
+    situacao = ACHADO if recorte.fecho else A_CONFERIR
+    return Resultado(pedido, situacao, titulo, recorte.paginas, destino, recorte.texto, exatos[1:], sem_ocr,
+                     "; ".join(notas))
 
 
 def _conferir_recorte(pdf: Path, descricao: str) -> None:
