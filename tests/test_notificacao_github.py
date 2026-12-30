@@ -445,3 +445,12 @@ def test_acervo_fora_do_ar_sem_marca_de_falha_ate_passar_um_dia(github, monkeypa
     fim = github.comentarios[-1]
     assert fim.startswith(ng.MARCA_DE_FALHA + " **Acervo fora do ar desde 17/12 19:34**: confira o site")
     assert github.titulos[-1].startswith("Download automático do histórico — ❌ ACERVO FORA DO AR DESDE 17/12 19:34")
+
+
+def test_aviso_do_fim_dos_meses_sem_ocr(github, cfg):  # noqa: F811
+    n = ng.Notificador(replace(cfg, github=GITHUB))
+    assert n.meses_sem_ocr_acabaram("2004-01 a 2026-11", ["2010-03"])
+    (comentario,) = github.comentarios
+    assert comentario.startswith("🏁 **Acabaram os meses sem OCR**") and "2004-01 a 2026-11" in comentario
+    assert "2010-03" in comentario and ng.MARCA_DE_FALHA not in comentario
+    assert "fila parada" in github.titulos[-1]
