@@ -311,6 +311,22 @@ class Notificador:
         self._titulo(f"⏳ em andamento desde {self.inicio:%d/%m %H:%M}")
         self._comentar(f"⏳ **Começou** {self.assunto.nome} — {self.inicio:%d/%m/%Y %H:%M}\n\n{detalhes}")
 
+    def meses_sem_ocr_acabaram(self, faixa: str, para_baixar_a_mao: list[str]) -> bool:
+        """O fim dos meses sem OCR (`faixa`: "2004-01 a 2026-11"): a fila do download automático
+        parou. Comenta (uma vez: quem chama anota) e muda o título. Devolve se avisou."""
+        agora = _agora()
+        linhas = [f"🏁 **Acabaram os meses sem OCR** — {agora:%d/%m/%Y %H:%M}", "",
+                  f"Os meses de {faixa} (S3 e site atual) estão baixados, e a fila do download automático "
+                  "parou: o acervo digitalizado (1999 a 2003) não é baixado mês a mês.", "",
+                  "Próximos passos: processar esses meses na base nova (`--so-processar`), listar os atos "
+                  "antigos citados (`python -m ferramentas.citacoes_antigas`) e baixar do acervo só os dias deles.",
+                  "", "As rodadas continuam fazendo o OCR dos meses do acervo que já vieram (sem rede)."]
+        if para_baixar_a_mao:
+            linhas += ["", f"Saíram da fila e faltam baixar à mão: {', '.join(para_baixar_a_mao)}."]
+        self._comentar("\n".join(linhas))
+        self.nada_a_fazer("🏁 meses sem OCR baixados; fila parada")
+        return self.ativo and not self.falhou_ao_notificar
+
     def nada_a_fazer(self, estado: str) -> None:
         """Só o título ("✅ nada a baixar", "⏸ desligada"), com a hora: a execução rodou e não tinha o que fazer."""
         self._titulo(f"{estado} (conferido em {_agora():%d/%m %H:%M})")

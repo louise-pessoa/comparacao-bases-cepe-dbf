@@ -297,12 +297,13 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 - **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
   dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os pendentes de
-  download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica, **primeiro os de 2004 em
-  diante** (S3 e site atual, sem OCR) e só depois de todos eles o acervo digitalizado (1999 a 2003, com o OCR, que é
-  demorado e roda depois do download dos meses). Decisão de 30/12/2026: a base nova começa por 2004 em diante (é dela
-  que sai a lista dos atos antigos citados), e o acervo andava devagar e fora do ar. Enquanto falta algum mês de 2004
-  em diante, nem os pendentes do acervo entram na rodada; o OCR dos meses do acervo que já vieram continua (só lê a
-  pasta, sem rede). Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
+  download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica, **só os de 2004 em
+  diante** (S3 e site atual, sem OCR). Decisões de 30/12/2026: a base nova começa por 2004 em diante, e é dela que
+  sai a lista dos atos antigos citados; do acervo digitalizado (1999 a 2003), só os dias desses atos vão ser
+  baixados, de uma vez, depois. Por isso, **acabados os meses sem OCR, a fila para**: avisa uma vez na issue
+  (`🏁 Acabaram os meses sem OCR`) e, nas rodadas seguintes, só atualiza o título. O OCR dos meses do acervo que já
+  vieram continua nas rodadas (só lê a pasta, sem rede). Uma fila só com meses do acervo, pedida à mão
+  (`--automatico --ate 2003-12`), ainda baixa o acervo mês a mês, como antes. Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
   pendentes por rodada), sem baixar de novo, **antes** do OCR dos meses novos (decisão de 19/12/2026: assim os meses
   ficam prontos em ordem, e o OCR atrasado não fica só com o tempo que sobra). `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
   meses novos por rodada (do acervo, no máximo 3 mesmo assim).

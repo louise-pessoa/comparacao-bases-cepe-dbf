@@ -143,20 +143,25 @@ def test_pendente_do_acervo_espera_os_meses_sem_ocr(cfg, monkeypatch):  # noqa: 
     assert a.chamadas == [] and [c.split()[1] for c in r.chamadas] == ["2004-01", "2004-02"]
 
 
-def test_acabados_os_meses_sem_ocr_a_fila_volta_ao_acervo(cfg, monkeypatch, capsys):  # noqa: F811
+def test_acabados_os_meses_sem_ocr_a_fila_para_e_avisa_uma_vez(cfg, monkeypatch, capsys):  # noqa: F811
+    """Decisão de 30/12/2026: do acervo, só os dias dos atos citados, depois; a fila não volta a ele."""
     r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    avisos, titulos = [], []
+    monkeypatch.setattr(lh.notificacao_github.Notificador, "meses_sem_ocr_acabaram",
+                        lambda self, faixa, a_mao: avisos.append(faixa) or True)
+    monkeypatch.setattr(lh.notificacao_github.Notificador, "nada_a_fazer", lambda self, estado: titulos.append(estado))
     _anotar({f"{m:%Y-%m}": {"situacao": "baixado"} for m in lh.meses(date(2004, 1, 1), date(2026, 11, 1))})
-    assert lh.main(["--automatico"]) == 0
-    assert r.chamadas == []
-    assert a.chamadas == [f"acervo 1999-0{n} em dados/historico/1999/1999-0{n}" for n in (1, 2, 3)]
-    assert r.chamadas == []  # nada de separação, lote ou limpeza
-    estado = {nome: e for nome, e in _estado().items() if nome < "2004"}
-    assert list(estado) == ["1999-01", "1999-02", "1999-03"]
-    assert all(e["situacao"] == "baixado" and e["fonte"] == "acervo" for e in estado.values())
+    for _ in range(2):
+        assert lh.main(["--automatico"]) == 0
+    assert r.chamadas == [] and a.chamadas == []
+    assert avisos == ["2004-01 a 2026-11"]  # só na primeira rodada
+    assert titulos == ["🏁 meses sem OCR baixados; fila parada"]  # a segunda só muda o título
     saida = capsys.readouterr().out
-    assert "Histórico: 278 de 335 mês(es) baixados" in saida  # 1999-01 a 2026-11
-    assert "Próximos da fila: 1999-04, 1999-05, 1999-06" in saida
+    assert "acabaram os meses sem OCR" in saida and "Próximos da fila" not in saida
+    # À mão, uma fila só do acervo ainda o baixa.
+    assert lh.main(["--automatico", "--ate", "2003-12", "--meses", "1"]) == 0
+    assert a.chamadas == ["acervo 1999-01 em dados/historico/1999/1999-01"]
 
 
 def test_ocr_pendente_e_refeito_na_rodada_seguinte_sem_baixar_de_novo(cfg, monkeypatch, capsys):  # noqa: F811

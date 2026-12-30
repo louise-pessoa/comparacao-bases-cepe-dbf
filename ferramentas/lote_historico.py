@@ -59,9 +59,10 @@ Uso (da raiz do repositório, com o .env apontando para a base certa):
 Download automático (decisão de 11/12/2026): o agendador do Windows roda o --automatico de manhã e
 à noite; cada rodada baixa os 6 meses mais antigos que ainda faltam (do acervo, antes de 2004, no
 máximo 3: o OCR é demorado), de 1999-01 até o mês anterior
-ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), primeiro os de 2004 em
-diante, que não têm OCR (decisão de 30/12/2026), e só depois os do acervo, com pausas entre os
-pedidos e entre os meses (ver download_automatico.py), e anota o resultado em
+ao atual (com a rotina diária ligada, até o mês antes do primeiro dela), só os de 2004 em diante,
+que não têm OCR (decisões de 30/12/2026: acabados eles, a fila para; do acervo, só os dias dos
+atos citados, depois), com pausas entre os pedidos e entre os meses (ver download_automatico.py),
+e anota o resultado em
 dados/historico/download_automatico.json. Mês com falha no download (no automático ou num lote
 manual) fica pendente de download: a rodada seguinte baixa primeiro os pendentes e depois os
 meses novos de sempre (o pendente não ocupa a vaga de um mês novo). Depois de 3 falhas na rodada
@@ -1116,7 +1117,7 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             notificador.nada_a_fazer("⏳ outra rodada ainda em andamento")
             return 0
         estado = fila.ler_estado(PASTA_HISTORICO)
-        # Só os meses sem OCR (2004 em diante) enquanto falta algum deles; depois, os do acervo.
+        # Só os meses sem OCR (2004 em diante); acabados eles, a fila para (fila.da_rodada).
         # Primeiro os que falharam antes (fora da conta), depois até `quantidade` meses novos
         # (do acervo, no máximo fila.MESES_COM_OCR_POR_RODADA).
         candidatos = fila.da_rodada(estado, nomes)
@@ -1129,12 +1130,16 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
                 saida.aviso(log, "Havia uma trava de mais de %s (%s), de uma rodada que não terminou; foi "
                             "desfeita.", fila.TRAVA_VENCIDA, trava.dona)
             log.info("Fila de %s a %s; nesta rodada: %s. Só download: o processamento é manual.",
-                     nomes[0], nomes[-1], descrever_rodada(pendentes, novos) or "nada (a fila acabou)")
+                     nomes[0], nomes[-1], descrever_rodada(pendentes, novos) or (
+                         "nada (acabaram os meses sem OCR: o acervo espera o download dos dias citados)"
+                         if fila.acabaram_os_meses_sem_ocr(estado, nomes) else "nada (a fila acabou)"))
             antes = fila.progresso(estado, nomes)
             if todos:
                 notificador.comecou(f"Meses desta rodada: {descrever_rodada(pendentes, novos)}\nHistórico: "
                                     f"{len(antes.baixados)} de {antes.total} mês(es) baixados; faltam {len(antes.faltam)}.",
                                     rodada_anterior_morta=trava.dona if trava.vencida else "")
+            elif fila.acabaram_os_meses_sem_ocr(estado, nomes):
+                _avisar_fim_dos_meses_sem_ocr(notificador, estado, nomes)
             else:
                 notificador.nada_a_fazer("✅ nada a baixar")
             _baixar_cada_mes(cfg, todos, prazo, com_ocr=False, devagar=True)  # o OCR vem depois, o atrasado primeiro
@@ -1161,7 +1166,7 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             for mes in anteriores:
                 log.log(_nivel_do_download(mes), "OCR pendente de rodada anterior: %s", resumo_do_download(mes))
             depois = fila.progresso(estado, nomes)
-            _resumo_da_fila(depois, todos + anteriores)
+            _resumo_da_fila(depois, todos + anteriores, fila.da_rodada(estado, nomes))
             if adiados:
                 log.warning("Não começaram (limite de tempo da rodada): %s; ficam para a próxima rodada.",
                             ", ".join(m.nome for m in adiados))
@@ -1216,15 +1221,30 @@ def descrever_rodada(pendentes: list[str], novos: list[str]) -> str:
     return f"{texto}; depois {', '.join(novos)}" if novos else texto
 
 
-def _resumo_da_fila(p: fila.Progresso, todos: list[Mes]) -> None:
+def _avisar_fim_dos_meses_sem_ocr(notificador: notificacao_github.Notificador, estado: dict, nomes: list[str]) -> None:
+    """Uma vez (anotado em fila.NOME_FIM_SEM_OCR, só depois de avisar): comentário na issue. Nas
+    rodadas seguintes, só o título, com a hora (o vigia do GitHub vê que o PC está rodando)."""
+    sem_ocr = [nome for nome in nomes if not fila.com_ocr(nome)]
+    log.info("Acabaram os meses sem OCR (%s a %s): a fila parou. Do acervo, só os dias dos atos citados vão "
+             "ser baixados, depois da lista (python -m ferramentas.citacoes_antigas).", sem_ocr[0], sem_ocr[-1])
+    if fila.fim_sem_ocr_avisado(PASTA_HISTORICO):
+        notificador.nada_a_fazer("🏁 meses sem OCR baixados; fila parada")
+        return
+    a_mao = [nome for nome, _ in fila.para_baixar_a_mao(estado) if nome in sem_ocr]
+    if notificador.meses_sem_ocr_acabaram(f"{sem_ocr[0]} a {sem_ocr[-1]}", a_mao):
+        fila.anotar_fim_sem_ocr_avisado(PASTA_HISTORICO)
+
+
+def _resumo_da_fila(p: fila.Progresso, todos: list[Mes], candidatos: list[str]) -> None:
     saida.linha_em_branco(log)
     log.info("Histórico: %d de %d mês(es) baixados; faltam %d.", len(p.baixados), p.total, len(p.faltam))
     log.info("Baixados: %s.", fila.faixas(p.baixados))
     if p.pendentes:
         log.warning("Pendentes de download (vão primeiro na próxima rodada, sem ocupar a vaga dos novos): %s.",
                     ", ".join(p.pendentes))
-    # Como em fila.da_rodada: os sem OCR primeiro, enquanto falta algum.
-    faltam = [nome for nome in p.faltam if not fila.com_ocr(nome)] or p.faltam
+    # Só os que a fila ainda pega (fila.da_rodada): os do acervo esperam os dias citados.
+    da_fila = set(candidatos)
+    faltam = [nome for nome in p.faltam if nome in da_fila]
     proximos_novos = fila.dentro_dos_limites([nome for nome in faltam if nome not in p.pendentes],
                                             fila.MESES_POR_RODADA)
     if proximos_novos:
