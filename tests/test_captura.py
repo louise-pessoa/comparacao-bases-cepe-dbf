@@ -1015,6 +1015,73 @@ def test_dia_com_algum_caderno_encontrado_nao_conta_como_403(tmp_path, caplog):
     assert "BLOQUEIO" not in caplog.text
 
 
+def servidor_com_os_dias(existentes: set[date], bloqueado_a_partir_de: int | None = None):
+    """Abridor que entrega o PDF só dos dias `existentes` (403 nos demais) e, a partir do pedido
+    número `bloqueado_a_partir_de`, responde 403 a tudo (bloqueio de verdade). Guarda as URLs."""
+    conteudo = pdf_valido()
+    pedidos: list[str] = []
+
+    def abrir(url):
+        pedidos.append(url)
+        bloqueado = bloqueado_a_partir_de is not None and len(pedidos) >= bloqueado_a_partir_de
+        if bloqueado or not any(f"({d:%Y%m%d})" in url for d in existentes):
+            raise http_erro(url, 403)
+        return RespostaFalsa(conteudo)
+
+    abrir.pedidos = pedidos
+    return abrir
+
+
+def test_lacuna_longa_do_s3_com_o_servidor_entregando_nao_para_o_download(tmp_path, caplog):
+    """Abril de 2004: o S3 só tem 01/04 e 17/04 (e não tem 20/04 a 07/05). Com o limite de 8 do
+    lote, o download pede 01/04 de novo, ele vem, e o mês vai até o fim sem suspeita de bloqueio."""
+    abrir = servidor_com_os_dias({date(2004, 4, 1), date(2004, 4, 17)})
+    with caplog.at_level(logging.INFO, logger="pipeline"):
+        resultados = baixar_cadernos(
+            date(2004, 4, 1), date(2004, 4, 30), tmp_path / "cadernos", abrir=abrir,
+            esperar=lambda s: None, pausa=0, cadernos=(captura.PODER_EXECUTIVO,), parar_apos_403_seguidos=8,
+        )
+    assert resultados[-1].dia == date(2004, 4, 30)
+    assert [r.dia for r in resultados if r.status is StatusDownload.BAIXADO] == [date(2004, 4, 1), date(2004, 4, 17)]
+    assert captura.suspeita_de_bloqueio(resultados) == ""
+    assert "POSSÍVEL BLOQUEIO" not in caplog.text and "foi cancelado" not in caplog.text
+    assert "mas o servidor ainda entrega o caderno de 2004-04-01" in caplog.text
+    assert "o servidor ainda entrega o caderno de 2004-04-17" in caplog.text
+    provas = [u for u in abrir.pedidos if "(20040401)" in u or "(20040417)" in u]
+    assert len(provas) == 4  # cada dia baixado e pedido de novo uma vez
+
+
+def test_lacuna_no_fim_do_periodo_tambem_e_conferida(tmp_path, caplog):
+    """4 dias com edição seguidos só com 403 no fim do mês (abaixo do limite de 8, sem dia
+    encontrado depois): no fim, o último caderno entregue é pedido de novo, e não há suspeita."""
+    abrir = servidor_com_os_dias({date(2004, 4, d) for d in (1, 2, 3, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24)})
+    with caplog.at_level(logging.INFO, logger="pipeline"):
+        resultados = baixar_cadernos(
+            date(2004, 4, 1), date(2004, 4, 30), tmp_path / "cadernos", abrir=abrir,
+            esperar=lambda s: None, pausa=0, cadernos=(captura.PODER_EXECUTIVO,), parar_apos_403_seguidos=8,
+        )
+    assert captura.dias_com_edicao_so_403(resultados)[0] == []
+    assert captura.suspeita_de_bloqueio(resultados) == ""
+    assert abrir.pedidos[-1].endswith("(20040424).pdf")
+    assert "POSSÍVEL BLOQUEIO" not in caplog.text
+
+
+def test_bloqueio_de_verdade_recusa_ate_o_caderno_ja_entregue(tmp_path, caplog):
+    """Depois de 02 a 04/06 entregues, o servidor passa a recusar tudo: o caderno de 04/06, pedido
+    de novo, também vem 403, e o download para por possível bloqueio."""
+    entregues = {TERCA, TERCA + timedelta(days=1), TERCA + timedelta(days=2)}
+    abrir = servidor_com_os_dias(entregues | {TERCA + timedelta(days=i) for i in range(3, 30)},
+                                 bloqueado_a_partir_de=4)
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        resultados = baixar_cadernos(
+            TERCA, TERCA + timedelta(days=27), tmp_path / "cadernos", abrir=abrir,
+            esperar=lambda s: None, pausa=0, cadernos=(captura.PODER_EXECUTIVO,), parar_apos_403_seguidos=5,
+        )
+    assert "foi cancelado por possível bloqueio do servidor" in caplog.text
+    assert abrir.pedidos[-1].endswith("(20260604).pdf")  # a prova: o último caderno entregue
+    assert captura.suspeita_de_bloqueio(resultados).startswith("5 de 8 dias")
+
+
 def test_capturar_devolve_a_suspeita_de_bloqueio(cfg, monkeypatch):
     from dbf_cepe import cli as modulo_main
     dias = [TERCA + timedelta(days=i) for i in range(5)]

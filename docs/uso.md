@@ -116,6 +116,11 @@ nenhum decreto chega duas vezes.
   frequência). Uma **lacuna** do S3 também não conta: 3 ou mais dias seguidos só com 403 seguidos de um dia com
   caderno, porque o servidor voltou a entregar logo depois. Por exemplo, o S3 não tem 21 a 27/02/2004, a semana do
   Carnaval, e 28/02 está lá. Por isso o `lote_historico` só interrompe o mês na hora com 8 dias seguidos só com 403.
+  E, antes de interromper (e no fim do mês, com 3 ou mais seguidos), pede de novo o caderno mais recente que o servidor
+  entregou: se vier, é lacuna, os dias ficam anotados como tal e o download segue. Só um servidor que recusa até o que
+  já entregou é tratado como bloqueio. O S3 de 2004 tem lacunas longas: de abril, só 01/04 e 17/04, e nada de 20/04 a
+  07/05. O acervo digitalizado (acervo.sdoe.com.br) termina em 2003-12, então esses dias não estão em nenhuma das duas
+  fontes.
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
