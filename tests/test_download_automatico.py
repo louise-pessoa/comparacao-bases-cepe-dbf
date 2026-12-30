@@ -339,6 +339,21 @@ def test_tarefa_do_agendador_acorda_o_pc():
     assert "-WakeToRun" in script and "-ExecutionTimeLimit (New-TimeSpan -Hours 11)" in script
 
 
+def test_tarefa_do_agendador_baixa_12_meses_por_rodada():
+    from pathlib import Path
+
+    script = (Path(__file__).parents[1] / "ferramentas" / "agendar_download_historico.ps1").read_text(encoding="utf-8-sig")
+    assert "[int]$Meses = 12" in script and '"-m ferramentas.lote_historico --automatico --meses $Meses"' in script
+
+
+def test_proximos_da_fila_seguem_os_meses_por_rodada(cfg, monkeypatch, capsys):  # noqa: F811
+    Roteiro(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--meses", "12"]) == 0
+    saida = capsys.readouterr().out
+    assert "Próximos da fila: " + ", ".join(f"2005-{n:02}" for n in range(1, 13)) + "." in saida
+
+
 def test_pendente_vai_primeiro_e_a_rodada_ainda_baixa_os_novos(cfg, monkeypatch, capsys):  # noqa: F811
     r = Roteiro(monkeypatch, sem_conexao_em={"2004-02"})
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)

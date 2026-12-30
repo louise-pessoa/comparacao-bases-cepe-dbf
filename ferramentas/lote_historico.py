@@ -1166,7 +1166,7 @@ def baixar_automatico(cfg: Configuracao, de: date | None, ate: date | None, quan
             for mes in anteriores:
                 log.log(_nivel_do_download(mes), "OCR pendente de rodada anterior: %s", resumo_do_download(mes))
             depois = fila.progresso(estado, nomes)
-            _resumo_da_fila(depois, todos + anteriores, fila.da_rodada(estado, nomes))
+            _resumo_da_fila(depois, todos + anteriores, fila.da_rodada(estado, nomes), quantidade)
             if adiados:
                 log.warning("Não começaram (limite de tempo da rodada): %s; ficam para a próxima rodada.",
                             ", ".join(m.nome for m in adiados))
@@ -1235,7 +1235,8 @@ def _avisar_fim_dos_meses_sem_ocr(notificador: notificacao_github.Notificador, e
         fila.anotar_fim_sem_ocr_avisado(PASTA_HISTORICO)
 
 
-def _resumo_da_fila(p: fila.Progresso, todos: list[Mes], candidatos: list[str]) -> None:
+def _resumo_da_fila(p: fila.Progresso, todos: list[Mes], candidatos: list[str],
+                    quantidade: int = fila.MESES_POR_RODADA) -> None:
     saida.linha_em_branco(log)
     log.info("Histórico: %d de %d mês(es) baixados; faltam %d.", len(p.baixados), p.total, len(p.faltam))
     log.info("Baixados: %s.", fila.faixas(p.baixados))
@@ -1246,7 +1247,7 @@ def _resumo_da_fila(p: fila.Progresso, todos: list[Mes], candidatos: list[str]) 
     da_fila = set(candidatos)
     faltam = [nome for nome in p.faltam if nome in da_fila]
     proximos_novos = fila.dentro_dos_limites([nome for nome in faltam if nome not in p.pendentes],
-                                            fila.MESES_POR_RODADA)
+                                            quantidade)
     if proximos_novos:
         log.info("Próximos da fila: %s.", ", ".join(proximos_novos))
     for nome, motivo in p.desistidos:

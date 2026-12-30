@@ -371,8 +371,13 @@ Código 0 sem falha (também com a fila no fim ou outra rodada em andamento), 1 
 ```powershell
 powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1                # todo dia, 07:30 e 19:30
 powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Manha 06:00 -Noite 18:00
+powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Meses 6      # meses por rodada (padrão 12)
 powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1 -Remover       # desagenda
 ```
+
+- A tarefa roda `--automatico --meses 12` (decisão de 30/12/2026): com a fila só em 2004 em diante, sem OCR, a rodada
+  de 12 meses leva cerca de 1h10 no ritmo das pausas, e os 275 meses acabam em cerca de 12 dias. Do acervo, continua
+  no máximo 3 meses por rodada. Tarefa registrada antes de 30/12/2026 baixa 6: **rode o script de novo**.
 
 - Os horários ficam longe das 22h da rotina diária: as duas juntas dobram as consultas ao site, e volume alto pode dar
   403 (ver "Problemas de rede").
