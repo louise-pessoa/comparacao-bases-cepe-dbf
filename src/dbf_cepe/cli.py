@@ -77,6 +77,8 @@ def capturar(
     fonte: str = captura.FONTE_PADRAO,
     parar_apos_403_seguidos: int | None = None,
     rebaixar_apagados: bool = False,
+    pausa: float = captura.PAUSA_ENTRE_REQUISICOES,
+    variacao_da_pausa: float = 0.0,
 ) -> captura.ResumoCaptura:
     """Etapa 1: baixa os cadernos do período e devolve a contagem por situação,
     com a suspeita de bloqueio do servidor (vazia quando não há)."""
@@ -103,6 +105,7 @@ def capturar(
             inicio, fim, cfg.pasta_cadernos, cadernos=cadernos, simular=simular,
             proxy=endereco_proxy, ssl_estrito=cfg.ssl_estrito,
             parar_apos_403_seguidos=parar_apos_403_seguidos, rebaixar_apagados=rebaixar_apagados,
+            pausa=pausa, variacao_da_pausa=variacao_da_pausa,
         )
         resumo = captura.ResumoCaptura(r.status for r in resultados)
         resumo.suspeita_de_bloqueio = captura.suspeita_de_bloqueio(resultados)

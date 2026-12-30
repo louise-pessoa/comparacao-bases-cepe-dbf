@@ -1051,3 +1051,36 @@ def test_capturar_repassa_o_limite_de_403(cfg, monkeypatch):
     assert recebido["parar_apos_403_seguidos"] == 5
     modulo_main.capturar(cfg, DIA, DIA)
     assert recebido["parar_apos_403_seguidos"] is None
+
+
+# ---- ritmo dos pedidos (decisão de 30/12/2026: a rodada automática não pode parecer um ataque) ----
+
+
+def test_pausa_com_variacao_sorteada_fica_entre_o_minimo_e_o_maximo(tmp_path):
+    pausas: list[float] = []
+    baixar_cadernos(
+        DIA, date(2026, 6, 28), tmp_path / "cadernos",
+        abrir=ServidorFalso({}), esperar=pausas.append, pausa=3.0, variacao_da_pausa=2.0, cadernos=S3,
+    )
+    assert len(pausas) == 5 and all(3.0 <= p <= 5.0 for p in pausas)
+    assert len(set(pausas)) > 1  # sorteada: não é um intervalo fixo
+
+
+def test_http_429_cancela_o_resto_do_periodo_e_conta_como_possivel_bloqueio(tmp_path):
+    erro = urllib.error.HTTPError(URL_EXECUTIVO, 429, "Too Many Requests", {}, None)
+    servidor = ServidorFalso({URL_EXECUTIVO: [erro]})
+    resultados = baixar(tmp_path / "cadernos", servidor, fim=date(2026, 6, 28))
+    assert len(servidor.chamadas) == 1  # nenhum pedido depois do 429, nem repetição
+    assert resultados[0].status is StatusDownload.FALHA and resultados[0].detalhe.startswith("HTTP 429")
+    assert "429" in captura.suspeita_de_bloqueio(resultados)
+
+
+def test_retry_after_do_erro_5xx_e_seguido_ate_o_limite(tmp_path):
+    def com_espera(segundos):
+        return urllib.error.HTTPError(URL_EXECUTIVO, 503, "Service Unavailable", {"Retry-After": segundos}, None)
+
+    for pedida, esperada in (("30", 30.0), ("9999", captura.ESPERA_MAXIMA_PEDIDA)):
+        servidor = ServidorFalso({URL_EXECUTIVO: [com_espera(pedida), RespostaFalsa(pdf_valido())]})
+        esperas: list[float] = []
+        resultados = baixar(tmp_path / f"cadernos{pedida}", servidor, esperar=esperas.append)
+        assert resultados[0].status is StatusDownload.BAIXADO and esperas[0] == esperada

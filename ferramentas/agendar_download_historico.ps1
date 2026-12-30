@@ -1,6 +1,7 @@
 ﻿# Registra (ou remove) no Agendador de Tarefas do Windows o download automático do lote
 # histórico (python -m ferramentas.lote_historico --automatico): todo dia, de manhã e à noite,
-# no usuário atual. Cada execução baixa os próximos meses que faltam (6; do acervo, até 2003, 3); o processamento é manual.
+# no usuário atual. Cada execução baixa os próximos meses que faltam (6; do acervo, até 2003, 3; primeiro os de 2004
+# em diante, sem OCR, e só depois o acervo), com pausas entre os pedidos; o processamento é manual.
 #
 # Uso (PowerShell, da raiz do repositório; não precisa de administrador):
 #   powershell -ExecutionPolicy Bypass -File ferramentas\agendar_download_historico.ps1                # 07:30 e 19:30

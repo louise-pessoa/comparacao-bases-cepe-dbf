@@ -297,9 +297,12 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
 - **A fila** vai de **1999-01** (o primeiro ano do histórico: PRODEPE, Lei 11.675/1999) até o **mês anterior ao
   atual**, que já acabou. Com a rotina diária ligada (`ROTINA_DIARIA_ATIVA=sim`), vai só até o mês antes do primeiro
   dela (o de `dados\rotina_diaria.json`): dali em diante, quem baixa é a rotina. Cada rodada pega os pendentes de
-  download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica: primeiro o acervo
-  digitalizado (1999 a 2003, com o OCR, que é demorado e roda depois do download dos meses), depois o S3 e o site
-  atual. Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
+  download (abaixo) e os meses mais antigos que nunca foram tentados, em ordem cronológica, **primeiro os de 2004 em
+  diante** (S3 e site atual, sem OCR) e só depois de todos eles o acervo digitalizado (1999 a 2003, com o OCR, que é
+  demorado e roda depois do download dos meses). Decisão de 30/12/2026: a base nova começa por 2004 em diante (é dela
+  que sai a lista dos atos antigos citados), e o acervo andava devagar e fora do ar. Enquanto falta algum mês de 2004
+  em diante, nem os pendentes do acervo entram na rodada; o OCR dos meses do acervo que já vieram continua (só lê a
+  pasta, sem rede). Mês do acervo com OCR pendente conta como baixado; a rodada seguinte refaz o OCR dele (até 3 meses
   pendentes por rodada), sem baixar de novo, **antes** do OCR dos meses novos (decisão de 19/12/2026: assim os meses
   ficam prontos em ordem, e o OCR atrasado não fica só com o tempo que sobra). `--de` e `--ate` mudam o começo e o fim da fila; `--meses N`, quantos
   meses novos por rodada (do acervo, no máximo 3 mesmo assim).
@@ -316,6 +319,19 @@ python -m ferramentas.lote_historico --automatico --meses 1     # só o próximo
   de 16 a 18/12/2026); no S3, 6 meses são uns 400 pedidos e menos de 1 GB. Os meses seguem a ordem: com 3 do acervo, a
   rodada não pula para 2004; na virada, os últimos do acervo e o S3 completam os 6 (por exemplo, 2003-11, 2003-12 e
   2004-01 a 2004-04). Os pendentes de download continuam fora da conta, nos dois períodos.
+- **O ritmo dos pedidos** (decisão de 30/12/2026), para a rodada não parecer um ataque ao servidor:
+
+  | | Antes | Agora (só no `--automatico`) |
+  |---|---|---|
+  | Pedidos ao mesmo tempo | 1 | 1 |
+  | Pausa entre dois pedidos (S3 e site atual) | 0,5 s fixos | 3 s mais um acréscimo sorteado de até 2 s |
+  | Pausa entre um mês e o seguinte | nenhuma | 1 minuto |
+  | Erro 5xx com `Retry-After` | espera fixa (2 s, 4 s) | espera o que o site pediu, até 2 minutos |
+  | HTTP 429 (o site pediu para ir mais devagar) | falha do caderno, e o resto seguia | a rodada para na hora, como possível bloqueio, sem gastar tentativa |
+
+  Um mês do S3 leva uns 5 minutos, e a rodada de 6 meses, uns 35. O `User-Agent` diz quem pede
+  (`comparacao-bases-CEPE-DBF (DBF/SEFAZ-PE)`). O lote manual (`--so-baixar`, o lote completo) e o acervo seguem no
+  ritmo de antes (o acervo já pausa 2 s entre páginas).
 - **O que já foi baixado** fica em `dados\historico\download_automatico.json`, um registro por mês (`baixado`, com a
   data, os cadernos e a fonte; ou `falha`, com as tentativas e o motivo). Mês `baixado` não volta para a fila. O
   `--so-baixar` manual (e o lote completo) também anota o mês que baixou sem falha. Mês só conta como baixado se o

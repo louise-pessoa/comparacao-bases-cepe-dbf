@@ -32,6 +32,19 @@ Decisões e limites:
     pedidos e 50 a 100 MB, medidos em 18/12/2026, em poucos minutos, sem OCR). Os meses seguem
     em ordem: com os 3 do acervo, a rodada para nele (não pula para 2004); na virada, os últimos
     do acervo e o S3 completam os 6 (2003-11, 2003-12 e 2004-01 a 2004-04);
+  - os meses sem OCR primeiro (decisão de 30/12/2026): enquanto falta algum mês de 2004 em diante
+    (S3 ou site atual), a rodada só pega esses (os pendentes e os novos), em ordem; os do acervo
+    (1999 a 2003) voltam depois que eles acabarem (`da_rodada`). A base nova começa por 2004 em
+    diante (é dela que sai a lista dos atos antigos citados), e o acervo andava devagar, fora do ar
+    desde 21/12. O OCR dos meses do acervo que já vieram continua nas rodadas: só lê a pasta, sem
+    rede;
+  - ritmo dos pedidos (decisão de 30/12/2026), para a rodada não parecer um ataque ao servidor: um
+    pedido por vez, nunca em paralelo; entre um e outro, PAUSA_ENTRE_PEDIDOS segundos mais um
+    acréscimo sorteado até VARIACAO_DA_PAUSA (antes, 0,5 s fixos: 70 pedidos em pouco mais de
+    meio minuto); entre um mês e o seguinte, PAUSA_ENTRE_MESES. Um mês do S3 leva uns 5 minutos,
+    e uma rodada de 6 meses, uns 35. O Retry-After de um erro 5xx é seguido, e um HTTP 429 (o
+    servidor pediu para ir mais devagar) para a rodada na hora, como possível bloqueio, sem gastar
+    tentativa (captura.baixar_cadernos). O User-Agent diz quem pede (captura.USER_AGENT);
   - depois de LIMITE_DE_TENTATIVAS falhas na rodada automática, o mês sai da fila (para não
     gastar toda rodada num mês que o site não tem) e aparece em todo resumo, até um download
     manual dele dar certo. A rodada em que TODOS os meses falharam não conta tentativa: é rede,
@@ -78,6 +91,9 @@ PRIMEIRO_MES = date(1999, 1, 1)
 MESES_POR_RODADA = 6  # meses novos por rodada (os pendentes vão por fora)
 MESES_COM_OCR_POR_RODADA = 3  # desses, no máximo 3 do acervo digitalizado (com OCR)
 PRIMEIRO_MES_SEM_OCR = PRIMEIRO_DIA_DO_S3  # 2004-01: daí em diante, PDF do S3 ou do site
+PAUSA_ENTRE_PEDIDOS = 3.0  # segundos entre dois pedidos ao S3 ou ao site, na rodada automática...
+VARIACAO_DA_PAUSA = 2.0  # ... mais um acréscimo sorteado entre 0 e isto (3 a 5 s)
+PAUSA_ENTRE_MESES = 60.0  # segundos entre o download de um mês e o do seguinte
 LIMITE_DE_TENTATIVAS = 3
 TRAVA_VENCIDA = timedelta(hours=11, minutes=30)
 DURACAO_DA_RODADA = timedelta(hours=9, minutes=30)
@@ -169,6 +185,18 @@ def dentro_dos_limites(candidatos: list[str], quantidade: int) -> list[str]:
             do_acervo += 1
         escolhidos.append(nome)
     return escolhidos
+
+
+def falta(entrada: dict[str, Any] | None) -> bool:
+    """O mês ainda volta para a fila: nem baixado, nem desistido."""
+    return not (entrada and entrada.get("situacao") == BAIXADO) and not desistido(entrada)
+
+
+def da_rodada(estado: dict[str, dict[str, Any]], nomes: list[str]) -> list[str]:
+    """Os meses de `nomes` de onde sai a rodada: só os sem OCR (2004 em diante) enquanto falta
+    algum deles; depois, todos (sobram os do acervo)."""
+    sem_ocr = [nome for nome in nomes if not com_ocr(nome)]
+    return sem_ocr if any(falta(estado.get(nome)) for nome in sem_ocr) else nomes
 
 
 def novos(estado: dict[str, dict[str, Any]], nomes: list[str], quantidade: int) -> list[str]:

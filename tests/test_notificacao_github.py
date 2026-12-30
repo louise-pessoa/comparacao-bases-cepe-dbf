@@ -140,7 +140,7 @@ def test_erro_inesperado_no_meio_da_rodada_notifica_e_desfaz_a_trava(github, mon
     # 22 e 23/12/2026: duas rodadas saíram por um erro sem tratamento, sem nenhum comentário na issue.
     Roteiro(monkeypatch)
 
-    def quebra(_cfg, mes):
+    def quebra(_cfg, mes, **_):
         raise ValueError("pagina do acervo sem o formulario")
 
     monkeypatch.setattr(lh, "baixar_mes", quebra)
@@ -432,7 +432,7 @@ def test_acervo_fora_do_ar_sem_marca_de_falha_ate_passar_um_dia(github, monkeypa
     erro = lh.acervo_sdoe.SiteForaDoAr("o servidor do acervo deu erro HTTP 503: Service Unavailable (em 4 tentativas)")
 
     AcervoFalso(monkeypatch, erro=erro)
-    assert lh.main(["--automatico"]) == 1
+    assert lh.main(["--automatico", "--ate", "2003-12"]) == 1
     fim = github.comentarios[-1]
     assert fim.startswith("⏸️ **Parou: acervo fora do ar desde 17/12 19:34**; a próxima rodada tenta de novo")
     assert not fim.startswith(ng.MARCA_DE_FALHA)
@@ -441,7 +441,7 @@ def test_acervo_fora_do_ar_sem_marca_de_falha_ate_passar_um_dia(github, monkeypa
 
     agora[0] = datetime(2026, 12, 18, 19, 34)
     AcervoFalso(monkeypatch, erro=erro)
-    assert lh.main(["--automatico"]) == 1
+    assert lh.main(["--automatico", "--ate", "2003-12"]) == 1
     fim = github.comentarios[-1]
     assert fim.startswith(ng.MARCA_DE_FALHA + " **Acervo fora do ar desde 17/12 19:34**: confira o site")
     assert github.titulos[-1].startswith("Download automático do histórico — ❌ ACERVO FORA DO AR DESDE 17/12 19:34")
