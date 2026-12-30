@@ -62,7 +62,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
@@ -389,7 +389,7 @@ def _receber(url: str, destino: Path, abrir: Abridor, max_bytes: int) -> tuple[i
 def _validar_pdf(caminho: Path) -> None:
     """Confere cabeçalho e abertura. NÃO detecta truncamento (ver módulo)."""
     with caminho.open("rb") as arquivo:
-        if arquivo.read(5) != b"%PDF-":
+        if arquivo.read(len(PDF_ASSINATURA)) != PDF_ASSINATURA:
             raise _Falha("o conteúdo não é um PDF", repetir=False)
     problema = ""
     try:
@@ -557,7 +557,10 @@ def baixar_cadernos(
     Com `parar_apos_403_seguidos`, o restante do período também é cancelado
     quando esse número de dias com edição seguidos responde só 403 (possível
     bloqueio: insistir só piora), e na primeira resposta HTTP 429 (o servidor pediu para ir mais
-    devagar).
+    devagar). Antes de cancelar, o caderno mais recente que o servidor entregou no período é
+    pedido de novo (`_servidor_ainda_entrega`): se vier, é lacuna do S3, não bloqueio, e o
+    download segue (decisão de 30/12/2026: o S3 não tem 02 a 16/04/2004, 11 dias com edição,
+    nem 20/04 a 07/05/2004, e entrega 01/04 e 17/04; acervo.sdoe.com.br não tem 2004).
 
     Entre um pedido e o seguinte, espera `pausa` segundos mais um acréscimo sorteado entre 0 e
     `variacao_da_pausa` (a rodada automática usa os dois: pedidos num ritmo de pessoa, não de robô
@@ -587,9 +590,31 @@ def baixar_cadernos(
     sem_conexao_seguidos = 0
     seguidos_403 = 0
     devagar = False
+    prova: ResultadoDownload | None = None  # o caderno mais recente que o servidor entregou
+
+    def e_lacuna() -> bool:
+        """Pede `prova` de novo; se vier, anota os dias só com 403 da sequência como lacuna."""
+        if prova is None or simular:
+            return False
+        esperar(pausa + (random.uniform(0.0, variacao_da_pausa) if variacao_da_pausa > 0 else 0.0))
+        if not _servidor_ainda_entrega(abrir, prova.caderno.url(prova.dia)):  # type: ignore[arg-type]
+            return False
+        nota = f"HTTP 403 (lacuna: o servidor ainda entrega o caderno de {prova.dia:%d/%m/%Y})"
+        for i, r in enumerate(resultados):  # depois de `prova`, nenhum dia teve caderno encontrado
+            if r.dia > prova.dia and r.status is StatusDownload.SEM_EDICAO and r.detalhe == "HTTP 403":
+                resultados[i] = replace(r, detalhe=nota)
+        log.info(
+            "%d dias com edição seguidos (até %s) responderam só 403, mas o servidor ainda entrega o "
+            "caderno de %s: é falta desses dias no servidor (lacuna), não bloqueio. O download segue.",
+            seguidos_403, resultados[-1].dia, prova.dia,
+        )
+        return True
+
     for dia in dias:
         if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO or devagar:
             break
+        if parar_apos_403_seguidos and seguidos_403 >= parar_apos_403_seguidos and e_lacuna():
+            seguidos_403 = 0
         if parar_apos_403_seguidos and seguidos_403 >= parar_apos_403_seguidos:
             log.error(
                 "%d dias com edição seguidos (até %s) responderam só 403: o restante do "
@@ -639,6 +664,8 @@ def baixar_cadernos(
             )
             log.log(nivel, "%s | %s | %s", nome, res.status.value, res.detalhe or caderno.url(dia))
             resultados.append(res)
+            if res.status in _ENCONTRADO:
+                prova = res
         do_dia = resultados[inicio_do_dia:]
         if do_dia and dia.weekday() in DIAS_COM_EDICAO:
             seguidos_403 = seguidos_403 + 1 if _so_403(do_dia) else 0
@@ -650,6 +677,9 @@ def baixar_cadernos(
                     seguidos_403, dia,
                 )
 
+    if (parar_apos_403_seguidos and LIMITE_403_SEGUIDOS <= seguidos_403 < parar_apos_403_seguidos
+            and not devagar and sem_conexao_seguidos < LIMITE_SEM_CONEXAO):
+        e_lacuna()  # a sequência que chega ao fim do período, sem um dia encontrado depois
     if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
         log.error(
             "Sem conexão com %s em %d cadernos seguidos: o restante do período foi "
@@ -665,6 +695,18 @@ def baixar_cadernos(
 
 
 _ENCONTRADO = (StatusDownload.BAIXADO, StatusDownload.JA_BAIXADO)
+PDF_ASSINATURA = b"%PDF-"
+
+
+def _servidor_ainda_entrega(abrir: Abridor, url: str) -> bool:
+    """Se o servidor entrega `url` (um caderno que já entregou): lê só o começo do PDF, sem gravar
+    nada. Qualquer erro (403 inclusive) é não: aí os 403 seguidos podem ser bloqueio."""
+    _validar_url(url)
+    try:
+        with abrir(url) as resposta:
+            return resposta.status == 200 and resposta.read(len(PDF_ASSINATURA)) == PDF_ASSINATURA
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+        return False
 
 
 def _so_403(do_dia: list[ResultadoDownload]) -> bool:
