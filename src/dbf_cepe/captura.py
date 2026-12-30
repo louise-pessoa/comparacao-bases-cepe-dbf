@@ -54,6 +54,7 @@ import http.client
 import json
 import logging
 import os
+import random
 import ssl
 import time
 import urllib.error
@@ -86,7 +87,12 @@ TENTATIVAS_SEM_CONEXAO = 2
 # Cadernos seguidos sem conexão que fazem o lote desistir do resto do período.
 LIMITE_SEM_CONEXAO = 2
 ESPERA_ENTRE_TENTATIVAS = 2.0  # multiplicada pelo número da tentativa
+# O Retry-After de uma resposta 5xx é seguido (em vez da espera acima, se for maior) até este limite.
+ESPERA_MAXIMA_PEDIDA = 120.0
 PAUSA_ENTRE_REQUISICOES = 0.5  # cortesia com o servidor da CEPE
+# HTTP 429 (Too Many Requests): o servidor pediu para ir mais devagar. O resto do período é
+# cancelado na hora e conta como possível bloqueio (a rodada automática para, sem gastar tentativa).
+HTTP_DEVAGAR = 429
 MAX_BYTES = 300 * 1024 * 1024  # limite por caderno (proteção de disco)
 MAX_DIAS = 366  # proteção contra período digitado errado
 # O Diário sai de terça a sábado (weekday 1 a 5); segunda e domingo não têm edição.
@@ -443,8 +449,10 @@ def _baixar_um(
             _remover(parcial)
             if erro.code in (403, 404):
                 return resultado(StatusDownload.SEM_EDICAO, f"HTTP {erro.code}")
+            if erro.code == HTTP_DEVAGAR:
+                return resultado(StatusDownload.FALHA, f"HTTP {HTTP_DEVAGAR}: {erro.reason}")
             if erro.code >= 500 and not ultima:
-                esperar(ESPERA_ENTRE_TENTATIVAS * tentativa)
+                esperar(max(ESPERA_ENTRE_TENTATIVAS * tentativa, _espera_pedida(erro)))
                 continue
             return resultado(StatusDownload.FALHA, f"HTTP {erro.code}: {erro.reason}")
         except _Falha as falha:
@@ -486,6 +494,20 @@ def _baixar_um(
 # ----------------------------------------------------------------------------
 
 
+def _espera_pedida(erro: urllib.error.HTTPError) -> float:
+    """O Retry-After da resposta, em segundos (só a forma em segundos), até ESPERA_MAXIMA_PEDIDA;
+    0 sem ele."""
+    valor = (erro.headers.get("Retry-After") if erro.headers else None) or ""
+    try:
+        return min(max(float(valor.strip()), 0.0), ESPERA_MAXIMA_PEDIDA)
+    except ValueError:
+        return 0.0
+
+
+def pediu_para_ir_devagar(res: ResultadoDownload) -> bool:
+    return res.status is StatusDownload.FALHA and res.detalhe.startswith(f"HTTP {HTTP_DEVAGAR}")
+
+
 def dias_do_periodo(inicio: date, fim: date) -> list[date]:
     """Enumere dias inclusivos, recusando intervalo invertido ou maior que um ano."""
     if inicio > fim:
@@ -515,6 +537,7 @@ def baixar_cadernos(
     tentativas: int = TENTATIVAS,
     max_bytes: int = MAX_BYTES,
     pausa: float = PAUSA_ENTRE_REQUISICOES,
+    variacao_da_pausa: float = 0.0,
     proxy: str | None = None,
     ssl_estrito: bool = True,
     parar_apos_403_seguidos: int | None = None,
@@ -533,7 +556,12 @@ def baixar_cadernos(
     período é cancelado (senão cada caderno custaria minutos de espera).
     Com `parar_apos_403_seguidos`, o restante do período também é cancelado
     quando esse número de dias com edição seguidos responde só 403 (possível
-    bloqueio: insistir só piora).
+    bloqueio: insistir só piora), e na primeira resposta HTTP 429 (o servidor pediu para ir mais
+    devagar).
+
+    Entre um pedido e o seguinte, espera `pausa` segundos mais um acréscimo sorteado entre 0 e
+    `variacao_da_pausa` (a rodada automática usa os dois: pedidos num ritmo de pessoa, não de robô
+    martelando o servidor). Um pedido por vez, nunca em paralelo.
     """
     dias = dias_do_periodo(inicio, fim)
     tentativas = max(1, tentativas)
@@ -558,8 +586,9 @@ def baixar_cadernos(
     houve_requisicao = False
     sem_conexao_seguidos = 0
     seguidos_403 = 0
+    devagar = False
     for dia in dias:
-        if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
+        if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO or devagar:
             break
         if parar_apos_403_seguidos and seguidos_403 >= parar_apos_403_seguidos:
             log.error(
@@ -572,7 +601,7 @@ def baixar_cadernos(
             break
         inicio_do_dia = len(resultados)
         for caderno in cadernos:
-            if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO:
+            if sem_conexao_seguidos >= LIMITE_SEM_CONEXAO or devagar:
                 break
             nome = caderno.nome_arquivo(dia)
             if nome in manifesto and not (rebaixar_apagados and _apagado(manifesto[nome], pasta_cadernos / nome)):
@@ -584,7 +613,7 @@ def baixar_cadernos(
                 )
             else:
                 if houve_requisicao:
-                    esperar(pausa)
+                    esperar(pausa + (random.uniform(0.0, variacao_da_pausa) if variacao_da_pausa > 0 else 0.0))
                 houve_requisicao = True
                 res = _baixar_um(
                     caderno, dia, pasta_cadernos, manifesto, abrir,  # type: ignore[arg-type]
@@ -596,6 +625,13 @@ def baixar_cadernos(
                     sem_conexao_seguidos += 1
                 else:
                     sem_conexao_seguidos = 0
+                if pediu_para_ir_devagar(res):
+                    devagar = True
+                    log.error(
+                        "%s respondeu HTTP %d (pediu para ir mais devagar): o restante do período foi "
+                        "cancelado. Espere algumas horas antes de rodar de novo; o que já foi baixado "
+                        "continua no manifesto.", urlsplit(caderno.url(dia)).hostname, HTTP_DEVAGAR,
+                    )
             nivel = (
                 logging.ERROR if res.status is StatusDownload.FALHA
                 else logging.WARNING if res.status is StatusDownload.SEM_CONEXAO
@@ -660,6 +696,8 @@ def dias_com_edicao_so_403(resultados: list[ResultadoDownload]) -> tuple[list[da
 def suspeita_de_bloqueio(resultados: list[ResultadoDownload]) -> str:
     """Descrição do padrão de 403 que sugere bloqueio do servidor, ou "" se não há
     (3+ dias com edição seguidos só com 403, ou 25%+ desses dias, no mínimo 5)."""
+    if any(pediu_para_ir_devagar(r) for r in resultados):
+        return f"o servidor respondeu HTTP {HTTP_DEVAGAR} (Too Many Requests: pediu para ir mais devagar)"
     so_403, consultados, maior_sequencia = dias_com_edicao_so_403(resultados)
     if not so_403:
         return ""
@@ -676,7 +714,7 @@ def suspeita_de_bloqueio(resultados: list[ResultadoDownload]) -> str:
 
 def _avisar_se_muitos_403(resultados: list[ResultadoDownload]) -> None:
     descricao = suspeita_de_bloqueio(resultados)
-    if not descricao:
+    if not descricao or any(pediu_para_ir_devagar(r) for r in resultados):  # o 429 já foi avisado
         return
     so_403 = dias_com_edicao_so_403(resultados)[0]
     log.warning(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pymupdf
+import pytest
 
 AMOSTRAS = Path(__file__).parent / "amostras"
 
@@ -106,3 +107,23 @@ def criar_pdf_imagem_de(origem: Path, destino: Path, dpi: int = 200) -> Path:
         doc.save(destino)
         doc.close()
     return destino
+
+
+@pytest.fixture(autouse=True)
+def _sem_pausa_entre_os_meses(monkeypatch):
+    """A rodada automática espera fila.PAUSA_ENTRE_MESES entre um mês e outro: nos testes, não."""
+    import lote_historico
+
+    monkeypatch.setattr(lote_historico, "_esperar_entre_meses", lambda segundos: None)
+
+
+@pytest.fixture(autouse=True)
+def _lote_sem_rede(monkeypatch):
+    """Nenhum teste do lote baixa de verdade: quem precisa da captura usa o Roteiro de
+    test_lote_historico, que a troca por uma controlada."""
+    import lote_historico
+
+    def recusar(*args, **kwargs):
+        raise AssertionError("teste do lote tentou baixar de verdade (use o Roteiro de test_lote_historico)")
+
+    monkeypatch.setattr(lote_historico, "capturar", recusar)

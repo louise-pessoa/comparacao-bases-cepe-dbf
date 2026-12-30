@@ -118,7 +118,7 @@ class Roteiro:
         self.rebaixar_apagados: list[bool] = []
         self.permitir_pasta_vazia: list[bool] = []
 
-        def capturar(cfg, inicio, fim, simular, fonte, parar_apos_403_seguidos=None, rebaixar_apagados=False):
+        def capturar(cfg, inicio, fim, simular, fonte, parar_apos_403_seguidos=None, rebaixar_apagados=False, **ritmo):
             assert parar_apos_403_seguidos == lh.PARAR_APOS_403_SEGUIDOS
             self.rebaixar_apagados.append(rebaixar_apagados)
             self.chamadas.append(f"baixar {inicio:%Y-%m} {fonte} em {cfg.pasta_cadernos.as_posix()}")

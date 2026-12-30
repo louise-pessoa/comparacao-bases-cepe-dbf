@@ -15,6 +15,7 @@ import lote_historico as lh
 from test_lote_historico import AcervoFalso, Roteiro, cfg  # noqa: F401 (fixture)
 
 HOJE = date(2026, 12, 11)
+ULTIMO_DO_ACERVO = date(2003, 12, 1)  # a fila só do acervo (sem ela, começa por 2004)
 
 
 @pytest.fixture(autouse=True)
@@ -124,17 +125,37 @@ def test_trava_vencida_e_desfeita(tmp_path):
 # ---- rodada (--automatico) -------------------------------------------------------------------
 
 
-def test_primeira_rodada_comeca_no_primeiro_mes_do_historico(cfg, monkeypatch, capsys):  # noqa: F811
+def test_primeira_rodada_comeca_pelos_meses_sem_ocr(cfg, monkeypatch, capsys):  # noqa: F811
+    """Decisão de 30/12/2026: primeiro 2004 em diante (sem OCR), depois o acervo."""
     r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     assert lh.main(["--automatico"]) == 0
+    assert a.chamadas == []
+    assert [c.split()[1] for c in r.chamadas] == [f"2004-0{n}" for n in range(1, 7)]
+    assert "Próximos da fila: 2004-07, 2004-08, 2004-09, 2004-10, 2004-11, 2004-12" in capsys.readouterr().out
+
+
+def test_pendente_do_acervo_espera_os_meses_sem_ocr(cfg, monkeypatch):  # noqa: F811
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    _anotar({"2001-10": {"situacao": "falha", "tentativas": 1}})
+    assert lh.main(["--automatico", "--meses", "2"]) == 0
+    assert a.chamadas == [] and [c.split()[1] for c in r.chamadas] == ["2004-01", "2004-02"]
+
+
+def test_acabados_os_meses_sem_ocr_a_fila_volta_ao_acervo(cfg, monkeypatch, capsys):  # noqa: F811
+    r, a = Roteiro(monkeypatch), AcervoFalso(monkeypatch)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    _anotar({f"{m:%Y-%m}": {"situacao": "baixado"} for m in lh.meses(date(2004, 1, 1), date(2026, 11, 1))})
+    assert lh.main(["--automatico"]) == 0
+    assert r.chamadas == []
     assert a.chamadas == [f"acervo 1999-0{n} em dados/historico/1999/1999-0{n}" for n in (1, 2, 3)]
     assert r.chamadas == []  # nada de separação, lote ou limpeza
-    estado = _estado()
+    estado = {nome: e for nome, e in _estado().items() if nome < "2004"}
     assert list(estado) == ["1999-01", "1999-02", "1999-03"]
     assert all(e["situacao"] == "baixado" and e["fonte"] == "acervo" for e in estado.values())
     saida = capsys.readouterr().out
-    assert "Histórico: 3 de 335 mês(es) baixados" in saida  # 1999-01 a 2026-11
+    assert "Histórico: 278 de 335 mês(es) baixados" in saida  # 1999-01 a 2026-11
     assert "Próximos da fila: 1999-04, 1999-05, 1999-06" in saida
 
 
@@ -142,7 +163,7 @@ def test_ocr_pendente_e_refeito_na_rodada_seguinte_sem_baixar_de_novo(cfg, monke
     Roteiro(monkeypatch)
     a = AcervoFalso(monkeypatch, erro_no_ocr="página 994: o Tesseract falhou (Tesseract process timeout)")
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
-    assert lh.main(["--automatico", "--meses", "1"]) == 0  # OCR pendente não é falha de download
+    assert lh.main(["--automatico", "--ate", "2003-12", "--meses", "1"]) == 0  # OCR pendente não é falha de download
     assert _estado()["1999-01"]["situacao"] == "baixado"
     saida = capsys.readouterr().out
     assert "baixado; OCR PENDENTE: 1 dia(s) sem OCR" in saida and "refeito na próxima rodada" in saida
@@ -150,7 +171,7 @@ def test_ocr_pendente_e_refeito_na_rodada_seguinte_sem_baixar_de_novo(cfg, monke
     # Na rodada seguinte (o OCR agora dá certo): baixa 1999-02 e refaz o OCR de 1999-01, sem baixá-lo.
     b = AcervoFalso(monkeypatch)
     b.baixados = a.baixados
-    assert lh.main(["--automatico", "--meses", "1"]) == 0
+    assert lh.main(["--automatico", "--ate", "2003-12", "--meses", "1"]) == 0
     assert b.chamadas == ["acervo 1999-02 em dados/historico/1999/1999-02"]
     # O OCR atrasado vem antes do mês novo (decisão de 19/12/2026): os meses ficam prontos em ordem.
     assert b.ocr == ["dados/historico/1999/1999-01", "dados/historico/1999/1999-02"]
@@ -158,7 +179,7 @@ def test_ocr_pendente_e_refeito_na_rodada_seguinte_sem_baixar_de_novo(cfg, monke
 
     # Nada mais pendente: a rodada seguinte não lê 1999-01 de novo.
     b.ocr.clear()
-    assert lh.main(["--automatico", "--meses", "1"]) == 0
+    assert lh.main(["--automatico", "--ate", "2003-12", "--meses", "1"]) == 0
     assert b.ocr == ["dados/historico/1999/1999-03"]
 
 
@@ -274,7 +295,7 @@ def test_a_rodada_passa_o_prazo_ao_ocr_de_todos_os_meses_do_acervo(cfg, monkeypa
                         lambda saida, **k: (prazos.append(k.get("prazo")), ler(saida, **k))[1])
     monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
     antes = datetime.now()
-    assert lh.main(["--automatico", "--meses", "2"]) == 0
+    assert lh.main(["--automatico", "--ate", "2003-12", "--meses", "2"]) == 0
     assert len(a.ocr) == 2 and len(prazos) == 2 and prazos[0] == prazos[1]
     assert antes + fila.DURACAO_DA_RODADA <= prazos[0] <= datetime.now() + fila.DURACAO_DA_RODADA
 
@@ -383,7 +404,7 @@ def test_acervo_fora_do_ar_em_dois_meses_seguidos_para_a_rodada_sem_contar_falha
     _anotar({"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}})
     a = AcervoFalso(monkeypatch, erro=_site_fora_do_ar())
     notificador = _Notificador()
-    assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
+    assert lh.baixar_automatico(cfg, None, ULTIMO_DO_ACERVO, 3, notificador) == 1
     # O pendente e o mês seguinte (para ver se era o site todo); os outros dariam o mesmo.
     assert a.chamadas == ["acervo 1999-04 em dados/historico/1999/1999-04",
                           "acervo 1999-01 em dados/historico/1999/1999-01"]
@@ -410,7 +431,7 @@ def test_erro_do_acervo_so_num_mes_nao_trava_a_fila(cfg, monkeypatch):  # noqa: 
     _anotar({"1999-04": {"situacao": "falha", "tentativas": 1, "erro": "rede"}})
     a = AcervoFalso(monkeypatch, erros_por_mes={"1999-04": _site_fora_do_ar()})
     notificador = _Notificador()
-    assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
+    assert lh.baixar_automatico(cfg, None, ULTIMO_DO_ACERVO, 3, notificador) == 1
     assert [c.split()[1] for c in a.chamadas] == ["1999-04", "1999-01", "1999-02", "1999-03"]
     estado = _estado()
     assert estado["1999-04"]["situacao"] == "falha" and estado["1999-04"]["tentativas"] == 2
@@ -425,7 +446,7 @@ def test_erro_do_acervo_so_num_mes_nao_trava_a_fila(cfg, monkeypatch):  # noqa: 
 def test_possivel_bloqueio_para_a_rodada_na_hora(cfg, monkeypatch, caplog):  # noqa: F811
     a = AcervoFalso(monkeypatch, erro=lh.acervo_sdoe.PossivelBloqueio("o acervo recusou o pedido (HTTP 429)"))
     notificador = _Notificador()
-    assert lh.baixar_automatico(cfg, None, None, 3, notificador) == 1
+    assert lh.baixar_automatico(cfg, None, ULTIMO_DO_ACERVO, 3, notificador) == 1
     assert [c.split()[1] for c in a.chamadas] == ["1999-01"]  # insistir num bloqueio só piora
     assert _estado() == {}
     assert "Download interrompido por possível bloqueio do servidor em 1999-01: os meses seguintes " \
@@ -444,7 +465,7 @@ def test_acervo_fora_do_ar_avisa_so_depois_de_um_dia_e_esquece_quando_volta(cfg,
     def rodada(erro=None) -> _Notificador:
         AcervoFalso(monkeypatch, erro=erro)
         notificador = _Notificador()
-        lh.baixar_automatico(cfg, None, None, 1, notificador)
+        lh.baixar_automatico(cfg, None, ULTIMO_DO_ACERVO, 1, notificador)
         return notificador
 
     def fora_do_ar() -> Exception:
@@ -523,3 +544,25 @@ def test_meses_manual_muda_o_total_e_o_acervo_continua_com_no_maximo_3(quantidad
     assert fila.novos({}, nomes, quantidade) == esperado
     assert fila.novos({}, [f"2000-{n:02}" for n in range(1, 13)], quantidade) == \
         [f"2000-{n:02}" for n in range(1, min(quantidade, 3) + 1)]
+
+
+def test_a_rodada_automatica_pede_devagar_e_espera_entre_os_meses(cfg, monkeypatch):  # noqa: F811
+    r = Roteiro(monkeypatch)
+    ritmos, esperas = [], []
+    original = lh.capturar
+
+    def capturar(*args, **kwargs):
+        ritmos.append((kwargs.get("pausa"), kwargs.get("variacao_da_pausa")))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(lh, "capturar", capturar)
+    monkeypatch.setattr(lh, "_esperar_entre_meses", esperas.append)
+    monkeypatch.setattr(lh, "carregar_configuracao", lambda: cfg)
+    assert lh.main(["--automatico", "--meses", "3"]) == 0
+    assert len(r.chamadas) == 3
+    assert ritmos == [(fila.PAUSA_ENTRE_PEDIDOS, fila.VARIACAO_DA_PAUSA)] * 3
+    assert esperas == [fila.PAUSA_ENTRE_MESES] * 2  # entre os meses, não antes do primeiro
+    # O lote manual segue no ritmo de antes.
+    ritmos.clear()
+    assert lh.main(["--de", "2005-01", "--ate", "2005-01", "--so-baixar"]) == 0
+    assert ritmos == [(None, None)]
