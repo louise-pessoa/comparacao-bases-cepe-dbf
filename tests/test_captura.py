@@ -930,12 +930,34 @@ def baixar_periodo(tmp_path, abrir, inicio, fim):
 
 
 def test_tres_dias_com_edicao_seguidos_so_com_403_avisam_bloqueio(tmp_path, caplog):
-    bloqueados = {TERCA + timedelta(days=i) for i in range(3)}  # terça a quinta
+    bloqueados = {TERCA + timedelta(days=i) for i in range(2, 5)}  # quinta a sábado, o fim do período
     with caplog.at_level(logging.WARNING, logger="pipeline"):
         baixar_periodo(tmp_path, servidor_por_dia(bloqueados), TERCA, TERCA + timedelta(days=4))
-    assert "3 dias com edição seguidos (até 2026-06-04) responderam só 403" in caplog.text
+    assert "3 dias com edição seguidos (até 2026-06-06) responderam só 403" in caplog.text
     assert "POSSÍVEL BLOQUEIO: 3 de 5 dias com edição" in caplog.text
-    assert "02/06/2026, 03/06/2026, 04/06/2026" in caplog.text
+    assert "04/06/2026, 05/06/2026, 06/06/2026" in caplog.text
+
+
+def test_lacuna_do_s3_seguida_de_dia_encontrado_nao_e_bloqueio(tmp_path, caplog):
+    """Fevereiro de 2004: o S3 não tem 21 a 27/02 (Carnaval; 5 dias com edição), e 28/02 está lá.
+    O download passa pela lacuna (com o limite de 8 do lote) e não há suspeita de bloqueio."""
+    carnaval = {f"({date(2004, 2, 21) + timedelta(days=i):%Y%m%d})" for i in range(7)}
+    conteudo = pdf_valido()
+
+    def abrir(url):
+        if any(d in url for d in carnaval):
+            raise http_erro(url, 403)
+        return RespostaFalsa(conteudo)
+
+    with caplog.at_level(logging.WARNING, logger="pipeline"):
+        resultados = baixar_cadernos(
+            date(2004, 2, 1), date(2004, 2, 29), tmp_path / "cadernos", abrir=abrir,
+            esperar=lambda s: None, pausa=0, cadernos=(captura.PODER_EXECUTIVO,), parar_apos_403_seguidos=8,
+        )
+    assert resultados[-1].dia == date(2004, 2, 29)  # não parou na lacuna
+    assert captura.lacunas(resultados) == [date(2004, 2, 21)] + [date(2004, 2, d) for d in range(24, 28)]
+    assert captura.suspeita_de_bloqueio(resultados) == ""
+    assert "POSSÍVEL BLOQUEIO" not in caplog.text
 
 
 def test_feriado_de_dois_dias_com_403_nao_avisa(tmp_path, caplog):

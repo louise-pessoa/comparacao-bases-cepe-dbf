@@ -135,7 +135,10 @@ FONTE_ACERVO = "acervo"
 SIMILARIDADE_MINIMA = 0.95
 # Dias com edição (terça a sábado) seguidos respondendo só 403 que interrompem o download
 # do mês na hora (possível bloqueio do servidor), sem consultar os dias que faltam.
-PARAR_APOS_403_SEGUIDOS = 5
+# 8 (decisão de 30/12/2026; antes, 5): o S3 não tem a semana do Carnaval de 2004 (21 a 27/02, 5
+# dias com edição), e 28/02 está lá. Com 5, o download parava no último dia da lacuna, sem
+# chegar ao dia que a desfaz (captura.lacunas), e a fila ficava presa em 2004-02.
+PARAR_APOS_403_SEGUIDOS = 8
 
 
 class ErroDeUso(Exception):
