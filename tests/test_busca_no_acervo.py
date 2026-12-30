@@ -357,10 +357,16 @@ def _grupo(pagina, x0, y0, x1, y1, texto="Art. 1º texto do decreto"):
 def test_pedacos_da_mesma_coluna_viram_um_recorte_e_colunas_vizinhas_nao():
     """Decreto 21.961/1999: a ordem do OCR parte a coluna (o "RECURSOS DO TESOURO" à direita, a
     tabela, os valores); decreto 21.959/1999: colunas vizinhas se tocam em 5 pontos."""
-    partida = [_grupo(5, 28, 44, 418, 101), _grupo(5, 300, 71, 418, 80), _grupo(5, 52, 99, 331, 144),
+    prosa = (5, (28, 20, 418, 43), [_linha(5, 28, 20, 418, 30, "Art. 1º texto"), _linha(5, 28, 32, 416, 42, "do decreto")])
+    partida = [prosa, _grupo(5, 28, 44, 418, 101), _grupo(5, 300, 71, 418, 80), _grupo(5, 52, 99, 331, 144),
                _grupo(5, 387, 105, 417, 150), _grupo(5, 29, 162, 307, 277)]
     (junto,) = busca.juntar_colunas(partida)
-    assert junto[1] == (28, 44, 418, 277) and len(junto[2]) == 5
+    assert junto[1] == (28, 20, 418, 277) and len(junto[2]) == 7
+    # Decreto 22.327/2000: pedaços lado a lado, sem se sobrepor, na mesma coluna.
+    lado_a_lado = [_grupo(3, 45, 20, 445, 38), _grupo(3, 45, 40, 445, 60), _grupo(3, 101, 62, 218, 72), _grupo(3, 314, 46, 434, 56),
+                   _grupo(3, 51, 70, 297, 136), _grupo(3, 402, 79, 430, 140), _grupo(3, 45, 151, 244, 193)]
+    assert len(busca.juntar_colunas(lado_a_lado)) == 1
+    assert busca._largura_da_coluna([400, 398, 120, 90, 810]) == 400  # 810: o OCR juntou duas colunas
     vizinhas = [_grupo(3, 15, 18, 423, 995), _grupo(3, 418, 19, 823, 997)]
     assert len(busca.juntar_colunas(vizinhas)) == 2
 
@@ -373,5 +379,81 @@ def test_expediente_abaixo_das_colunas_fica_de_fora():
     assert dentro == colunas and [linha.texto for linha in fora] == ["SECRETÁRIA DE IMPRENSA",
                                                                      "Composto e Impresso no parque gráfico da CEPE"]
     # Sem o expediente, o que vem abaixo fica: pode ser uma tabela do próprio ato.
-    tabela = [_grupo(1, 20, 1085, 900, 1200, "TOTAL 2.449.203")]
+    tabela = [_grupo(1, 20, 1085, 440, 1200, "TOTAL 2.449.203")]
     assert busca.na_sequencia(colunas + tabela) == (colunas + tabela, [])
+    # 2001: o quadro lido como linhas que atravessam a página, começando um pouco acima do fim da
+    # coluna; e as colunas do quadro "sobem" de novo.
+    coluna = [(2, (854, 83, 1629, 1422), [_linha(2, 854, 83 + 20 * i, 1629, 95 + 20 * i, "texto do decreto")
+                                           for i in range(60)])]
+    quadro = [_grupo(2, 165, 1361, 1582, 1647, "PERDI RD TI diaho deMelo"),
+              _grupo(2, 67, 1602, 1604, 1872, "Companhia Editora de Pernambuco DIÁRIO OFICIAL - Assinaturas"), _grupo(2, 67, 1694, 624, 1947, "Dorany")]
+    dentro, fora = busca.na_sequencia(coluna + quadro)
+    assert dentro == coluna and len(fora) == 3
+
+
+def test_titulo_de_outro_ato_encerra_as_assinaturas(tmp_path, monkeypatch):
+    """Decreto 23.240/2001: o "ERRATA" seguinte, em maiúsculas e sem algarismo, entrava como assinatura."""
+    monkeypatch.setattr(busca, "dias_pendentes", lambda pasta: [])
+    coluna = ALVO_COLUNA_1 + ALVO_COLUNA_2 + ["ERRATA", "No Decreto nº 23.057, onde se lê"]
+    pdf = criar_dia(tmp_path / "historico", date(2001, 5, 8), [[coluna]])
+    titulo = next(t for t in busca.titulos_do_dia(pdf) if t.numero == "21959")
+    r = busca.gravar_recorte(pdf, titulo, tmp_path / "r.pdf")
+    assert r.texto.splitlines()[-1] == "Governador do Estado" and not r.anexo
+
+
+def test_anexo_depois_das_assinaturas_vai_ate_o_ato_seguinte_e_fica_a_conferir(tmp_path, monkeypatch):
+    monkeypatch.setattr(busca, "dias_pendentes", lambda pasta: [])
+    coluna = ALVO_COLUNA_1 + ALVO_COLUNA_2 + ["ANEXO ÚNICO", "Tabela dos valores de referência 1.000",
+                                              "PORTARIA SF Nº 351, DE 27 DE DEZEMBRO DE 1999."]
+    criar_dia(tmp_path / "historico", date(1999, 12, 28), [[coluna]])
+    r = _buscar(tmp_path / "historico", tmp_path, pedido())
+    assert r.situacao == busca.A_CONFERIR and "anexo" in r.nota
+    assert "Tabela dos valores" in r.texto and "PORTARIA" not in r.texto
+
+
+def test_valores_da_tabela_lidos_depois_do_fecho_nao_interrompem_as_assinaturas():
+    """Decreto 22.327/2000: a coluna dos valores da tabela vinha, na ordem do OCR, depois do fecho."""
+    linhas = [
+        _linha(3, 45, 20, 445, 30, "DECRETO Nº 22.327, DE 05 DE JUNHO DE 2000."),
+        _linha(3, 45, 40, 445, 50, "Art. 1º Fica aberto crédito suplementar no valor abaixo discriminado"),
+        _linha(3, 51, 70, 297, 80, "14010.1212214032.106 - Organização e gestão da rede escolar"),
+        _linha(3, 128, 100, 148, 110, "TOTAL"),
+        _linha(3, 45, 151, 227, 161, "Art. 3º Este Decreto entra em vigor na data de sua publicação."),
+        _linha(3, 46, 183, 244, 193, "PALÁCIO DO CAMPO DAS PRINCESAS, em 05 de junho de 2000."),
+        _linha(3, 407, 70, 429, 80, "350.000"),  # a coluna dos valores, lida por último
+        _linha(3, 402, 100, 430, 110, "3.900.000"),
+        _linha(3, 176, 199, 300, 209, "JARBAS DE ANDRADE VASCONCELOS"),
+        _linha(3, 206, 209, 271, 217, "Governador do Estado"),
+        _linha(3, 460, 20, 840, 30, "texto da coluna ao lado, de outro ato, que não entra"),
+    ]
+    extensao = busca.extensao_do_ato(linhas, 0)
+    textos = [linha.texto for linha in extensao.linhas]
+    assert extensao.fecho and "3.900.000" in textos and textos[-1] == "Governador do Estado"
+
+
+def test_texto_do_ato_que_fala_em_diretor_nao_e_expediente():
+    """Decreto 26.266/2003: o estatuto do anexo ("Diretor-Presidente", "Diretoria") saía como expediente."""
+    colunas = [_grupo(4, 20, 100, 450, 1080), _grupo(4, 460, 40, 900, 1080)]
+    estatuto = [_grupo(4, 20, 1085, 440, 1200, "Art. 9º Compete ao Diretor Presidente da Diretoria"),
+                _grupo(4, 460, 1085, 900, 1200, "Secretaria de Ciência, Tecnologia e Meio Ambiente")]
+    assert busca.na_sequencia(colunas + estatuto) == (colunas + estatuto, [])
+
+
+def test_recorte_para_no_titulo_seguinte():
+    """Decreto 26.283/2003: as linhas da tabela, com bordas, alcançavam o título do 26.284."""
+    seguinte = _linha(15, 182, 1189, 469, 1206, "DECRETO Nº 26.284, DE 30 DE DEZEMBRO DE 2003.")
+    grupos = [(15, (71, 300, 557, 1203), [_linha(15, 71, 1004, 517, 1194, "TOTAL 08")]), _grupo(15, 600, 40, 900, 1300)]
+    cortados = busca.antes_do_seguinte(grupos, seguinte)
+    assert cortados[0][1] == (71, 300, 557, 1188) and cortados[1] == grupos[1]
+
+
+def test_data_citada_errada_acha_no_ano_com_aviso(historico, tmp_path):
+    """O número do decreto é único: com a data da citação errada (digitação na base), acha nos
+    outros meses do ano citado e avisa."""
+    r = _buscar(historico, tmp_path, pedido(datas=(date(1999, 3, 27),)))
+    assert r.situacao == busca.ACHADO and r.titulo.data == date(1999, 12, 28) and "fora do mês" in r.nota
+
+
+def test_fecho_com_cedilha_lido_pelo_ocr():
+    """Decreto 26.268/2003: "PALÁCIO DO CAMPO DAS PRINÇESAS"."""
+    assert ao._FECHO.search("PALÁCIO DO CAMPO DAS PRINÇESAS, em 23 de dezembro de 2003.")
