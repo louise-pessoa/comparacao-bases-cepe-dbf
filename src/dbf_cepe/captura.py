@@ -693,12 +693,40 @@ def dias_com_edicao_so_403(resultados: list[ResultadoDownload]) -> tuple[list[da
     return so_403, len(por_dia), maior
 
 
+def lacunas(resultados: list[ResultadoDownload]) -> list[date]:
+    """Os dias de cada sequência de LIMITE_403_SEGUIDOS ou mais dias com edição só com 403 que
+    termina num dia com caderno encontrado: é o S3 sem aqueles dias (ele responde 403 ao arquivo
+    que não existe), não bloqueio, porque o servidor voltou a entregar logo depois. Acervo real:
+    21 a 27/02/2004, a semana do Carnaval, faltam no S3, e 28/02 está lá (rodada automática de
+    30/12/2026, parada por "possível bloqueio" em 2004-02)."""
+    por_dia: dict[date, list[ResultadoDownload]] = {}
+    for r in resultados:
+        if r.dia.weekday() in DIAS_COM_EDICAO:
+            por_dia.setdefault(r.dia, []).append(r)
+    achados: list[date] = []
+    sequencia: list[date] = []
+    for dia in sorted(por_dia):
+        if _so_403(por_dia[dia]):
+            sequencia.append(dia)
+            continue
+        if len(sequencia) >= LIMITE_403_SEGUIDOS and any(r.status in _ENCONTRADO for r in por_dia[dia]):
+            achados += sequencia
+        sequencia = []
+    return achados
+
+
+def _sem_lacunas(resultados: list[ResultadoDownload]) -> list[ResultadoDownload]:
+    fora = set(lacunas(resultados))
+    return [r for r in resultados if r.dia not in fora]
+
+
 def suspeita_de_bloqueio(resultados: list[ResultadoDownload]) -> str:
     """Descrição do padrão de 403 que sugere bloqueio do servidor, ou "" se não há
-    (3+ dias com edição seguidos só com 403, ou 25%+ desses dias, no mínimo 5)."""
+    (3+ dias com edição seguidos só com 403, ou 25%+ desses dias, no mínimo 5). As `lacunas`
+    (uma sequência dessas seguida de um dia com caderno) não contam."""
     if any(pediu_para_ir_devagar(r) for r in resultados):
         return f"o servidor respondeu HTTP {HTTP_DEVAGAR} (Too Many Requests: pediu para ir mais devagar)"
-    so_403, consultados, maior_sequencia = dias_com_edicao_so_403(resultados)
+    so_403, consultados, maior_sequencia = dias_com_edicao_so_403(_sem_lacunas(resultados))
     if not so_403:
         return ""
     proporcao = len(so_403) / consultados
@@ -716,7 +744,7 @@ def _avisar_se_muitos_403(resultados: list[ResultadoDownload]) -> None:
     descricao = suspeita_de_bloqueio(resultados)
     if not descricao or any(pediu_para_ir_devagar(r) for r in resultados):  # o 429 já foi avisado
         return
-    so_403 = dias_com_edicao_so_403(resultados)[0]
+    so_403 = dias_com_edicao_so_403(_sem_lacunas(resultados))[0]
     log.warning(
         "POSSÍVEL BLOQUEIO: %s. Feriados explicam 1 ou 2 por mês, não isso. Espere algumas "
         "horas (ou até amanhã), reduza o volume e rode o mesmo período de novo: esses dias "

@@ -113,7 +113,9 @@ nenhum decreto chega duas vezes.
   dias, não isso. Nesse caso, espere algumas horas (ou até o dia seguinte), reduza o volume e rode o mesmo período de
   novo: dias sem edição não vão para o manifesto. O `lote_historico` para nesse caso (ver "Vários meses de uma vez").
   Segunda e domingo não contam, e um dia com algum caderno encontrado também não (a Extra e o Legislativo faltam com
-  frequência).
+  frequência). Uma **lacuna** do S3 também não conta: 3 ou mais dias seguidos só com 403 seguidos de um dia com
+  caderno, porque o servidor voltou a entregar logo depois. Por exemplo, o S3 não tem 21 a 27/02/2004, a semana do
+  Carnaval, e 28/02 está lá. Por isso o `lote_historico` só interrompe o mês na hora com 8 dias seguidos só com 403.
 - **Anos antigos (`--fonte s3`):** o S3 responde de 2025 até pelo menos 2005. Não há caderno às segundas-feiras (o
   Diário sai de terça a sábado), e algumas Extras não estão no S3 (por exemplo, 14/03/2020). Para baixar um período
   antigo sem misturar com `dados/cadernos`, defina `PASTA_CADERNOS` só para aquela execução (cada pasta tem o próprio
