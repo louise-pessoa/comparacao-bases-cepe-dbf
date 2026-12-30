@@ -199,7 +199,9 @@ def numeros_no_texto(texto: str) -> list[NumeroLido]:
 _DECRETO = re.compile(r"^\W{0,3}DECRETO\s+N\S{0,2}\s*([0-9][0-9.+]{3,7})", re.MULTILINE)
 _COMECA_COM_DECRETO = re.compile(r"^\W{0,3}D\W?[EÉ]\W?C\W?R\W?E\W?T\W?O\b")
 SEM_NUMERO = "?"  # título mal lido ("DECRETO Nº 2l.88S")
-_FECHO = re.compile(r"PAL[ÁA]CIO\s+DO\s+CAMPO\s+DAS\s+PRINCESAS", re.IGNORECASE)
+# Sem exigir o espaço: o OCR junta palavras ("DO CAMPO DASPRINCESAS", Decreto 21.961/1999) e lê
+# o C com cedilha ("PRINÇESAS", Decreto 26.268/2003).
+_FECHO = re.compile(r"PAL[ÁA]CIO\s*DO\s*CAMPO\s*DAS\s*PRIN[CÇ]ESAS", re.IGNORECASE)
 _CARIMBO = re.compile(r"autenticidade|PROTOCOLO|certificado\s+digital", re.IGNORECASE)
 CNPJ_DA_CEPE = "10921252000107"  # vem no carimbo de todas as páginas
 

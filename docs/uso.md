@@ -776,12 +776,16 @@ tocada durante a construção: fica como referência, só para leitura.
    ```
 
    - Onde procura: o mês da data citada e o seguinte; sem data, os meses do ano citado ou do intervalo estimado (até
-     12/2003). Achado em mais de um dia (republicação), vale o mais antigo; os outros vão para a coluna
+     12/2003). Sem achar nos meses da data, procura no resto do ano citado (a data da citação pode estar errada) e avisa
+     na coluna `nota`. Achado em mais de um dia (republicação), vale o mais antigo; os outros vão para a coluna
      `outras_publicacoes`.
    - O decreto achado vira um PDF com o **recorte da imagem** (um pedaço por coluna e por página, na ordem de leitura)
      e o texto do OCR invisível por cima, só para a busca: o documento é a imagem. Vai do título até o fecho
      ("PALÁCIO DO CAMPO DAS PRINCESAS") e as assinaturas. Os recortes ficam em `dados\base_nova\recortes do acervo`:
      **confira-os na imagem antes do `--executar`**.
+   - Ficam fora do recorte o cabeçalho da página, o carimbo da CEPE e o expediente do jornal (o quadro do governador,
+     dos secretários e da CEPE no pé da página 2; a coluna `nota` avisa). O carimbo foi impresso por cima da página
+     digitalizada em 2005: quando o decreto vai até o pé da página, um pedaço dele aparece na imagem do recorte.
    - Com `--executar`, só o `achado` vai para a base nova, com a publicação nos metadados e uma entrada no registro com
      a origem "acervo digitalizado do Diário". Nunca sobrescreve: o decreto que já está na base ou no registro fica de
      fora.
@@ -790,9 +794,9 @@ tocada durante a construção: fica como referência, só para leitura.
    | Situação | O que fazer |
    |---|---|
    | `achado` | conferir o recorte e rodar com `--executar` |
-   | `achado, a conferir` | o número do título difere em um algarismo (erro do OCR) com a data citada, ou o fecho não apareceu (o recorte pode estar cortado). Não vai para a base sozinho: confira na imagem |
+   | `achado, a conferir` | o fecho não apareceu (o recorte pode estar cortado), ou há um anexo depois das assinaturas (o recorte vai até o título do ato seguinte: confira onde o anexo termina). Não vai para a base sozinho: confira na imagem |
    | `gravado na base` | nada |
-   | `não achado no acervo` | todos os dias procurados têm OCR: fica para a Etapa 3 (ALEPE) |
+   | `não achado no acervo` | todos os dias procurados têm OCR: fica para a Etapa 3 (ALEPE). Se a coluna `nota` lista um título com um algarismo diferente na data citada, confira na imagem: pode ser erro do OCR, mas quase sempre é o decreto vizinho, do mesmo dia |
    | `meses sem OCR` | rode o lote histórico dos meses da coluna `meses_sem_ocr` e busque de novo |
    | `edital (buscar na ALEPE)` | o acervo só é lido para decreto |
    | `já na base nova`, `já no registro` | nada |
